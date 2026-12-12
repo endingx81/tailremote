@@ -7,8 +7,6 @@
 #include <sys/select.h>
 #endif
 
-#include <mbedtls/platform_util.h>
-
 #if defined(__APPLE__)
 #include <pthread/qos.h>
 #endif
@@ -280,7 +278,7 @@ static void maybe_apply_initial_rtt_bwe(tailrtc_t *rtc, double rtt_ms)
 static void on_dtls_completed(tailrtc_t *rtc, tailrtc_srtp_keys_t *keys)
 {
     tailrtc_srtp_t *srtp = tailrtc_srtp_create(keys);
-    mbedtls_platform_zeroize(keys, sizeof(*keys));
+    tailrtc_zeroize(keys, sizeof(*keys));
     if (!srtp) {
         notify_disconnected_once(rtc);
         return;
