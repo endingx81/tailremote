@@ -10,6 +10,7 @@
 #include "WinFs.h"
 #include <windows.h>
 #include <winhttp.h>
+#include <objbase.h>
 #include <shellapi.h>
 #include <roapi.h>
 #include <memory>
@@ -29,7 +30,11 @@ std::atomic_bool quitting = false;
 HANDLE stopEvent = nullptr;
 NOTIFYICONDATAW icon{sizeof(icon)};
 constexpr UINT tray = WM_APP + 1;
+constexpr UINT msgStartupWarning = WM_APP + 2;
 UINT taskbarCreatedMsg = 0;
+
+std::mutex startupWarningMutex;
+std::wstring startupWarningText;
 
 struct TrayUpdateState {
     std::string state;
@@ -174,7 +179,7 @@ void closeExistingTrayAndWait(DWORD timeoutMs) {
     }
 }
 
-HANDLE acquireTrayMutexWithHandoff(bool serviceMode, bool openPanelOnExisting) {
+HANDLE acquireTrayMutexWithHandoff(bool serviceMode, bool managedService, bool openPanelOnExisting) {
     HANDLE traySingle = CreateMutexW(nullptr, FALSE, L"Local\\TailRemote.Tray");
     if (!traySingle) return nullptr;
     if (GetLastError() != ERROR_ALREADY_EXISTS) return traySingle;
@@ -189,7 +194,20 @@ HANDLE acquireTrayMutexWithHandoff(bool serviceMode, bool openPanelOnExisting) {
     }
     if (!shouldReplace) {
         if (openPanelOnExisting) {
-            if (serviceMode) waitForServiceHost(2000);
+            if (managedService) {
+                auto sr = tv::ensureServiceRunning(true);
+                if (sr.status == tv::ServiceStartStatus::Failed && !sr.error.empty()) {
+                    std::wstring text = tv::i18n::toWide(sr.error);
+                    OutputDebugStringW(text.c_str());
+                    MessageBoxW(nullptr, text.c_str(), L"TailRemote", MB_ICONWARNING);
+                }
+                if (sr.status == tv::ServiceStartStatus::AlreadyRunning ||
+                    sr.status == tv::ServiceStartStatus::Started) {
+                    waitForServiceHost(5000);
+                }
+            } else if (serviceMode) {
+                waitForServiceHost(2000);
+            }
             panel();
         }
         CloseHandle(traySingle);
@@ -222,6 +240,18 @@ void panel(const wchar_t* params) {
 LRESULT CALLBACK messages(HWND window, UINT msg, WPARAM w, LPARAM l) {
     if (taskbarCreatedMsg && msg == taskbarCreatedMsg) {
         Shell_NotifyIconW(NIM_ADD, &icon);
+        return 0;
+    }
+    if (msg == msgStartupWarning) {
+        std::wstring text;
+        {
+            std::lock_guard lock(startupWarningMutex);
+            text = std::move(startupWarningText);
+            startupWarningText.clear();
+        }
+        if (!quitting && !text.empty()) {
+            MessageBoxW(window, text.c_str(), L"TailRemote", MB_ICONWARNING);
+        }
         return 0;
     }
     if (msg == tray && l == WM_LBUTTONUP) { panel(); return 0; }
@@ -292,6 +322,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
     if (arg == L"--service") return tv::runService();
     if (arg == L"--install-service") return tv::installService();
     if (arg == L"--uninstall-service") return tv::uninstallService();
+    if (arg == L"--start-service") return tv::startService();
+    if (arg == L"--request-start-service") return tv::requestStartService();
     if (arg == L"--host") {
         HANDLE single = CreateMutexW(nullptr, FALSE, L"Global\\TailRemote.Host");
         if (!single) return 1;
@@ -317,7 +349,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
         return result;
     }
 
-    const bool serviceMode = tv::serviceManaged() || isServiceHostRunning();
+    const bool managedService = tv::serviceManaged();
+    const bool serviceMode = managedService || isServiceHostRunning();
     HANDLE hostSingle = nullptr;
     if (!serviceMode) {
         hostSingle = CreateMutexW(nullptr, FALSE, L"Local\\TailRemote.Host");
@@ -328,7 +361,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
             return 0;
         }
     }
-    HANDLE traySingle = acquireTrayMutexWithHandoff(serviceMode, arg != L"--tray");
+    HANDLE traySingle = acquireTrayMutexWithHandoff(serviceMode, managedService, arg != L"--tray");
     if (!traySingle) {
         if (hostSingle) CloseHandle(hostSingle);
         return 0;
@@ -369,13 +402,42 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
             RoUninitialize();
         });
     }
-    if (arg != L"--tray") {
-        if (serviceMode) waitForServiceHost(2000);
+    std::thread serviceStartup;
+    const bool openPanel = (arg != L"--tray");
+    if (serviceMode && (openPanel || managedService)) {
+        serviceStartup = std::thread([openPanel, managedService, window] {
+            const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            bool waitHost = true;
+            if (managedService && !quitting) {
+                auto sr = tv::ensureServiceRunning(openPanel, &quitting);
+                if (sr.status == tv::ServiceStartStatus::InProgress ||
+                    sr.status == tv::ServiceStartStatus::Cancelled ||
+                    sr.status == tv::ServiceStartStatus::Failed) {
+                    waitHost = false;
+                }
+                if (sr.status == tv::ServiceStartStatus::Failed && openPanel && !quitting && !sr.error.empty()) {
+                    std::wstring text = tv::i18n::toWide(sr.error);
+                    OutputDebugStringW(text.c_str());
+                    {
+                        std::lock_guard lock(startupWarningMutex);
+                        startupWarningText = std::move(text);
+                    }
+                    PostMessageW(window, msgStartupWarning, 0, 0);
+                }
+            }
+            if (openPanel && !quitting) {
+                if (waitHost) waitForServiceHost(5000);
+                if (!quitting) panel();
+            }
+            if (SUCCEEDED(hr)) CoUninitialize();
+        });
+    } else if (!serviceMode && openPanel) {
         panel();
     }
     MSG msg{}; while (GetMessageW(&msg,nullptr,0,0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     quitting = true;
     if (stopEvent) SetEvent(stopEvent);
+    if (serviceStartup.joinable()) serviceStartup.join();
     if (updatePoller.joinable()) updatePoller.join();
     if (bridge.joinable()) bridge.join();
     if (host.joinable()) host.join();
