@@ -15,8 +15,7 @@ const {
   summarizeRtcStats,
   recordRtcStats,
   snapshotRtcStats,
-  shouldFallbackHevcToH264,
-  evaluateHevcFallbackWatchdog,
+  isHevcDecodeFailure,
   createHevcFallbackTracker,
   readInboundVideoDiag,
 } = await import('../web/session.js');
@@ -155,63 +154,42 @@ test('createWeakNetworkDetector resets on transient 3s spike, triggers once on 4
   assert.equal(det.sample({ rttMs: 400, lossPct: 15, pktsDelta: 80, framesDroppedDelta: 10, isRelay: true }).trigger, true);
 });
 
-test('shouldFallbackHevcToH264 guards against false positives and triggers once on true HEVC decode failure', () => {
-  const baseFailure = {
+test('isHevcDecodeFailure guards against false positives on healthy, partial, or lossy streams', () => {
+  const baseBefore = { framesDecoded: 0, framesReceived: 2, packetsReceived: 20, packetsLost: 0, codec: 'video/H265' };
+  const baseAfter = { framesDecoded: 0, framesReceived: 6, packetsReceived: 55, packetsLost: 0, codec: 'video/H265' };
+  const base = {
+    diagBefore: baseBefore,
+    diagAfter: baseAfter,
+    keyframeRequested: true,
     codecPref: 'auto',
-    negotiatedCodec: 'video/H265',
     hostSupportsH264: true,
     alreadyFellBack: false,
     streamReady: false,
-    keyframeRequested: true,
-    consecutiveZeroDecodeSessions: 2,
-    framesDecoded: 0,
-    framesReceived: 4,
-    packetsReceived: 45,
-    framesReceivedDelta: 2,
-    packetsReceivedDelta: 20,
-    packetsLostTotal: 0,
   };
 
-  assert.equal(shouldFallbackHevcToH264(baseFailure), true);
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, negotiatedCodec: 'video/HEVC', framesReceived: 8, packetsReceived: 80 }), true);
+  assert.equal(isHevcDecodeFailure(base), true);
+  assert.equal(isHevcDecodeFailure({ ...base, diagAfter: { ...baseAfter, codec: 'video/HEVC' } }), true);
 
-  // Never fall back twice
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, alreadyFellBack: true }), false);
+  // Never fall back twice or when healthy
+  assert.equal(isHevcDecodeFailure({ ...base, alreadyFellBack: true }), false);
+  assert.equal(isHevcDecodeFailure({ ...base, diagAfter: { ...baseAfter, framesDecoded: 1 } }), false);
+  assert.equal(isHevcDecodeFailure({ ...base, streamReady: true }), false);
 
-  // Healthy HEVC never falls back
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, framesDecoded: 1 }), false);
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, streamReady: true }), false);
+  // Closed/delayed input channel, partial/stalled delivery, or any packet loss never qualify
+  assert.equal(isHevcDecodeFailure({ ...base, keyframeRequested: false }), false);
+  assert.equal(isHevcDecodeFailure({ ...base, diagAfter: { ...baseAfter, framesReceived: 1 } }), false);
+  assert.equal(isHevcDecodeFailure({ ...base, diagAfter: { ...baseAfter, framesReceived: 3 } }), false);
+  assert.equal(isHevcDecodeFailure({ ...base, diagAfter: { ...baseAfter, packetsReceived: 29 } }), false);
+  assert.equal(isHevcDecodeFailure({ ...base, diagAfter: { ...baseAfter, packetsReceived: 34 } }), false);
+  assert.equal(isHevcDecodeFailure({ ...base, diagBefore: { ...baseBefore, packetsLost: 1 }, diagAfter: { ...baseAfter, packetsLost: 1 } }), false);
+  assert.equal(isHevcDecodeFailure({ ...base, diagAfter: { ...baseAfter, packetsLost: 1 } }), false);
 
-  // Closed/delayed input channel (keyframe request not sent) never falls back
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, keyframeRequested: false }), false);
-
-  // Single-session transient failure never falls back; requires 2 consecutive sessions
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, consecutiveZeroDecodeSessions: 0 }), false);
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, consecutiveZeroDecodeSessions: 1 }), false);
-
-  // Partial or stalled keyframe delivery never falls back
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, framesReceived: 0, packetsReceived: 60 }), false);
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, framesReceived: 1, packetsReceived: 60 }), false);
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, framesReceivedDelta: 1 }), false);
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, packetsReceivedDelta: 10 }), false);
-
-  // Any cumulative packet loss (e.g. earlier lost keyframe followed by delta frames) never falls back
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, packetsLostTotal: 1 }), false);
-
-  // Slow/blocked network with < 30 packets never falls back
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, packetsReceived: 0 }), false);
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, packetsReceived: 29 }), false);
-
-  // Explicit user codec preference never overridden
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, codecPref: 'H265' }), false);
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, codecPref: 'H264' }), false);
-
-  // Non-HEVC negotiated codec never falls back
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, negotiatedCodec: 'video/H264' }), false);
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, negotiatedCodec: '' }), false);
-
-  // Missing host H264 support never falls back
-  assert.equal(shouldFallbackHevcToH264({ ...baseFailure, hostSupportsH264: false }), false);
+  // Explicit user codec preference, non-HEVC codec, or missing host H264 never qualify
+  assert.equal(isHevcDecodeFailure({ ...base, codecPref: 'H265' }), false);
+  assert.equal(isHevcDecodeFailure({ ...base, codecPref: 'H264' }), false);
+  assert.equal(isHevcDecodeFailure({ ...base, diagAfter: { ...baseAfter, codec: 'video/H264' } }), false);
+  assert.equal(isHevcDecodeFailure({ ...base, diagAfter: { ...baseAfter, codec: '' } }), false);
+  assert.equal(isHevcDecodeFailure({ ...base, hostSupportsH264: false }), false);
 });
 
 test('createHevcFallbackTracker enforces failure->success->failure reset and delayed channel guard', () => {
