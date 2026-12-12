@@ -1,4 +1,5 @@
 #include "tr_panel_peer_actions.h"
+#include "tr_proc.h"
 
 static bool is_valid_http_url(const char *url) {
     if (!url) return false;
@@ -27,64 +28,14 @@ static bool is_valid_http_url(const char *url) {
     return true;
 }
 
-static bool find_in_path(const char *exe) {
-    if (!exe || !exe[0]) return false;
-    if (strchr(exe, '/')) return access(exe, X_OK) == 0;
-    const char *path_env = getenv("PATH");
-    if (!path_env || !path_env[0]) return false;
-    const char *p = path_env;
-    while (*p) {
-        const char *colon = strchr(p, ':');
-        size_t dlen = colon ? (size_t)(colon - p) : strlen(p);
-        if (dlen > 0 && dlen + 1 + strlen(exe) + 1 < PATH_MAX) {
-            char cand[PATH_MAX];
-            memcpy(cand, p, dlen);
-            cand[dlen] = '/';
-            strcpy(cand + dlen + 1, exe);
-            if (access(cand, X_OK) == 0) return true;
-        }
-        if (!colon) break;
-        p = colon + 1;
-    }
-    return false;
-}
-
-static void spawn_detached_env(char *const argv[], bool unset_display) {
-    pid_t pid = fork();
-    if (pid < 0) return;
-    if (pid == 0) {
-        pid_t gpid = fork();
-        if (gpid < 0) _exit(1);
-        if (gpid > 0) _exit(0);
-        (void)setsid();
-        if (unset_display) (void)unsetenv("DISPLAY");
-        int dn = open("/dev/null", O_RDWR);
-        if (dn >= 0) {
-            (void)dup2(dn, STDIN_FILENO);
-            (void)dup2(dn, STDOUT_FILENO);
-            (void)dup2(dn, STDERR_FILENO);
-            if (dn > 2) close(dn);
-        }
-        long max_fd = sysconf(_SC_OPEN_MAX);
-        if (max_fd < 3 || max_fd > 4096) max_fd = 4096;
-        for (int fd = 3; fd < (int)max_fd; ++fd) {
-            (void)close(fd);
-        }
-        execvp(argv[0], argv);
-        _exit(127);
-    }
-    int st = 0;
-    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-}
-
 static void launch_peer_url(const char *url) {
     if (!is_valid_http_url(url)) return;
     char url_buf[300];
     snprintf(url_buf, sizeof(url_buf), "%s", url);
 
-    if (find_in_path("omarchy-launch-webapp")) {
-        char *argv[] = { "omarchy-launch-webapp", url_buf, NULL };
-        spawn_detached_env(argv, false);
+    if (tr_proc_find_in_path("omarchy-launch-webapp")) {
+        const char *argv[] = { "omarchy-launch-webapp", url_buf, NULL };
+        (void)tr_proc_spawn_detached(argv, NULL);
         return;
     }
 
@@ -97,15 +48,16 @@ static void launch_peer_url(const char *url) {
     char app_arg[320];
     snprintf(app_arg, sizeof(app_arg), "--app=%s", url_buf);
     for (size_t i = 0; i < sizeof(kBrowsers) / sizeof(kBrowsers[0]); ++i) {
-        if (find_in_path(kBrowsers[i])) {
-            char *argv[] = { (char *)kBrowsers[i], app_arg, NULL };
-            spawn_detached_env(argv, false);
+        if (tr_proc_find_in_path(kBrowsers[i])) {
+            const char *argv[] = { kBrowsers[i], app_arg, NULL };
+            (void)tr_proc_spawn_detached(argv, NULL);
             return;
         }
     }
 
-    char *argv[] = { "xdg-open", url_buf, NULL };
-    spawn_detached_env(argv, getenv("WAYLAND_DISPLAY") != NULL);
+    const char *argv[] = { "xdg-open", url_buf, NULL };
+    const char *unset_display[] = { "DISPLAY", NULL };
+    (void)tr_proc_spawn_detached(argv, getenv("WAYLAND_DISPLAY") != NULL ? unset_display : NULL);
 }
 
 typedef struct {
