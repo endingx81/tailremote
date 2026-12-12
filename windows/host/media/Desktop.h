@@ -44,7 +44,8 @@ enum class CaptureResult { Timeout, Frame, Recreate, Error };
 
 class Desktop {
 public:
-    static std::unique_ptr<Desktop> create(const Display& display, std::string* err = nullptr);
+    static std::unique_ptr<Desktop> create(const Display& display, std::string* err = nullptr,
+                                           int targetWidth = 0, int targetHeight = 0);
     ~Desktop();
     // Acquires and converts on the same D3D11 device.
     CaptureResult captureFrame(unsigned timeout, bool showCursor = false, std::string* err = nullptr);
@@ -70,7 +71,7 @@ private:
     static bool queryLiveOutputHdr(LUID adapterLuid, const std::wstring& deviceName,
                                    IDXGIOutput1* fallbackOutput, bool currentHdr);
     static bool isSecureDesktopActive();
-    bool init(const Display& display, std::string* err);
+    bool init(const Display& display, std::string* err, int targetWidth, int targetHeight);
     bool openBridge(bool showCursor);
     ULONGLONG firstWgcFrameBy_{};
     ULONGLONG nextBridgeRetryAt_{};

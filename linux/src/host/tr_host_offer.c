@@ -180,6 +180,24 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     bool switch_direction = tr_jv_bool(tr_jv_get(body, "switchDirection"), false);
     const char *codec_req = tr_jv_str(tr_jv_get(body, "codec"), "");
     const char *pref_codec = tr_jv_str(tr_jv_get(body, "preferredCodec"), "");
+    int hevc_level = 0;
+    const tr_jv_t *hlv = tr_jv_get(body, "hevcLevel");
+    if (tr_jv_is_int(hlv)) {
+        int lvl = (int)tr_jv_i64(hlv, 0);
+        if (tr_capture_fit_is_valid_hevc_level(lvl)) hevc_level = lvl;
+    }
+    uint32_t max_capture_w = 0;
+    uint32_t max_capture_h = 0;
+    const tr_jv_t *mwv = tr_jv_get(body, "maxWidth");
+    const tr_jv_t *mhv = tr_jv_get(body, "maxHeight");
+    if (tr_jv_is_int(mwv) && tr_jv_is_int(mhv)) {
+        int64_t mw = tr_jv_i64(mwv, 0);
+        int64_t mh = tr_jv_i64(mhv, 0);
+        if (mw >= 320 && mh >= 320 && mw <= 16384 && mh <= 16384) {
+            max_capture_w = (uint32_t)mw;
+            max_capture_h = (uint32_t)mh;
+        }
+    }
 
     char owner[64];
     tr_host_get_caller_ip(host, req, is_direct_req, owner, sizeof(owner));
@@ -369,6 +387,11 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     tailrtc_stats_t rstats;
     tailrtc_get_stats(s->rtc, &rstats);
     s->codec = (rstats.negotiated_codec == TAILRTC_CODEC_H265) ? TR_CODEC_HEVC : TR_CODEC_H264;
+    s->capture_limits = (s->codec == TR_CODEC_HEVC)
+        ? tr_capture_fit_resolve_hevc(rstats.negotiated_fmtp, hevc_level)
+        : tr_capture_fit_resolve_h264(rstats.negotiated_profile_level_id);
+    s->max_capture_width = max_capture_w;
+    s->max_capture_height = max_capture_h;
 
     tr_capture_t *new_cap = tr_host_create_capture(s);
     if (!new_cap || tr_capture_start(new_cap) != 0) {

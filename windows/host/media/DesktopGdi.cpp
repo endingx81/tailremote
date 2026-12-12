@@ -288,8 +288,9 @@ CaptureResult Desktop::captureSoftwareGdi(unsigned timeout, bool showCursor, std
         return CaptureResult::Error;
     }
     GdiFlush();
-    bgraToNv12Bt709(static_cast<const uint8_t*>(dibBits_), static_cast<int>(w) * 4,
-                    static_cast<int>(w), static_cast<int>(h), nv12Buffer_.data());
+    bgraToNv12Bt709Scaled(static_cast<const uint8_t*>(dibBits_), static_cast<int>(w) * 4,
+                          static_cast<int>(w), static_cast<int>(h),
+                          width_, height_, nv12Buffer_.data());
     cursorEmbedded_ = false;
     lastShowCursor_ = showCursor;
     received_ = true;

@@ -160,14 +160,14 @@ void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) 
     self->input_.receive(std::string_view(reinterpret_cast<const char*>(data), len));
 }
 
-void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile) {
+void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile, CaptureFitPolicy fitPolicy) {
     {
         std::lock_guard lock(videoMutex_);
         if (video_) return;
     }
     const int initialRate = std::min(startBitrate_, maxBitrate_);
     auto pipeline = std::make_unique<VideoPipeline>(
-        display_, stats, codec, h264Profile, initialRate,
+        display_, stats, codec, h264Profile, fitPolicy, initialRate,
         [this](const EncodedPacket& p, uint32_t rtpTs90k) {
             if (!transport_ || !p.data || p.size == 0) return;
             tailrtc_video_frame_t vf{};
@@ -207,7 +207,8 @@ void Session::syncAudioLocked(bool wantAudio) {
 
 bool Session::answer(const std::string& offer, const std::string& ip, bool audio,
                      std::string& sdpOut, std::string& errOut,
-                     const std::string& codec, const std::string& preferredCodec, bool direct) {
+                     const std::string& codec, const std::string& preferredCodec, bool direct,
+                     int hevcLevel, int maxWidth, int maxHeight) {
     std::lock_guard lock(negotiation_);
     if (!transport_) {
         errOut = "Session is closed";
@@ -276,7 +277,16 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
         negotiatedCodec_ = st.negotiated_codec;
         const VideoCodec encCodec = (negotiatedCodec_ == TAILRTC_CODEC_H265) ? VideoCodec::H265 : VideoCodec::H264;
         const H264Profile h264Profile = h264ProfileFromLevelId(st.negotiated_profile_level_id);
-        startVideoLocked(encCodec, h264Profile);
+        const CaptureLimits limits = (encCodec == VideoCodec::H265)
+            ? resolveHevcLimits(st.negotiated_fmtp, hevcLevel)
+            : resolveH264Limits(st.negotiated_profile_level_id);
+        fitPolicy_ = CaptureFitPolicy{limits, maxWidth, maxHeight};
+        const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, display_.bounds.right - display_.bounds.left)));
+        const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, display_.bounds.bottom - display_.bounds.top)));
+        const PixelSize fitted = fittedPixelSize(nativeW, nativeH, fps_, fitPolicy_.limits,
+                                                 fitPolicy_.maxWidth, fitPolicy_.maxHeight);
+        startBitrate_ = std::clamp(int(double(fitted.width) * double(fitted.height) * fps_ * 0.06), 1500000, 16000000);
+        startVideoLocked(encCodec, h264Profile, fitPolicy_);
         syncAudioLocked(audio && st.audio_enabled != 0);
     } else {
         const std::string newUfrag = extractSdpAttr(offer, "a=ice-ufrag:");
@@ -355,9 +365,11 @@ bool Session::switchDisplay(Display display, std::optional<int> fps, std::option
 
     const int nextFps = fps.value_or(fps_);
     const int nextCap = cap.value_or(maxBitrate_);
-    const double width = display.bounds.right - display.bounds.left;
-    const double height = display.bounds.bottom - display.bounds.top;
-    startBitrate_ = std::clamp(int(width * height * nextFps * 0.06), 1500000, 16000000);
+    const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, display.bounds.right - display.bounds.left)));
+    const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, display.bounds.bottom - display.bounds.top)));
+    const PixelSize fitted = fittedPixelSize(nativeW, nativeH, nextFps, fitPolicy_.limits,
+                                             fitPolicy_.maxWidth, fitPolicy_.maxHeight);
+    startBitrate_ = std::clamp(int(double(fitted.width) * double(fitted.height) * nextFps * 0.06), 1500000, 16000000);
     const bool rateChanged = (fps_ != nextFps || maxBitrate_ != nextCap || startBitrate_ != prevStartBitrate);
     if (showCursor) stats->showCursor.store(*showCursor, std::memory_order_relaxed);
     if (rateChanged) {
