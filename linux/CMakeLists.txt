@@ -67,11 +67,12 @@ target_compile_options(tailopus PRIVATE
 )
 
 add_library(tailhttp STATIC
-  src/tailhttp.c
-  src/tailhttp_response.c
+  src/tailhttp/tailhttp.c
+  src/tailhttp/tailhttp_response.c
 )
-target_include_directories(tailhttp PUBLIC
-  "${CMAKE_CURRENT_SOURCE_DIR}/src"
+target_include_directories(tailhttp
+  PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  PRIVATE "${TR_SHARED_DIR}"
 )
 target_compile_definitions(tailhttp PRIVATE _GNU_SOURCE)
 target_compile_options(tailhttp PRIVATE
@@ -86,50 +87,50 @@ target_link_options(tailhttp INTERFACE
 target_link_libraries(tailhttp PRIVATE pthread)
 
 set(TR_WOL_SOURCES
-  src/tr_wol.c
-  src/tr_wol_cache.c
-  src/tr_wol_relay.c
+  src/wol/tr_wol.c
+  src/wol/tr_wol_cache.c
+  src/wol/tr_wol_relay.c
 )
 
 set(TR_LINUX_SOURCES
   src/tr_json.c
   src/tr_settings.c
   src/tr_tailscale.c
-  src/tr_transfer.c
-  src/tr_transfer_clipboard.c
+  src/transfer/tr_transfer.c
+  src/transfer/tr_transfer_clipboard.c
   ${TR_WOL_SOURCES}
-  src/tr_host.c
-  src/tr_host_http.c
-  src/tr_host_status.c
-  src/tr_host_media.c
-  src/tr_host_offer.c
-  src/tr_host_sessions.c
-  src/tr_host_transfer.c
-  src/tr_capture_hypr.c
-  src/tr_capture_displays.c
-  src/tr_capture_wayland.c
-  src/tr_encoder_nvenc.c
-  src/tr_encoder_vaapi.c
-  src/tr_vaapi_device.c
-  src/tr_vaapi_upload.c
-  src/tr_vaapi_bitstream.c
-  src/tr_vaapi_buffers.c
-  src/tr_encoder.c
+  src/host/tr_host.c
+  src/host/tr_host_http.c
+  src/host/tr_host_status.c
+  src/host/tr_host_media.c
+  src/host/tr_host_offer.c
+  src/host/tr_host_sessions.c
+  src/host/tr_host_transfer.c
+  src/capture/tr_capture_hypr.c
+  src/capture/tr_capture_displays.c
+  src/capture/tr_capture_wayland.c
+  src/encoder/tr_encoder_nvenc.c
+  src/encoder/tr_encoder_vaapi.c
+  src/encoder/tr_vaapi_device.c
+  src/encoder/tr_vaapi_upload.c
+  src/encoder/tr_vaapi_bitstream.c
+  src/encoder/tr_vaapi_buffers.c
+  src/encoder/tr_encoder.c
   src/tr_input_wayland.c
   src/tr_clipboard_wayland.c
   src/tr_wayland_dnd.c
   src/tr_drop_target_hypr.c
   src/tr_audio_pipewire.c
   src/tr_omarchy.c
-  src/tr_panel_state.c
-  src/tr_panel_peers.c
-  src/tr_panel_runtime.c
-  src/tr_panel_layout.c
-  src/tr_panel_draw.c
-  src/tr_panel_render.c
-  src/tr_panel_actions.c
-  src/tr_panel_events.c
-  src/tr_panel_wayland.c
+  src/panel/tr_panel_state.c
+  src/panel/tr_panel_peers.c
+  src/panel/tr_panel_runtime.c
+  src/panel/tr_panel_layout.c
+  src/panel/tr_panel_draw.c
+  src/panel/tr_panel_render.c
+  src/panel/tr_panel_actions.c
+  src/panel/tr_panel_events.c
+  src/panel/tr_panel_wayland.c
   "${TR_SHARED_DIR}/MiniQr.c"
   src/main.c
   ${TR_WL_GENERATED_SRCS}

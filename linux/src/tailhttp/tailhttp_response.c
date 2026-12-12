@@ -1,6 +1,6 @@
 #include "tailhttp_internal.h"
 #include "tr_json.h"
-#include "../../shared/transfer_pacer.h"
+#include "transfer_pacer.h"
 
 #include <errno.h>
 #include <fcntl.h>

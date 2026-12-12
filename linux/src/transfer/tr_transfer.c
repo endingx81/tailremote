@@ -1,5 +1,5 @@
 #include "tr_transfer_internal.h"
-#include "tailhttp.h"
+#include "tailhttp/tailhttp.h"
 
 #include <ctype.h>
 #include <errno.h>

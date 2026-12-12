@@ -1,5 +1,5 @@
 #include "tr_host_internal.h"
-#include "../../shared/transfer_pacer.h"
+#include "transfer_pacer.h"
 
 #include <stdio.h>
 #include <stdlib.h>
