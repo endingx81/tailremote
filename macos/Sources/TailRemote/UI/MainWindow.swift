@@ -47,7 +47,7 @@ final class HubViewController: NSViewController {
     // Footer
     private let footerBar = ThemedView(style: .footerBar)
     private let footerUpdateBox = NSView()
-    private var currentFooterUpdateView: NSView?
+    private(set) var currentFooterUpdateView: NSView?
     private var lastFooterUpdaterState: AppUpdater.State?
     private var lastFooterLanguageCode: String?
     private var lastFooterAppVersion: String?
@@ -252,7 +252,7 @@ final class HubViewController: NSViewController {
                 self.render(self.model.makeState())
             }
         }
-        let updObs = NotificationCenter.default.addObserver(forName: AppUpdater.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        let updObs = NotificationCenter.default.addObserver(forName: AppUpdater.didChangeNotification, object: model.updater, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.render(self.model.makeState())
@@ -418,11 +418,12 @@ final class HubViewController: NSViewController {
         currentFooterUpdateView?.removeFromSuperview()
         let next: NSView
 
+        let updater = model.updater
         switch state.updaterState {
         case .available(let release):
             let text = lang.t("menu.updateAvailable", ["version": release.version])
             next = makeFooterIconButton(symbol: "arrow.up.circle.fill", size: 16, tint: .controlAccentColor, tooltip: text, a11y: text) {
-                AppUpdater.shared.install(release: release)
+                updater.install(release: release)
             }
         case .downloading(let version, let progress):
             let ring = CustomDrawView(width: 23, height: 15, content: .progressRing(progress))
@@ -435,7 +436,7 @@ final class HubViewController: NSViewController {
         case .error(let message):
             let a11y = message.isEmpty ? lang.t("menu.checkUpdates") : message
             next = makeFooterIconButton(symbol: "exclamationmark.circle.fill", size: 15, tint: .systemOrange, tooltip: message, a11y: a11y) {
-                AppUpdater.shared.retryInstall()
+                updater.retryInstall()
             }
         case .idle, .checking:
             let btn = makeFooterHoverControl(hoverTint: .labelColor, hoverAlpha: 0.06)
@@ -454,7 +455,7 @@ final class HubViewController: NSViewController {
             btn.hoverLabel = versionLabel
             btn.toolTip = lang.t("menu.checkUpdates")
             btn.customAccessibilityLabel = "v\(state.appVersion), \(lang.t("menu.checkUpdates"))"
-            btn.onClick = { Task { await AppUpdater.shared.checkForUpdates(manual: true) } }
+            btn.onClick = { Task { await updater.checkForUpdates(manual: true) } }
             next = btn
         }
 

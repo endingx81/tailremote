@@ -92,7 +92,8 @@ final class MainWindowController: NSObject {
         let uiTestMode = false
         #endif
         if !uiTestMode { model.refreshLocal() }
-        suppressNextBecomeKeyRefresh = !shouldRefresh
+        (window?.contentViewController as? HubViewController)?.render(model.makeState())
+        suppressNextBecomeKeyRefresh = !shouldRefresh && !(window?.isKeyWindow ?? false)
         NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil)
         window?.repositionTrafficLights()

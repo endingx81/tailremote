@@ -49,6 +49,7 @@ struct HubState: Equatable {
 @MainActor
 final class HubViewModel {
     private let host: HostController
+    let updater: AppUpdater
     private let onSyncTailnet: () async -> Void
     private let onOpenPeer: (DesktopPeer) async -> Void
     private let onPeersUpdated: ([DesktopPeer]) -> Void
@@ -172,12 +173,14 @@ final class HubViewModel {
 
     init(
         host: HostController,
+        updater: AppUpdater? = nil,
         onSyncTailnet: @escaping () async -> Void,
         onOpenPeer: @escaping (DesktopPeer) async -> Void,
         onPeersUpdated: @escaping ([DesktopPeer]) -> Void,
         readRecent: @escaping () -> [String: String]
     ) {
         self.host = host
+        self.updater = updater ?? .shared
         self.onSyncTailnet = onSyncTailnet
         self.onOpenPeer = onOpenPeer
         self.onPeersUpdated = onPeersUpdated
@@ -197,7 +200,6 @@ final class HubViewModel {
 
     func makeState() -> HubState {
         let incoming = Set(peers.compactMap { host.media.isControlled(by: $0.id) ? $0.id : nil })
-        let updater = AppUpdater.shared
         return HubState(
             languageCode: AppLanguage.shared.resolvedCode,
             deviceName: deviceName,
@@ -264,7 +266,7 @@ final class HubViewModel {
             let prevConnections = connections
             connections = host.media.sessionCount
             if prevConnections == 0 && connections > 0 {
-                AppUpdater.shared.checkIfStale()
+                updater.checkIfStale()
             }
             if !directInFlight {
                 directEnabled = host.directConfig.enabled
@@ -288,7 +290,7 @@ final class HubViewModel {
         if background && host.access == nil && directEnabled {
             return
         }
-        AppUpdater.shared.checkIfStale()
+        updater.checkIfStale()
         guard !refreshInFlight else { return }
         refreshInFlight = true
         let silentRetry = background && discoveryError != nil && peers.isEmpty

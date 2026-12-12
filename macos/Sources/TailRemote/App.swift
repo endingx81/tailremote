@@ -27,7 +27,13 @@ enum TailRemoteApp {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let host = HostController()
+    private let updater: AppUpdater
     var statusItem: NSStatusItem!
+
+    init(updater: AppUpdater? = nil) {
+        self.updater = updater ?? .shared
+        super.init()
+    }
     private var server: HostHTTPServer!
     private var startupError: String?
     private var peers: [DesktopPeer] = []
@@ -136,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     catch { host.displayError = error.localizedDescription }
                     mainWindow?.model.refreshLocal()
                 }
-                AppUpdater.shared.startAutomaticChecks()
+                updater.startAutomaticChecks()
                 startTailnetObservers()
                 await connectTailnet()
             } catch {
@@ -301,9 +307,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(withTitle: AppLanguage.t("menu.connectTailscale"), action: #selector(connectAgain), keyEquivalent: "").target = self
         }
         let updateTitle: String
-        if let release = AppUpdater.shared.availableRelease {
+        switch updater.state {
+        case .available(let release):
             updateTitle = AppLanguage.t("menu.updateAvailable", ["version": release.version])
-        } else {
+        case .downloading(let version, let progress):
+            updateTitle = AppLanguage.t("update.downloading", ["version": version, "pct": "\(Int(progress * 100))"])
+        case .verifying:
+            updateTitle = AppLanguage.t("update.verifying")
+        case .installing:
+            updateTitle = AppLanguage.t("update.installing")
+        case .idle, .checking, .error:
             updateTitle = AppLanguage.t("menu.checkUpdates")
         }
         menu.addItem(withTitle: updateTitle, action: #selector(checkForUpdates), keyEquivalent: "").target = self
@@ -312,7 +325,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func checkForUpdates() {
-        Task { await AppUpdater.shared.checkForUpdates(manual: true) }
+        switch updater.state {
+        case .available(let release):
+            updater.install(release: release)
+        case .idle, .error:
+            Task { await updater.checkForUpdates(manual: true) }
+        case .checking, .downloading, .verifying, .installing:
+            break
+        }
+        showMainWindow(refreshPeers: false)
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -544,6 +565,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if mainWindow == nil {
             let model = HubViewModel(
                 host: host,
+                updater: updater,
                 onSyncTailnet: { [weak self] in await self?.syncTailnetStatus() },
                 onOpenPeer: { [weak self] peer in await self?.openPeer(id: peer.id, fallbackTitle: peer.name) },
                 onPeersUpdated: { [weak self] found in
