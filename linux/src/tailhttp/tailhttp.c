@@ -8,6 +8,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,9 +18,62 @@
 #include <time.h>
 #include <unistd.h>
 
-#define TAILHTTP_MAX_HEADER_BYTES (64 * 1024)
-#define TAILHTTP_MAX_BODY_BYTES   (4 * 1024 * 1024)
-#define TAILHTTP_MAX_CONNS        64
+#define TAILHTTP_MAX_HEADER_BYTES  (64 * 1024)
+#define TAILHTTP_MAX_BODY_BYTES    (4 * 1024 * 1024)
+#define TAILHTTP_MAX_CONNS         64
+#define TAILHTTP_KEEPALIVE_IDLE_MS 15000
+#define TAILHTTP_INITIAL_IDLE_MS   30000
+#define TAILHTTP_RECV_TIMEOUT_MS   30000
+#define TAILHTTP_POLL_SLICE_MS     100
+
+static int64_t monotonic_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
+}
+
+static ssize_t recv_interruptible(tailhttp_conn_t *conn, void *buf, size_t len, int timeout_ms) {
+    if (conn->srv && !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) {
+        return -1;
+    }
+    for (;;) {
+        ssize_t n = recv(conn->fd, buf, len, MSG_DONTWAIT);
+        if (n >= 0) return n;
+        if (errno == EINTR) continue;
+        if (errno != EAGAIN && errno != EWOULDBLOCK) return -1;
+        break;
+    }
+
+    int64_t deadline_ms = monotonic_ms() + timeout_ms;
+    for (;;) {
+        if (conn->srv && !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) {
+            return -1;
+        }
+        int64_t rem_ms = deadline_ms - monotonic_ms();
+        if (rem_ms <= 0) return -1;
+        int slice = rem_ms > TAILHTTP_POLL_SLICE_MS ? TAILHTTP_POLL_SLICE_MS : (int)rem_ms;
+        struct pollfd pfd;
+        pfd.fd = conn->fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        int rc = poll(&pfd, 1, slice);
+        if (rc < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (rc == 0) continue;
+        if (pfd.revents & (POLLERR | POLLNVAL)) return -1;
+        if (pfd.revents & (POLLIN | POLLHUP)) {
+            for (;;) {
+                ssize_t n = recv(conn->fd, buf, len, MSG_DONTWAIT);
+                if (n >= 0) return n;
+                if (errno == EINTR) continue;
+                if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                return -1;
+            }
+        }
+    }
+}
 
 static ssize_t recv_more(tailhttp_conn_t *conn, uint8_t *dst, size_t max_len) {
     if (conn->rx_pos < conn->rx_len) {
@@ -29,11 +83,7 @@ static ssize_t recv_more(tailhttp_conn_t *conn, uint8_t *dst, size_t max_len) {
         conn->rx_pos += take;
         return (ssize_t)take;
     }
-    for (;;) {
-        ssize_t n = recv(conn->fd, dst, max_len, 0);
-        if (n < 0 && errno == EINTR) continue;
-        return n;
-    }
+    return recv_interruptible(conn, dst, max_len, TAILHTTP_RECV_TIMEOUT_MS);
 }
 
 typedef enum {
@@ -59,9 +109,8 @@ static line_status_t conn_fill_line(tailhttp_conn_t *conn, char *line, size_t ca
         }
         conn->rx_pos = 0;
         conn->rx_len = 0;
-        ssize_t n = recv(conn->fd, conn->rx_buf, conn->rx_cap, 0);
+        ssize_t n = recv_interruptible(conn, conn->rx_buf, conn->rx_cap, TAILHTTP_RECV_TIMEOUT_MS);
         if (n <= 0) {
-            if (n < 0 && errno == EINTR) continue;
             return LINE_EOF;
         }
         conn->rx_len = (size_t)n;
@@ -211,38 +260,63 @@ int tailhttp_stream_body(tailhttp_conn_t *conn, tailhttp_body_chunk_cb cb, void 
     if (conn->chunked) {
         char line[128];
         for (;;) {
-            if (conn_fill_line(conn, line, sizeof(line)) != LINE_OK) return -1;
+            if (conn_fill_line(conn, line, sizeof(line)) != LINE_OK) {
+                conn->keep_alive = false;
+                return -1;
+            }
             char *semi = strchr(line, ';');
             if (semi) *semi = '\0';
             size_t llen = strlen(line);
             while (llen > 0 && (line[llen - 1] == ' ' || line[llen - 1] == '\t')) {
                 line[--llen] = '\0';
             }
-            if (llen == 0 || !isxdigit((unsigned char)line[0])) return -1;
+            if (llen == 0 || !isxdigit((unsigned char)line[0])) {
+                conn->keep_alive = false;
+                return -1;
+            }
             errno = 0;
             char *ep = NULL;
             unsigned long long chunk_size = strtoull(line, &ep, 16);
-            if (errno == ERANGE || !ep || ep == line || *ep != '\0') return -1;
+            if (errno == ERANGE || !ep || ep == line || *ep != '\0') {
+                conn->keep_alive = false;
+                return -1;
+            }
             if (chunk_size == 0) {
                 for (;;) {
                     line_status_t ls = conn_fill_line(conn, line, sizeof(line));
-                    if (ls != LINE_OK) return -1;
-                    if (line[0] == '\0') return 0;
+                    if (ls != LINE_OK) {
+                        conn->keep_alive = false;
+                        return -1;
+                    }
+                    if (line[0] == '\0') {
+                        conn->body_complete = true;
+                        return 0;
+                    }
                 }
             }
             unsigned long long rem = chunk_size;
             while (rem > 0) {
                 size_t want = rem > sizeof(buf) ? sizeof(buf) : (size_t)rem;
                 ssize_t n = recv_more(conn, buf, want);
-                if (n <= 0) return -1;
-                if (!cb(buf, (size_t)n, userdata)) return -1;
+                if (n <= 0) {
+                    conn->keep_alive = false;
+                    return -1;
+                }
+                if (!cb(buf, (size_t)n, userdata)) {
+                    conn->keep_alive = false;
+                    return -1;
+                }
                 rem -= (unsigned long long)n;
             }
-            if (conn_fill_line(conn, line, sizeof(line)) != LINE_OK || line[0] != '\0') return -1;
+            if (conn_fill_line(conn, line, sizeof(line)) != LINE_OK || line[0] != '\0') {
+                conn->keep_alive = false;
+                return -1;
+            }
         }
     }
 
     if (conn->content_length <= 0) {
+        conn->body_complete = true;
         return 0;
     }
 
@@ -250,10 +324,17 @@ int tailhttp_stream_body(tailhttp_conn_t *conn, tailhttp_body_chunk_cb cb, void 
     while (rem > 0) {
         size_t want = (uint64_t)rem > sizeof(buf) ? sizeof(buf) : (size_t)rem;
         ssize_t n = recv_more(conn, buf, want);
-        if (n <= 0) return -1;
-        if (!cb(buf, (size_t)n, userdata)) return -1;
+        if (n <= 0) {
+            conn->keep_alive = false;
+            return -1;
+        }
+        if (!cb(buf, (size_t)n, userdata)) {
+            conn->keep_alive = false;
+            return -1;
+        }
         rem -= (int64_t)n;
     }
+    conn->body_complete = true;
     return 0;
 }
 
@@ -273,6 +354,26 @@ typedef enum {
     PARSE_HEADER_TOO_LARGE = 3,
 } parse_status_t;
 
+static bool connection_has_token(const tailhttp_req_t *req, const char *token) {
+    size_t tlen = strlen(token);
+    for (size_t i = 0; i < req->header_count; ++i) {
+        if (strcasecmp(req->headers[i].name, "Connection") != 0) continue;
+        const char *p = req->headers[i].value;
+        while (*p) {
+            while (*p == ' ' || *p == '\t' || *p == ',') p++;
+            if (!*p) break;
+            const char *start = p;
+            while (*p && *p != ',') p++;
+            const char *end = p;
+            while (end > start && (end[-1] == ' ' || end[-1] == '\t')) end--;
+            if ((size_t)(end - start) == tlen && strncasecmp(start, token, tlen) == 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static parse_status_t parse_request_head(tailhttp_conn_t *conn, tailhttp_req_t *req) {
     memset(req, 0, sizeof(*req));
     req->content_length = -1;
@@ -291,7 +392,8 @@ static parse_status_t parse_request_head(tailhttp_conn_t *conn, tailhttp_req_t *
     if (!sp2 || sp2 == sp1) return PARSE_BAD_REQUEST;
     *sp2++ = '\0';
 
-    if (strcmp(sp2, "HTTP/1.1") != 0 && strcmp(sp2, "HTTP/1.0") != 0) {
+    bool is_http11 = (strcmp(sp2, "HTTP/1.1") == 0);
+    if (!is_http11 && strcmp(sp2, "HTTP/1.0") != 0) {
         return PARSE_BAD_REQUEST;
     }
 
@@ -423,8 +525,13 @@ static parse_status_t parse_request_head(tailhttp_conn_t *conn, tailhttp_req_t *
         return PARSE_BAD_REQUEST;
     }
 
+    bool wants_close = connection_has_token(req, "close");
+    bool wants_keep = connection_has_token(req, "keep-alive");
+    conn->keep_alive = wants_close ? false : (is_http11 ? true : wants_keep);
     conn->content_length = req->content_length;
     conn->chunked = req->chunked;
+    conn->body_complete = (!req->chunked && req->content_length <= 0);
+    conn->is_head = (strcmp(req->method, "HEAD") == 0);
     return PARSE_OK;
 }
 
@@ -459,9 +566,25 @@ static bool accum_chunk(const uint8_t *data, size_t len, void *userdata) {
     return true;
 }
 
+static int wait_for_request_bytes(tailhttp_conn_t *conn, int timeout_ms) {
+    if (conn->rx_pos < conn->rx_len) return 1;
+    ssize_t n = recv_interruptible(conn, conn->rx_buf, conn->rx_cap, timeout_ms);
+    if (n > 0) {
+        conn->rx_pos = 0;
+        conn->rx_len = (size_t)n;
+        return 1;
+    }
+    return 0;
+}
+
 static void *conn_worker(void *arg) {
     tailhttp_conn_t *conn = (tailhttp_conn_t *)arg;
     tailhttp_server_t *srv = conn->srv;
+
+    sigset_t pipe_mask;
+    sigemptyset(&pipe_mask);
+    sigaddset(&pipe_mask, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &pipe_mask, NULL);
 
     struct timeval tv = { .tv_sec = 30, .tv_usec = 0 };
     setsockopt(conn->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
@@ -473,23 +596,52 @@ static void *conn_worker(void *arg) {
     int nodelay = 1;
     setsockopt(conn->fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
 
-    tailhttp_req_t req;
-    parse_status_t ps = parse_request_head(conn, &req);
-    if (ps == PARSE_BAD_REQUEST) {
-        tailhttp_send_error(conn, 400, "Bad request", NULL, false);
-    } else if (ps == PARSE_HEADER_TOO_LARGE) {
-        tailhttp_send_error(conn, 431, "Request header fields too large", NULL, false);
-    } else if (ps == PARSE_OK) {
+    int req_count = 0;
+    while (atomic_load_explicit(&srv->running, memory_order_relaxed)) {
+        if (conn->rx_pos >= conn->rx_len) {
+            int idle_ms = (req_count == 0) ? TAILHTTP_INITIAL_IDLE_MS : TAILHTTP_KEEPALIVE_IDLE_MS;
+            if (wait_for_request_bytes(conn, idle_ms) <= 0) {
+                break;
+            }
+        }
+
+        conn->content_length = -1;
+        conn->chunked = false;
+        conn->response_sent = false;
+        conn->keep_alive = false;
+        conn->body_complete = true;
+        conn->send_failed = false;
+        conn->is_head = false;
+
+        tailhttp_req_t req;
+        parse_status_t ps = parse_request_head(conn, &req);
+        if (ps == PARSE_EOF) {
+            break;
+        }
+        if (ps == PARSE_BAD_REQUEST) {
+            conn->keep_alive = false;
+            tailhttp_send_error(conn, 400, "Bad request", NULL, false);
+            break;
+        }
+        if (ps == PARSE_HEADER_TOO_LARGE) {
+            conn->keep_alive = false;
+            tailhttp_send_error(conn, 431, "Request header fields too large", NULL, false);
+            break;
+        }
+
+        req_count++;
         bool streaming = srv->is_streaming && srv->is_streaming(&req, srv->userdata);
         bool body_ok = true;
         if (!streaming && (req.chunked || req.content_length > 0)) {
             if (!req.chunked && req.content_length > TAILHTTP_MAX_BODY_BYTES) {
+                conn->keep_alive = false;
                 tailhttp_send_error(conn, 413, "Payload too large", NULL, false);
                 body_ok = false;
             } else {
                 body_accum_t acc = {0};
                 if (tailhttp_stream_body(conn, accum_chunk, &acc) != 0) {
                     free(acc.buf);
+                    conn->keep_alive = false;
                     tailhttp_send_error(conn, acc.overflow ? 413 : 400,
                                         acc.overflow ? "Payload too large" : "Invalid request body",
                                         NULL, false);
@@ -503,12 +655,20 @@ static void *conn_worker(void *arg) {
         if (body_ok && srv->on_request) {
             srv->on_request(conn, &req, srv->userdata);
             if (!conn->response_sent) {
+                conn->keep_alive = false;
                 tailhttp_send_error(conn, 404, "Not found", NULL, false);
             }
         }
         free_req(&req);
+
+        if (!body_ok || !conn->keep_alive || !conn->body_complete || conn->send_failed) {
+            break;
+        }
     }
 
+    if (!conn->body_complete && conn->response_sent && !conn->send_failed) {
+        shutdown(conn->fd, SHUT_WR);
+    }
     close(conn->fd);
     free(conn->rx_buf);
     free(conn);

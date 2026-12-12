@@ -12,6 +12,9 @@
 #include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#ifdef __linux__
+#include <sys/sendfile.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -133,6 +136,8 @@ void tailhttp_pacer_pace(tailhttp_conn_t *conn, size_t bytes, bool check_rdhup) 
 
 static const char *status_text(int status) {
     switch (status) {
+    case 100: return "Continue";
+    case 103: return "Early Hints";
     case 200: return "OK";
     case 201: return "Created";
     case 204: return "No Content";
@@ -192,34 +197,92 @@ const char *tailhttp_mime_for_path(const char *path) {
     return "application/octet-stream";
 }
 
+static bool conn_can_keep_alive(tailhttp_conn_t *conn, int status) {
+    if (!conn || !conn->keep_alive || !conn->body_complete || status >= 400) {
+        return false;
+    }
+    if (conn->srv && !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) {
+        return false;
+    }
+    return true;
+}
+
 int tailhttp_send_bytes(tailhttp_conn_t *conn, int status, const char *content_type,
                        const void *data, size_t len, const char *extra_headers) {
-    if (!conn) return -1;
+    if (!conn || conn->response_sent || conn->send_failed) return -1;
+    if (status >= 100 && status < 200) {
+        char hdr[4096];
+        int n = snprintf(
+            hdr, sizeof(hdr),
+            "HTTP/1.1 %d %s\r\n"
+            "%s"
+            "\r\n",
+            status, status_text(status),
+            extra_headers ? extra_headers : "");
+        if (n <= 0 || (size_t)n >= sizeof(hdr) || send_all(conn->fd, hdr, (size_t)n) < 0) {
+            conn->send_failed = true;
+            conn->keep_alive = false;
+            return -1;
+        }
+        return 0;
+    }
+    bool keep = conn_can_keep_alive(conn, status);
+    if (!keep) conn->keep_alive = false;
     conn->response_sent = true;
+    bool no_body_status = (status == 204 || status == 304);
+    bool omit_cl = (status == 204);
+    bool suppress_body = conn->is_head || no_body_status;
+    char cl_hdr[64] = "";
+    if (!omit_cl) {
+        snprintf(cl_hdr, sizeof(cl_hdr), "Content-Length: %zu\r\n", len);
+    }
     char hdr[4096];
     int n = snprintf(
         hdr, sizeof(hdr),
         "HTTP/1.1 %d %s\r\n"
         "Content-Type: %s\r\n"
-        "Content-Length: %zu\r\n"
+        "%s"
         "X-Content-Type-Options: nosniff\r\n"
-        "Connection: close\r\n"
+        "Connection: %s\r\n"
         "%s"
         "\r\n",
         status, status_text(status),
         content_type ? content_type : "application/octet-stream",
-        len,
+        cl_hdr,
+        keep ? "keep-alive" : "close",
         extra_headers ? extra_headers : "");
-    if (n <= 0 || (size_t)n >= sizeof(hdr)) return -1;
-    if (send_all(conn->fd, hdr, (size_t)n) < 0) return -1;
-    if (data && len > 0) {
-        if (send_all(conn->fd, data, len) < 0) return -1;
+    if (n <= 0 || (size_t)n >= sizeof(hdr)) {
+        conn->send_failed = true;
+        conn->keep_alive = false;
+        return -1;
+    }
+    if (!suppress_body && data && len > 0 && (size_t)n + len <= sizeof(hdr)) {
+        memcpy(hdr + n, data, len);
+        if (send_all(conn->fd, hdr, (size_t)n + len) < 0) {
+            conn->send_failed = true;
+            conn->keep_alive = false;
+            return -1;
+        }
+        return 0;
+    }
+    if (send_all(conn->fd, hdr, (size_t)n) < 0) {
+        conn->send_failed = true;
+        conn->keep_alive = false;
+        return -1;
+    }
+    if (!suppress_body && data && len > 0) {
+        if (send_all(conn->fd, data, len) < 0) {
+            conn->send_failed = true;
+            conn->keep_alive = false;
+            return -1;
+        }
     }
     return 0;
 }
 
 int tailhttp_send_json(tailhttp_conn_t *conn, int status, const char *json, size_t len,
                       const char *extra_headers) {
+    if (!conn || conn->response_sent || conn->send_failed) return -1;
     char combined[2048];
     snprintf(combined, sizeof(combined),
              "Cache-Control: no-store\r\n%s",
@@ -230,6 +293,7 @@ int tailhttp_send_json(tailhttp_conn_t *conn, int status, const char *json, size
 
 int tailhttp_send_error(tailhttp_conn_t *conn, int status, const char *message,
                        const char *code, bool auth_required) {
+    if (!conn || conn->response_sent || conn->send_failed) return -1;
     tr_jb_t jb;
     tr_jb_init(&jb, 192);
     tr_jb_obj_begin(&jb);
@@ -245,17 +309,60 @@ int tailhttp_send_error(tailhttp_conn_t *conn, int status, const char *message,
     return rc;
 }
 
+static int send_file_fallback(tailhttp_conn_t *conn, int fd, off_t offset,
+                              uint64_t remaining, bool pace_transfer) {
+    uint8_t buf[65536];
+    while (remaining > 0) {
+        if (conn->srv && !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) {
+            conn->send_failed = true;
+            conn->keep_alive = false;
+            return -1;
+        }
+        size_t want = remaining > sizeof(buf) ? sizeof(buf) : (size_t)remaining;
+        ssize_t r = pread(fd, buf, want, offset);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            conn->send_failed = true;
+            conn->keep_alive = false;
+            return -1;
+        }
+        if (r == 0) {
+            conn->send_failed = true;
+            conn->keep_alive = false;
+            return -1;
+        }
+        if (pace_transfer) {
+            tailhttp_pacer_pace(conn, (size_t)r, false);
+            if (conn->srv && !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) {
+                conn->send_failed = true;
+                conn->keep_alive = false;
+                return -1;
+            }
+        }
+        if (send_all(conn->fd, buf, (size_t)r) < 0) {
+            conn->send_failed = true;
+            conn->keep_alive = false;
+            return -1;
+        }
+        offset += r;
+        remaining -= (uint64_t)r;
+    }
+    return 0;
+}
+
 int tailhttp_send_file(tailhttp_conn_t *conn, const char *filepath, const char *content_type,
                       const char *extra_headers) {
-    if (!conn || !filepath) return -1;
+    if (!conn || !filepath || conn->response_sent || conn->send_failed) return -1;
     int fd = open(filepath, O_RDONLY);
     if (fd < 0) return -1;
     struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
         close(fd);
         return -1;
     }
 
+    bool keep = conn_can_keep_alive(conn, 200);
+    if (!keep) conn->keep_alive = false;
     conn->response_sent = true;
     char hdr[4096];
     int n = snprintf(
@@ -264,49 +371,81 @@ int tailhttp_send_file(tailhttp_conn_t *conn, const char *filepath, const char *
         "Content-Type: %s\r\n"
         "Content-Length: %llu\r\n"
         "X-Content-Type-Options: nosniff\r\n"
-        "Connection: close\r\n"
+        "Connection: %s\r\n"
         "%s"
         "\r\n",
         content_type ? content_type : "application/octet-stream",
         (unsigned long long)st.st_size,
+        keep ? "keep-alive" : "close",
         extra_headers ? extra_headers : "");
     if (n <= 0 || (size_t)n >= sizeof(hdr) || send_all(conn->fd, hdr, (size_t)n) < 0) {
+        conn->send_failed = true;
+        conn->keep_alive = false;
         close(fd);
         return -1;
     }
+    if (conn->is_head) {
+        close(fd);
+        return 0;
+    }
 
+    uint64_t remaining = (uint64_t)st.st_size;
+    off_t offset = 0;
     bool pace_transfer = (st.st_size >= (256 * 1024));
-    uint8_t buf[65536];
-    for (;;) {
+
+#ifdef __linux__
+    while (remaining > 0) {
         if (conn->srv && !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) {
+            conn->send_failed = true;
+            conn->keep_alive = false;
             close(fd);
             return -1;
         }
-        ssize_t r = read(fd, buf, sizeof(buf));
-        if (r < 0) {
+        uint64_t cap_bps = pace_transfer ? tailhttp_pacer_current_cap_bps() : 0;
+        size_t max_slice = (cap_bps > 0) ? (128u * 1024u) : (4u * 1024u * 1024u);
+        size_t slice = remaining > max_slice ? max_slice : (size_t)remaining;
+        ssize_t sent = sendfile(conn->fd, fd, &offset, slice);
+        if (sent < 0) {
             if (errno == EINTR) continue;
+            if (errno == EINVAL || errno == ENOSYS) {
+                int rc = send_file_fallback(conn, fd, offset, remaining, pace_transfer);
+                close(fd);
+                return rc;
+            }
+            conn->send_failed = true;
+            conn->keep_alive = false;
             close(fd);
             return -1;
         }
-        if (r == 0) break;
+        if (sent == 0) {
+            conn->send_failed = true;
+            conn->keep_alive = false;
+            close(fd);
+            return -1;
+        }
+        remaining -= (uint64_t)sent;
         if (pace_transfer) {
-            tailhttp_pacer_pace(conn, (size_t)r, false);
-            if (conn->srv && !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) {
+            tailhttp_pacer_pace(conn, (size_t)sent, false);
+            if (remaining > 0 && conn->srv &&
+                !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) {
+                conn->send_failed = true;
+                conn->keep_alive = false;
                 close(fd);
                 return -1;
             }
         }
-        if (send_all(conn->fd, buf, (size_t)r) < 0) {
-            close(fd);
-            return -1;
-        }
     }
     close(fd);
     return 0;
+#else
+    int rc = send_file_fallback(conn, fd, offset, remaining, pace_transfer);
+    close(fd);
+    return rc;
+#endif
 }
 
 int tailhttp_serve_static(tailhttp_conn_t *conn, const char *web_dir, const char *req_path) {
-    if (!conn || !web_dir || !req_path) return -1;
+    if (!conn || !web_dir || !req_path || conn->response_sent || conn->send_failed) return -1;
     if (strstr(req_path, "..") != NULL || strchr(req_path, '\\') != NULL) {
         return tailhttp_send_error(conn, 403, "Forbidden", NULL, false);
     }
@@ -336,7 +475,10 @@ int tailhttp_serve_static(tailhttp_conn_t *conn, const char *web_dir, const char
     const char *mime = tailhttp_mime_for_path(resolved);
     const char *extra = "Cache-Control: no-cache\r\n";
     if (tailhttp_send_file(conn, resolved, mime, extra) != 0) {
-        return tailhttp_send_error(conn, 404, "Not found", NULL, false);
+        if (!conn->response_sent) {
+            return tailhttp_send_error(conn, 404, "Not found", NULL, false);
+        }
+        return -1;
     }
     return 0;
 }

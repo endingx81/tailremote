@@ -15,6 +15,10 @@ struct tailhttp_conn {
     int64_t content_length;
     bool chunked;
     bool response_sent;
+    bool keep_alive;
+    bool body_complete;
+    bool send_failed;
+    bool is_head;
     tailhttp_server_t *srv;
 };
 
