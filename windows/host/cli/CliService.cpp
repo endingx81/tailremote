@@ -45,65 +45,6 @@ void ensureTrayRunning() {
     launchTrayDetached();
 }
 
-bool startWindowsServiceIfStopped(std::string& errOut) {
-    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-    if (!scm) return false;
-    SC_HANDLE svc = OpenServiceW(scm, L"TailRemote", SERVICE_QUERY_STATUS | SERVICE_START);
-    bool canStart = (svc != nullptr);
-    if (!svc) svc = OpenServiceW(scm, L"TailRemote", SERVICE_QUERY_STATUS);
-    if (!svc) {
-        CloseServiceHandle(scm);
-        return false;
-    }
-    SERVICE_STATUS_PROCESS ssp{};
-    DWORD needed = 0;
-    bool queried = QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp),
-                                        sizeof(ssp), &needed) != FALSE;
-    if (!queried || ssp.dwCurrentState == SERVICE_RUNNING || ssp.dwCurrentState == SERVICE_START_PENDING) {
-        CloseServiceHandle(svc);
-        CloseServiceHandle(scm);
-        return false;
-    }
-
-    bool started = false;
-    if (canStart) {
-        started = StartServiceW(svc, 0, nullptr) != FALSE || GetLastError() == ERROR_SERVICE_ALREADY_RUNNING;
-    }
-    if (!started) {
-        SHELLEXECUTEINFOW sei{sizeof(sei)};
-        sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-        sei.lpVerb = L"runas";
-        sei.lpFile = L"sc.exe";
-        sei.lpParameters = L"start TailRemote";
-        sei.nShow = SW_HIDE;
-        if (ShellExecuteExW(&sei)) {
-            if (sei.hProcess) {
-                WaitForSingleObject(sei.hProcess, 15000);
-                CloseHandle(sei.hProcess);
-            }
-            started = true;
-        } else {
-            DWORD e = GetLastError();
-            errOut = (e == ERROR_CANCELLED)
-                ? "Administrator approval was cancelled while starting the TailRemote service."
-                : "Could not start the TailRemote service (administrator privileges required).";
-        }
-    }
-    if (started) {
-        for (int i = 0; i < 40; ++i) {
-            if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp),
-                                     sizeof(ssp), &needed) &&
-                ssp.dwCurrentState == SERVICE_RUNNING) {
-                break;
-            }
-            Sleep(250);
-        }
-    }
-    CloseServiceHandle(svc);
-    CloseServiceHandle(scm);
-    return started;
-}
-
 bool stopWindowsServiceIfRunning(bool& attempted, std::string& errOut) {
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
     if (!scm) return false;
@@ -181,10 +122,11 @@ int runStart() {
     if (!fs::exists(exe)) {
         return fail("Could not locate TailRemote.exe");
     }
-    if (serviceInstalled()) {
-        std::string svcErr;
-        startWindowsServiceIfStopped(svcErr);
-        if (!svcErr.empty()) return fail(svcErr);
+    if (serviceManaged()) {
+        auto sr = ensureServiceRunning(true);
+        if (sr.status == ServiceStartStatus::Cancelled || sr.status == ServiceStartStatus::Failed) {
+            return fail(sr.error.empty() ? "Could not start the TailRemote service." : sr.error);
+        }
     }
     if (!launchTrayDetached()) {
         return fail("Could not launch TailRemote.exe");

@@ -3,6 +3,8 @@
 #include "Firewall.h"
 #include "Tailnet.h"
 #include "WinFs.h"
+#include <objbase.h>
+#include <shellapi.h>
 #include <wtsapi32.h>
 #include <cstdio>
 #include <string>
@@ -207,6 +209,84 @@ void stopUserHost() {
         for (int i = 0; i < 30 && IsWindow(existing); ++i) Sleep(100);
     }
 }
+
+bool queryServiceStatus(SC_HANDLE svc, SERVICE_STATUS_PROCESS& ssp) {
+    DWORD needed = 0;
+    return QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO,
+                                reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &needed) != FALSE;
+}
+
+bool isServiceDisabled(SC_HANDLE svc) {
+    DWORD cfgBytes = 0;
+    QueryServiceConfigW(svc, nullptr, 0, &cfgBytes);
+    if (cfgBytes == 0) return false;
+    std::vector<BYTE> buf(cfgBytes);
+    auto* cfg = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(buf.data());
+    if (!QueryServiceConfigW(svc, cfg, cfgBytes, &cfgBytes)) return false;
+    return cfg->dwStartType == SERVICE_DISABLED;
+}
+
+bool isCancelled(const std::atomic_bool* cancel) {
+    return cancel && cancel->load(std::memory_order_relaxed);
+}
+
+bool waitWhileServiceState(SC_HANDLE svc, DWORD pendingState, DWORD timeoutMs,
+                           const std::atomic_bool* cancel, DWORD& stateOut) {
+    const ULONGLONG deadline = GetTickCount64() + timeoutMs;
+    for (;;) {
+        SERVICE_STATUS_PROCESS ssp{};
+        if (!queryServiceStatus(svc, ssp)) return false;
+        stateOut = ssp.dwCurrentState;
+        if (stateOut != pendingState) return true;
+        if (isCancelled(cancel) || GetTickCount64() >= deadline) return false;
+        Sleep(100);
+    }
+}
+
+bool waitForServiceRunning(SC_HANDLE svc, DWORD timeoutMs,
+                           const std::atomic_bool* cancel, DWORD* lastStateOut = nullptr) {
+    const ULONGLONG deadline = GetTickCount64() + timeoutMs;
+    for (;;) {
+        SERVICE_STATUS_PROCESS ssp{};
+        if (!queryServiceStatus(svc, ssp)) return false;
+        if (lastStateOut) *lastStateOut = ssp.dwCurrentState;
+        if (ssp.dwCurrentState == SERVICE_RUNNING) return true;
+        if (ssp.dwCurrentState == SERVICE_STOPPED) return false;
+        if (isCancelled(cancel) || GetTickCount64() >= deadline) return false;
+        Sleep(100);
+    }
+}
+
+struct ScopedStaCom {
+    bool initialized = false;
+    ScopedStaCom() {
+        initialized = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));
+    }
+    ~ScopedStaCom() {
+        if (initialized) CoUninitialize();
+    }
+};
+
+struct ScopedMutexLock {
+    HANDLE h = nullptr;
+    bool locked = false;
+    ~ScopedMutexLock() {
+        if (locked && h) ReleaseMutex(h);
+    }
+    bool acquire(HANDLE mutex, DWORD timeoutMs, const std::atomic_bool* cancel) {
+        h = mutex;
+        const ULONGLONG deadline = GetTickCount64() + timeoutMs;
+        for (;;) {
+            const DWORD wait = WaitForSingleObject(h, 100);
+            if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED) {
+                locked = true;
+                return true;
+            }
+            if (wait != WAIT_TIMEOUT) return false;
+            if (isCancelled(cancel) || GetTickCount64() >= deadline) return false;
+        }
+    }
+};
 } // namespace
 
 void wakeDisplay() {
@@ -340,6 +420,185 @@ int uninstallService() {
     if (!DeleteService(svc) && GetLastError() != ERROR_SERVICE_MARKED_FOR_DELETE)
         return 3;
     return 0;
+}
+
+int startService() {
+    ScHandle scm{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)};
+    if (!scm) return 1;
+    ScHandle svc{OpenServiceW(scm, kServiceName, SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG | SERVICE_START)};
+    if (!svc) return 2;
+    if (isServiceDisabled(svc)) return 5;
+
+    SERVICE_STATUS_PROCESS ssp{};
+    if (!queryServiceStatus(svc, ssp)) return 2;
+    if (ssp.dwCurrentState == SERVICE_RUNNING) return 0;
+
+    DWORD state = ssp.dwCurrentState;
+    if (state == SERVICE_STOP_PENDING) {
+        if (!waitWhileServiceState(svc, SERVICE_STOP_PENDING, 5000, nullptr, state)) return 6;
+        if (state == SERVICE_RUNNING) return 0;
+    }
+
+    if (state != SERVICE_START_PENDING && state != SERVICE_CONTINUE_PENDING) {
+        if (!StartServiceW(svc, 0, nullptr) && GetLastError() != ERROR_SERVICE_ALREADY_RUNNING) {
+            return 3;
+        }
+    }
+    return waitForServiceRunning(svc, 10000, nullptr) ? 0 : 4;
+}
+
+int requestStartService() {
+    auto exe = fs::join(executableDirectory(), L"TailRemote.exe");
+    if (!fs::exists(exe)) return 1;
+    ScopedStaCom com;
+    SHELLEXECUTEINFOW sei{sizeof(sei)};
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = exe.c_str();
+    sei.lpParameters = L"--start-service";
+    sei.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&sei)) {
+        return GetLastError() == ERROR_CANCELLED ? 2 : 1;
+    }
+    if (sei.hProcess) {
+        WinHandle proc{sei.hProcess};
+        if (WaitForSingleObject(proc, 15000) != WAIT_OBJECT_0) return 3;
+        DWORD exitCode = 1;
+        if (!GetExitCodeProcess(proc, &exitCode) || exitCode != 0) return 1;
+    }
+    return 0;
+}
+
+ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_bool* cancel) {
+    if (isCancelled(cancel)) return {ServiceStartStatus::Cancelled, ""};
+    ScHandle scm{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)};
+    if (!scm) return {ServiceStartStatus::Failed, "Could not connect to the Windows Service Control Manager."};
+
+    bool canStart = true;
+    bool canQueryConfig = true;
+    ScHandle svc{OpenServiceW(scm, kServiceName, SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG | SERVICE_START)};
+    if (!svc) {
+        canStart = false;
+        svc.h = OpenServiceW(scm, kServiceName, SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG);
+    }
+    if (!svc) {
+        canQueryConfig = false;
+        svc.h = OpenServiceW(scm, kServiceName, SERVICE_QUERY_STATUS);
+    }
+    if (!svc) {
+        if (GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST) {
+            return {ServiceStartStatus::NotManaged, ""};
+        }
+        return {ServiceStartStatus::Failed, "Could not query the TailRemote service."};
+    }
+
+    SERVICE_STATUS_PROCESS ssp{};
+    if (!queryServiceStatus(svc, ssp)) {
+        return {ServiceStartStatus::Failed, "Could not query the TailRemote service status."};
+    }
+    if (ssp.dwCurrentState == SERVICE_RUNNING) {
+        return {ServiceStartStatus::AlreadyRunning, ""};
+    }
+    if (canQueryConfig && isServiceDisabled(svc)) {
+        return {ServiceStartStatus::NotManaged, ""};
+    }
+
+    WinHandle startGuard{CreateMutexW(nullptr, FALSE, L"Local\\TailRemote.ServiceStart")};
+    ScopedMutexLock startLock;
+    if (startGuard && !startLock.acquire(startGuard, 25000, cancel)) {
+        if (isCancelled(cancel)) return {ServiceStartStatus::Cancelled, ""};
+        return {ServiceStartStatus::InProgress, ""};
+    }
+
+    if (!queryServiceStatus(svc, ssp)) {
+        return {ServiceStartStatus::Failed, "Could not query the TailRemote service status."};
+    }
+    if (ssp.dwCurrentState == SERVICE_RUNNING) {
+        return {ServiceStartStatus::AlreadyRunning, ""};
+    }
+    if (ssp.dwCurrentState == SERVICE_START_PENDING || ssp.dwCurrentState == SERVICE_CONTINUE_PENDING) {
+        DWORD lastState = ssp.dwCurrentState;
+        if (waitForServiceRunning(svc, 10000, cancel, &lastState)) {
+            return {ServiceStartStatus::AlreadyRunning, ""};
+        }
+        if (isCancelled(cancel)) return {ServiceStartStatus::Cancelled, ""};
+        if (lastState != SERVICE_STOPPED) {
+            return {ServiceStartStatus::Failed, "Timed out waiting for the TailRemote service to start."};
+        }
+        ssp.dwCurrentState = SERVICE_STOPPED;
+    }
+    if (canQueryConfig && isServiceDisabled(svc)) {
+        return {ServiceStartStatus::NotManaged, ""};
+    }
+    if (ssp.dwCurrentState == SERVICE_STOP_PENDING) {
+        DWORD state = ssp.dwCurrentState;
+        if (!waitWhileServiceState(svc, SERVICE_STOP_PENDING, 5000, cancel, state)) {
+            if (isCancelled(cancel)) return {ServiceStartStatus::Cancelled, ""};
+            return {ServiceStartStatus::Failed, "Timed out waiting for the TailRemote service to stop."};
+        }
+        if (state == SERVICE_RUNNING) {
+            return {ServiceStartStatus::AlreadyRunning, ""};
+        }
+    }
+
+    bool needElevation = !canStart;
+    if (canStart) {
+        if (!StartServiceW(svc, 0, nullptr)) {
+            const DWORD err = GetLastError();
+            if (err == ERROR_ACCESS_DENIED) {
+                needElevation = true;
+            } else if (err != ERROR_SERVICE_ALREADY_RUNNING) {
+                return {ServiceStartStatus::Failed, "Could not start the TailRemote service."};
+            }
+        }
+    }
+
+    if (needElevation) {
+        if (!allowElevation) {
+            return {ServiceStartStatus::Failed, "Administrator privileges are required to start the TailRemote service."};
+        }
+        auto dir = executableDirectory();
+        auto exe = fs::join(dir, L"TailRemote.exe");
+        if (!fs::exists(exe)) {
+            return {ServiceStartStatus::Failed, "Could not locate TailRemote.exe."};
+        }
+        std::wstring cmd = L"\"" + exe + L"\" --request-start-service";
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
+                            CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi)) {
+            return {ServiceStartStatus::Failed, "Could not start the TailRemote service (administrator privileges required)."};
+        }
+        CloseHandle(pi.hThread);
+        WinHandle proc{pi.hProcess};
+        for (;;) {
+            const DWORD wait = WaitForSingleObject(proc, 100);
+            if (wait == WAIT_OBJECT_0) break;
+            if (wait != WAIT_TIMEOUT) {
+                return {ServiceStartStatus::Failed, "Could not start the TailRemote service."};
+            }
+            if (isCancelled(cancel)) return {ServiceStartStatus::Cancelled, ""};
+        }
+        DWORD exitCode = 1;
+        if (!GetExitCodeProcess(proc, &exitCode)) {
+            return {ServiceStartStatus::Failed, "Could not start the TailRemote service."};
+        }
+        if (exitCode == 2) {
+            return {ServiceStartStatus::Cancelled, "Administrator approval was cancelled while starting the TailRemote service."};
+        }
+        if (exitCode == 3) {
+            return {ServiceStartStatus::Failed, "Timed out waiting for the TailRemote service to start."};
+        }
+        if (exitCode != 0) {
+            return {ServiceStartStatus::Failed, "Could not start the TailRemote service (administrator privileges required)."};
+        }
+    }
+
+    if (!waitForServiceRunning(svc, 10000, cancel)) {
+        if (isCancelled(cancel)) return {ServiceStartStatus::Cancelled, ""};
+        return {ServiceStartStatus::Failed, "Timed out waiting for the TailRemote service to start."};
+    }
+    return {ServiceStartStatus::Started, ""};
 }
 
 int runService() {
