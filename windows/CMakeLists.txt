@@ -97,6 +97,7 @@ if(MSVC)
   # Keep /Ob1 on hot per-frame / per-packet TUs; compile cold control-plane TUs with /Ob0 for size.
   set(_tv_hot_tus
     Desktop.cpp DesktopCapture.cpp DesktopColor.cpp DesktopGdi.cpp Encoder.cpp TailOpus.c
+    tailrtc_crypto.c tailrtc_send.c
     srtp_wrap.c rtp_rtcp.c bwe.c tailrtc_media.c tailrtc_transport.c sctp_data.c
   )
   foreach(_tgt media rtc tailrtc)
