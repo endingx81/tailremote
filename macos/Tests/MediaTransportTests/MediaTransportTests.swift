@@ -13,11 +13,6 @@ final class MediaTransportTests: XCTestCase {
 
     override class func setUp() {
         super.setUp()
-        // Register the legacy M158 backend only in tests for A/B benchmarking.
-        MediaTransportRegistry.register(.m158) { useSystemAudioCapture in
-            M158WebRTCBackend(useSystemAudioCapture: useSystemAudioCapture)
-        }
-        // Honor TAILREMOTE_MEDIA_BACKEND so running with tailrtc or m158 tests the requested engine.
         // Use synthetic audio mode so black-box tests do not require ScreenCaptureKit permissions.
         requestedBackendKind = MediaTransportRegistry.configuredKind()
         backendInitError = nil
@@ -784,9 +779,8 @@ final class MediaTransportTests: XCTestCase {
 
     @MainActor
     func test07_LifecycleSequentialConcurrentAndEnvSwitch() async throws {
-        // Verify runtime env switch hook defaults to tailrtc and recognizes m158 and lite alias.
+        // Verify runtime env switch hook defaults to tailrtc and recognizes the lite alias.
         XCTAssertEqual(MediaTransportRegistry.configuredKind(environment: [:]), .tailrtc)
-        XCTAssertEqual(MediaTransportRegistry.configuredKind(environment: ["TAILREMOTE_MEDIA_BACKEND": "m158"]), .m158)
         XCTAssertEqual(MediaTransportRegistry.configuredKind(environment: ["TAILREMOTE_MEDIA_BACKEND": "tailrtc"]), .tailrtc)
         XCTAssertEqual(MediaTransportRegistry.configuredKind(environment: ["TAILREMOTE_MEDIA_BACKEND": "lite"]), .tailrtc)
         XCTAssertEqual(MediaTransportRegistry.configuredKind(environment: ["TAILREMOTE_MEDIA_BACKEND": "invalid"]), .tailrtc)

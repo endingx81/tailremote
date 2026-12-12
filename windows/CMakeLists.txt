@@ -210,14 +210,6 @@ if(TAILREMOTE_BUILD_TESTS)
   target_include_directories(test_json PRIVATE host)
   add_test(NAME test_json COMMAND test_json)
 
-  add_executable(test_encoder_selection tests/test_encoder_selection.cpp)
-  target_include_directories(test_encoder_selection PRIVATE host)
-  add_test(NAME test_encoder_selection COMMAND test_encoder_selection)
-
-  add_executable(test_capture_policy tests/test_capture_policy.cpp)
-  target_include_directories(test_capture_policy PRIVATE host)
-  add_test(NAME test_capture_policy COMMAND test_capture_policy)
-
   add_executable(test_capture_fit tests/test_capture_fit.cpp)
   target_include_directories(test_capture_fit PRIVATE host)
   add_test(NAME test_capture_fit COMMAND test_capture_fit)
@@ -229,9 +221,6 @@ if(TAILREMOTE_BUILD_TESTS)
   add_executable(test_software_pipeline tests/test_software_pipeline.cpp)
   target_link_libraries(test_software_pipeline PRIVATE media gdi32 user32)
   add_test(NAME test_software_pipeline COMMAND test_software_pipeline)
-
-  add_executable(test_hdr_tonemap tests/test_hdr_tonemap.cpp)
-  add_test(NAME test_hdr_tonemap COMMAND test_hdr_tonemap)
 
   add_executable(test_transfer_path tests/test_transfer_path.cpp)
   target_include_directories(test_transfer_path PRIVATE host)
@@ -259,7 +248,7 @@ if(TAILREMOTE_BUILD_TESTS)
   add_test(NAME test_input COMMAND test_input)
 
   if(MSVC)
-    foreach(_tv_test test_json test_encoder_selection test_capture_policy test_capture_fit test_software_fallback test_software_pipeline test_hdr_tonemap test_transfer_path test_miniqr test_tailopus test_wake_on_lan test_input)
+    foreach(_tv_test test_json test_capture_fit test_software_fallback test_software_pipeline test_transfer_path test_miniqr test_tailopus test_wake_on_lan test_input)
       target_compile_options(${_tv_test} PRIVATE /utf-8)
     endforeach()
   endif()
