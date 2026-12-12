@@ -19,6 +19,9 @@ final class PlatformTransfer {
     nonisolated static let maxTransferIdLength = 48
     private nonisolated static let clipboardFileTTL: TimeInterval = 24 * 60 * 60
     private var timer: Timer?
+    var pasteboard: NSPasteboard = .general {
+        didSet { lastChangeCount = pasteboard.changeCount }
+    }
     private var lastChangeCount = NSPasteboard.general.changeCount
     private var downloads: [String: DownloadEntry] = [:]
     private var downloadOrder: [String] = []
@@ -45,7 +48,7 @@ final class PlatformTransfer {
         if active {
             Self.pruneOldClipboardFiles()
             guard timer == nil else { return }
-            lastChangeCount = NSPasteboard.general.changeCount
+            lastChangeCount = pasteboard.changeCount
             timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.pollPasteboard() }
             }
@@ -56,7 +59,7 @@ final class PlatformTransfer {
     }
 
     func clipboardText() -> String {
-        guard let text = NSPasteboard.general.string(forType: .string),
+        guard let text = pasteboard.string(forType: .string),
               text.utf8.count <= Self.maxClipboardTextBytes else { return "" }
         return text
     }
@@ -73,7 +76,7 @@ final class PlatformTransfer {
               textBytes + htmlBytes <= Self.maxClipboardTextBytes else {
             throw PlatformError("Clipboard content exceeds 2 MB limit.", status: 413)
         }
-        let pb = NSPasteboard.general
+        let pb = pasteboard
         pb.clearContents()
         if let html, !html.isEmpty {
             pb.setString(html, forType: .html)
@@ -273,12 +276,17 @@ final class PlatformTransfer {
         return cur
     }
 
-    func setClipboardFiles(_ filenames: [String]) throws {
+    struct ResolvedClipboardFile: Sendable {
+        let url: URL
+        let isRegularFile: Bool
+    }
+
+    func resolveClipboardFiles(_ filenames: [String]) throws -> [ResolvedClipboardFile] {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("TailRemoteClipboard", isDirectory: true)
         guard Self.lstatMode(at: dir.path) == S_IFDIR else {
             throw PlatformError("No valid clipboard files.", status: 400)
         }
-        var items: [(url: URL, isRegularFile: Bool)] = []
+        var items: [ResolvedClipboardFile] = []
         for raw in filenames {
             guard let segments = Self.parseSafeRelativePath(raw, percentDecode: false) else { continue }
             var cur = dir
@@ -305,13 +313,18 @@ final class PlatformTransfer {
                 }
             }
             if valid {
-                items.append((cur, leafIsRegularFile))
+                items.append(ResolvedClipboardFile(url: cur, isRegularFile: leafIsRegularFile))
             }
         }
         guard !items.isEmpty else {
             throw PlatformError("No valid clipboard files.", status: 400)
         }
-        let pb = NSPasteboard.general
+        return items
+    }
+
+    func writeClipboardFiles(_ items: [ResolvedClipboardFile]) {
+        guard !items.isEmpty else { return }
+        let pb = pasteboard
         pb.clearContents()
         // For a single PNG/JPEG screenshot, also place image representation so chat/design apps paste inline.
         if items.count == 1, items[0].isRegularFile,
@@ -322,6 +335,11 @@ final class PlatformTransfer {
             pb.writeObjects(items.map { $0.url as NSURL })
         }
         lastChangeCount = pb.changeCount
+    }
+
+    func setClipboardFiles(_ filenames: [String]) throws {
+        let items = try resolveClipboardFiles(filenames)
+        writeClipboardFiles(items)
     }
 
     private nonisolated func resolveOrReserveTopDir(
@@ -515,7 +533,7 @@ final class PlatformTransfer {
     }
 
     func pollPasteboard() {
-        let pb = NSPasteboard.general
+        let pb = pasteboard
         let current = pb.changeCount
         guard current != lastChangeCount else { return }
         lastChangeCount = current
