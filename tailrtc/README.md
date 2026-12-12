@@ -36,13 +36,12 @@ tailrtc/
 
 ## Release Benchmark vs. `WebRTC M158`
 
-Measured on Apple M3 Pro (`swift test -c release`), running a high-entropy desktop workload (`1440p60` and `4K60 HEVC`) from both Google `libwebrtc M158` and `TailRTC` into the same black-box `libwebrtc M158` receiver through a seeded local UDP network-impairment proxy:
+Measured on Apple M3 Pro (`swift test -c release`), running high-entropy desktop workloads (`4K60`, `1440p120` HEVC, and impaired `1440p60` H.264) from both Google `libwebrtc M158` and `TailRTC` into the same black-box `libwebrtc M158` receiver through a seeded local UDP network-impairment proxy:
 
 | Scenario | `libwebrtc M158` | `TailRTC` (Pure C11) |
 |---|---:|---:|
-| `1440p60` HEVC Clean LAN (180 frames, 60 fps) | 61.2 fps (7 drops), steady p50/p95/p99 14.3 / 21.4 / 22.3 ms (full p99 176.4 ms), CPU 40.4% | **59.9 fps (180/180, 0 drops)**, steady **11.5 / 16.5 / 17.1 ms** (full p99 **25.9 ms, -85%**), CPU **38.6%** |
-| `1440p60` H.264 Clean LAN (180 frames, 60 fps) | Stalled at low initial bitrate (0.5 fps, 239 drops) | **60.0 fps (180/180, 0 drops)**, steady p50/p95/p99 **17.4 / 18.7 / 19.8 ms** (full p99 **21.2 ms**), CPU **35.0%** |
 | `4K60` HEVC Clean LAN (150 frames, 60 fps) | 59.6 fps (11 drops), steady p99 38.3 ms (full p99 151.2 ms), CPU 52.2% | **60.0 fps (150/150, 0 drops)**, steady p50/p95/p99 **18.0 / 21.2 / 22.1 ms** (full p99 **23.9 ms, -84%**), CPU **45.3% (-13%)** |
+| `1440p120` HEVC Clean LAN (3s, 120 fps) | 117.5 fps (341/361, 20 drops), steady p50/p95/p99 79.4 / 84.7 / 87.3 ms (full p99 159.8 ms), CPU 27.0% | **120.3 fps (351/351, 0 drops)**, steady p50/p95/p99 **8.8 / 10.8 / 11.7 ms (-87%)** (full p99 **33.4 ms, -79%**), CPU 36.4% |
 | `1440p60` 3% Loss + 80 ms RTT + Keyframe Burst (H.264) | Stalled (4.8 fps, 1.7 Mbps) | **38.2–41.0 fps, 12.5 Mbps, 0 queue drops** |
 | `1440p60` 20 -> 4 -> 15 Mbps Step (H.264, 20 ms RTT) | 4.6 / 1.3 / 0.7 Mbps, 2,930 queue drops, p50/p95 98.0 / 1,723.4 ms | **7.7 / 2.0 / 13.0 Mbps, 139 queue drops (-95%), p50/p95 42.8 / 121–132 ms (-92% p95)** |
 | 79.8 KiB DataChannel ordered delivery | 27.0 ms (`dcSCTP`) | **24.9 ms** (pure C11 SCTP) |
