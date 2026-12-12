@@ -62,6 +62,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private var fps = 60
     private var limits: CaptureLimits!
     private var maxSize: (width: Int, height: Int)?
+    private var showCursor = false
     private(set) var displayID: CGDirectDisplayID = 0
     #if !TAILREMOTE_RELEASE_APP
     var trace: FrameTrace?
@@ -86,6 +87,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private var dropRetriesRemaining = 0
     private var dropRetryTimer: DispatchSourceTimer?
     private var inPostStopPhase = false
+    private var activeStreamID: ObjectIdentifier?
 
     deinit {
         settleTimer?.cancel()
@@ -113,7 +115,20 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         let current = stream
         stream = nil
         config = nil
+        queue.sync {
+            self.activeStreamID = nil
+        }
         return current
+    }
+
+    func resetFrameStateForRestart() {
+        queue.sync {
+            self.cancelSettleTimerLocked()
+            self.cancelDropRetryTimerLocked()
+            self.firstPictureBuffer = nil
+            self.lastPixelBuffer = nil
+            self.forceNextKeyframe = true
+        }
     }
 
     @MainActor
@@ -227,6 +242,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         self.limits = limits
         self.maxSize = maxSize
+        self.showCursor = showCursor
         self.displayID = displayID
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         try Task.checkCancellation()
@@ -245,13 +261,31 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         config.queueDepth = 3
         config.showsCursor = showCursor
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
-        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        let streamID = ObjectIdentifier(stream)
+        queue.sync { self.activeStreamID = streamID }
+        do {
+            try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        } catch {
+            queue.sync {
+                if self.activeStreamID == streamID { self.activeStreamID = nil }
+            }
+            throw error
+        }
         if Task.isCancelled {
+            queue.sync {
+                if self.activeStreamID == streamID { self.activeStreamID = nil }
+            }
             try? stream.removeStreamOutput(self, type: .screen)
             throw CancellationError()
         }
         self.config = config
         self.stream = stream
+    }
+
+    @MainActor
+    func reprepare(displayID: CGDirectDisplayID) async throws {
+        guard let limits else { throw MediaError("Capture stream is not configured.") }
+        try await prepare(displayID: displayID, fps: fps, limits: limits, maxSize: maxSize, showCursor: showCursor)
     }
 
     static func fittedPixelSize(width: Int, height: Int, fps: Int, limits: CaptureLimits,
@@ -342,6 +376,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
         }
         if let showCursor {
+            self.showCursor = showCursor
             config.showsCursor = showCursor
         }
         applyFittedSize(to: config)
@@ -363,6 +398,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             self.displayID = prevDisplayID
             self.nativePixelSize = prevNativeSize
             self.fps = prevFps
+            self.showCursor = prevShowsCursor
             config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(prevFps))
             config.showsCursor = prevShowsCursor
             applyFittedSize(to: config)
@@ -375,13 +411,18 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 
     @MainActor
     func update(fps: Int? = nil, showCursor: Bool? = nil) async throws {
-        guard let stream, let config else { return }
         if let fps {
             self.fps = fps
             queue.sync {
                 self.queueFps = max(1, fps)
                 self.recentMotionIntervalMs = 0
             }
+        }
+        if let showCursor {
+            self.showCursor = showCursor
+        }
+        guard let stream, let config else { return }
+        if let fps {
             applyFittedSize(to: config)
             config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
         }
@@ -421,6 +462,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard activeStreamID == ObjectIdentifier(stream) else { return }
         guard type == .screen, sample.isValid,
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
                 as? [[SCStreamFrameInfo: Any]], let status = attachments.first?[.status] as? Int else { return }
@@ -466,8 +508,16 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        NSLog("Screen capture stopped: %@", error.localizedDescription)
-        stop()
-        didStop?()
+        let stoppedID = ObjectIdentifier(stream)
+        queue.async { [weak self] in
+            guard let self, self.activeStreamID == stoppedID else { return }
+            self.activeStreamID = nil
+            self.cancelSettleTimerLocked()
+            self.cancelDropRetryTimerLocked()
+            self.firstPictureBuffer = nil
+            self.lastPixelBuffer = nil
+            NSLog("Screen capture stopped: %@", error.localizedDescription)
+            self.didStop?()
+        }
     }
 }

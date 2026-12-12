@@ -7,20 +7,112 @@ final class MediaEngine {
     private let backend: any MediaTransportBackend
     private var sessions: [String: ActiveSession] = [:]
     private var activity: NSObjectProtocol?
+    private nonisolated(unsafe) var screenWakeObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var displayReconfigRegistered = false
+    private var captureRestartTask: Task<Void, Never>?
     var onAllSessionsClosed: (() -> Void)?
     var onSessionCountChanged: ((Int) -> Void)?
+
+    deinit {
+        if let observer = screenWakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            screenWakeObserver = nil
+        }
+        if displayReconfigRegistered {
+            CGDisplayRemoveReconfigurationCallback(
+                Self.displayReconfigurationCallback,
+                Unmanaged.passUnretained(self).toOpaque()
+            )
+            displayReconfigRegistered = false
+        }
+    }
+
+    private func startDisplayObservers() {
+        if screenWakeObserver == nil {
+            screenWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.screensDidWakeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.scheduleCaptureRestart()
+                }
+            }
+        }
+        if !displayReconfigRegistered {
+            let status = CGDisplayRegisterReconfigurationCallback(
+                Self.displayReconfigurationCallback,
+                Unmanaged.passUnretained(self).toOpaque()
+            )
+            if status == .success {
+                displayReconfigRegistered = true
+            }
+        }
+    }
+
+    private func stopDisplayObservers() {
+        captureRestartTask?.cancel()
+        captureRestartTask = nil
+        if let observer = screenWakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            screenWakeObserver = nil
+        }
+        if displayReconfigRegistered {
+            CGDisplayRemoveReconfigurationCallback(
+                Self.displayReconfigurationCallback,
+                Unmanaged.passUnretained(self).toOpaque()
+            )
+            displayReconfigRegistered = false
+        }
+    }
+
+    private nonisolated static let displayReconfigurationCallback: CGDisplayReconfigurationCallBack = { _, flags, userInfo in
+        guard let userInfo, !flags.contains(.beginConfigurationFlag) else { return }
+        let relevant: CGDisplayChangeSummaryFlags = [
+            .addFlag, .removeFlag, .enabledFlag, .disabledFlag, .mirrorFlag, .unMirrorFlag
+        ]
+        guard !flags.intersection(relevant).isEmpty else { return }
+        let engine = Unmanaged<MediaEngine>.fromOpaque(userInfo).takeUnretainedValue()
+        Task { @MainActor [weak engine] in
+            engine?.scheduleCaptureRestart()
+        }
+    }
+
+    private func scheduleCaptureRestart() {
+        guard !sessions.isEmpty else { return }
+        captureRestartTask?.cancel()
+        captureRestartTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let self, !Task.isCancelled, !self.sessions.isEmpty else { return }
+            await self.restartActiveCaptures()
+        }
+    }
+
+    private func restartActiveCaptures() async {
+        let activeSessions = Array(sessions)
+        for (id, session) in activeSessions {
+            guard !Task.isCancelled, sessions[id] === session else { continue }
+            await session.restartCapture()
+        }
+    }
 
     private func updateActivity() {
         PlatformPower.setSessionActive(!sessions.isEmpty)
         onSessionCountChanged?(sessions.count)
-        if sessions.isEmpty, let token = activity {
-            ProcessInfo.processInfo.endActivity(token)
-            activity = nil
-        } else if !sessions.isEmpty, activity == nil {
-            activity = ProcessInfo.processInfo.beginActivity(
-                options: [.userInitiated, .latencyCritical],
-                reason: "Active TailRemote remote desktop session"
-            )
+        if sessions.isEmpty {
+            stopDisplayObservers()
+            if let token = activity {
+                ProcessInfo.processInfo.endActivity(token)
+                activity = nil
+            }
+        } else {
+            startDisplayObservers()
+            if activity == nil {
+                activity = ProcessInfo.processInfo.beginActivity(
+                    options: [.userInitiated, .latencyCritical],
+                    reason: "Active TailRemote remote desktop session"
+                )
+            }
         }
     }
 
@@ -115,6 +207,7 @@ final class MediaEngine {
             direct: direct
         )
         session.didFinish = { [weak self] in Task { @MainActor in self?.close(sessionID: id) } }
+        session.didCaptureStop = { [weak self] in self?.scheduleCaptureRestart() }
         session.didStart = { [weak self] in self?.lastSessionError = nil }
         session.didFail = { [weak self] error in self?.lastSessionError = error.localizedDescription }
         session.wireCallbacks()
@@ -161,14 +254,19 @@ final class MediaEngine {
 
     func updateStream(sessionID: String, maxBitrateMbps: Int?, updateBitrate: Bool, fps: Int?, showCursor: Bool? = nil) async throws -> Bool {
         guard let session = sessions[sessionID] else { return false }
-        guard session.transport.updateStream(maxBitrateMbps: maxBitrateMbps, updateBitrate: updateBitrate, fps: fps) else {
-            return false
-        }
         if fps != nil || showCursor != nil {
-            try await session.waitUntilPrepared()
-            try await session.capture.update(fps: fps, showCursor: showCursor)
+            return try await session.serializedSwitch { [weak self] in
+                guard let self, self.sessions[sessionID] === session else { return false }
+                guard session.transport.updateStream(maxBitrateMbps: maxBitrateMbps, updateBitrate: updateBitrate, fps: fps) else {
+                    return false
+                }
+                try await session.waitUntilPrepared()
+                guard self.sessions[sessionID] === session else { return false }
+                try await session.capture.update(fps: fps, showCursor: showCursor)
+                return true
+            }
         }
-        return true
+        return session.transport.updateStream(maxBitrateMbps: maxBitrateMbps, updateBitrate: updateBitrate, fps: fps)
     }
 
     func switchDisplay(sessionID: String, displayID: CGDirectDisplayID, maxBitrateMbps: Int?, updateBitrate: Bool,
@@ -178,7 +276,11 @@ final class MediaEngine {
             guard let self, self.sessions[sessionID] === session else { return false }
             try await session.waitUntilPrepared()
             guard self.sessions[sessionID] === session else { return false }
-            try await session.capture.switchDisplay(to: displayID, fps: fps, showCursor: showCursor)
+            if session.capture.stream == nil {
+                try await session.startMissingStream(displayID: displayID, fps: fps, showCursor: showCursor)
+            } else {
+                try await session.capture.switchDisplay(to: displayID, fps: fps, showCursor: showCursor)
+            }
             guard self.sessions[sessionID] === session else { return false }
             guard session.transport.updateStream(maxBitrateMbps: maxBitrateMbps, updateBitrate: updateBitrate, fps: fps) else {
                 return false
@@ -189,9 +291,13 @@ final class MediaEngine {
     }
 
     func refreshDisplayGeometry(displayID: CGDirectDisplayID) async {
-        for session in sessions.values where session.displayID == displayID {
-            try? await session.waitUntilPrepared()
-            try? await session.capture.refreshGeometry()
+        for (id, session) in Array(sessions) where session.displayID == displayID {
+            _ = try? await session.serializedSwitch { [weak self] in
+                guard let self, self.sessions[id] === session else { return }
+                try await session.waitUntilPrepared()
+                guard self.sessions[id] === session else { return }
+                try await session.capture.refreshGeometry()
+            }
         }
     }
 
@@ -253,6 +359,7 @@ private final class ActiveSession {
     private let controls: PlatformInputSession
 
     var didFinish: (() -> Void)?
+    var didCaptureStop: (() -> Void)?
     var didStart: (() -> Void)?
     var didFail: ((Error) -> Void)?
 
@@ -328,8 +435,89 @@ private final class ActiveSession {
         try await prepareTask?.value
     }
 
+    func restartCapture() async {
+        guard !closed, prepareTask != nil else { return }
+        _ = try? await serializedSwitch { [weak self] in
+            guard let self, !self.closed, self.prepareTask != nil else { return }
+            try await self.waitUntilPrepared()
+            guard !self.closed else { return }
+            try await self.recreateCaptureStream()
+        }
+    }
+
+    func startMissingStream(displayID: CGDirectDisplayID, fps: Int?, showCursor: Bool?) async throws {
+        guard !closed else { throw MediaError("Session closed.") }
+        if fps != nil || showCursor != nil {
+            try await capture.update(fps: fps, showCursor: showCursor)
+        }
+        capture.resetFrameStateForRestart()
+        try await createAndStartStream(displayID: displayID)
+    }
+
+    private func createAndStartStream(displayID: CGDirectDisplayID) async throws {
+        do {
+            try await capture.reprepare(displayID: displayID)
+            guard !closed, let newStream = capture.stream else {
+                if let orphan = capture.detachStream() {
+                    capture.removeOutput(from: orphan)
+                }
+                return
+            }
+            try await newStream.startCapture()
+            if closed {
+                try? await newStream.stopCapture()
+                let detached = capture.detachStream() ?? newStream
+                capture.removeOutput(from: detached)
+                return
+            }
+            captureStarted = true
+        } catch {
+            if let failed = capture.detachStream() {
+                capture.removeOutput(from: failed)
+            }
+            throw error
+        }
+    }
+
+    private func recreateCaptureStream() async throws {
+        if let oldStream = capture.detachStream() {
+            if captureStarted {
+                captureStarted = false
+                try? await oldStream.stopCapture()
+            }
+            capture.removeOutput(from: oldStream)
+        }
+        capture.resetFrameStateForRestart()
+        guard !closed else { return }
+
+        let retryDelaysMs = [0, 350, 750, 1500]
+        var lastError: Error?
+        for delayMs in retryDelaysMs {
+            if delayMs > 0 {
+                try? await Task.sleep(for: .milliseconds(delayMs))
+            }
+            guard !closed else { return }
+            do {
+                try await createAndStartStream(displayID: displayID)
+                return
+            } catch {
+                lastError = error
+            }
+        }
+        if let lastError, !closed {
+            didFail?(lastError)
+            NSLog("Screen capture restart failed: %@", lastError.localizedDescription)
+            didFinish?()
+        }
+    }
+
     func wireCallbacks() {
-        capture.didStop = { [weak self] in self?.didFinish?() }
+        capture.didStop = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, !self.closed else { return }
+                self.didCaptureStop?()
+            }
+        }
         let capture = self.capture
         transport.onFrameDropped = { [weak capture] in
             capture?.noteFrameDropped()
