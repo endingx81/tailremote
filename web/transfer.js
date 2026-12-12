@@ -1550,7 +1550,10 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
   }
 
   return {
-    showToast: (text, durationMs) => showTransferToast(text, { autoHideMs: durationMs }),
+    showToast: (text, opts) =>
+      showTransferToast(text, typeof opts === 'number' ? { autoHideMs: opts } : (opts || {})),
+    hideToast: hideTransferToast,
+    hasActionToast: () => !$('transferToast').hidden && !$('transferToastAction').hidden,
     syncClipboardBeforePaste,
     noteRemoteClipboardAction,
     handleRemoteMessage,
