@@ -482,7 +482,7 @@ bool RemoteManager::installAvailable(bool relaunchPanel,
                     emitPhase(RemotePhase::Verifying, 1.0, {});
                 } else if (stage == ApplyStage::Installing) {
                     emitPhase(RemotePhase::Installing, 1.0, {});
-                    // Allow WebRTC DataChannel to flush installing state before service/host restart.
+                    // Flush state before restart.
                     Sleep(150);
                 }
             },

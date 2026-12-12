@@ -31,8 +31,7 @@ enum PrivilegedDaemonService {
     }
 }
 
-/// Lightweight client inside TailRemote.app that forwards input events to the root LaunchDaemon
-/// when macOS SecureInput (Lock Screen / password fields) blocks non-root CGEventPost.
+/// Client that forwards input events to the root LaunchDaemon.
 final class PrivilegedInputClient: @unchecked Sendable {
     struct LegacySessionState {
         var buttons: Int = 0

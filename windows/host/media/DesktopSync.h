@@ -39,9 +39,7 @@ inline std::wstring desktopObjectName(HDESK desk, DWORD* errOut = nullptr) {
     return name;
 }
 
-// Switches the current thread to the active input desktop and retains ownership of
-// the assigned HDESK until the thread switches away or exits (CloseDesktop fails
-// while a handle is still assigned to a thread).
+// Switches the current thread to the active input desktop and retains the assigned HDESK.
 inline DesktopSyncState syncThreadInputDesktopDetailed() {
     struct Holder {
         HDESK owned = nullptr;

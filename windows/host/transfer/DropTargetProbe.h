@@ -11,7 +11,7 @@ struct DropTargetResult {
 };
 
 // Probes the interactive desktop window under normalized (normX, normY) in [0, 1] on displayBounds.
-// Safe under Session 0 / UIPI: falls back to kind="downloads" on any probe failure.
+// Falls back to kind="downloads" on probe failure.
 DropTargetResult probeDropTarget(double normX, double normY, const RECT& displayBounds);
 
 // Focuses the target window at normalized (normX, normY) on displayBounds and dispatches Ctrl+V.

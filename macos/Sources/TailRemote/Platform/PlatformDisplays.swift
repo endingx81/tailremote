@@ -129,7 +129,6 @@ final class PlatformDisplays {
     private func extendDisplay(_ id: CGDirectDisplayID, origin: CGPoint, bounds: [CGDirectDisplayID: CGRect]) throws {
         var config: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&config) == .success else { throw PlatformError("Cannot configure displays.") }
-        // A mirrored secondary is online but absent from NSScreen.screens.
         for other in onlineDisplays() where CGDisplayMirrorsDisplay(other) == id {
             CGConfigureDisplayMirrorOfDisplay(config, other, kCGNullDirectDisplay)
             if let position = bounds[other]?.origin {
@@ -159,11 +158,8 @@ final class PlatformDisplays {
         defer { configuringVirtual = false }
         let display = prepared.display
         let id = display.displayID
-        // The layout transaction lets WindowServer publish the new display modes.
         try extendDisplay(id, origin: prepared.origin, bounds: prepared.bounds)
         var mode = try await publishedMode(for: spec, on: id)
-        // WindowServer can restore a saved mirror relationship when the mode appears,
-        // which causes CGDisplaySetDisplayMode to fail until un-mirrored.
         if CGDisplayIsInMirrorSet(id) != 0 { try extendDisplay(id, origin: prepared.origin, bounds: prepared.bounds) }
         if CGDisplayCopyDisplayMode(id)?.ioDisplayModeID != mode.ioDisplayModeID {
             var lastResult: CGError = .success
@@ -184,10 +180,7 @@ final class PlatformDisplays {
                 throw PlatformError("macOS could not activate virtual display mode \(mode.ioDisplayModeID) (\(lastResult.rawValue)).")
             }
         }
-        // WindowServer can restore a saved mirror relationship when the mode appears.
         if CGDisplayIsInMirrorSet(id) != 0 { try extendDisplay(id, origin: prepared.origin, bounds: prepared.bounds) }
-        // WindowServer remembers display modes per display-set combination and can revert
-        // a physical display's custom resolution when the virtual display comes online.
         restoreSavedModes(prepared.savedModes)
         monitor = display
     }
@@ -210,8 +203,6 @@ final class PlatformDisplays {
         }
         if let mode = lookup() { return mode }
 
-        // WindowServer publishes some new mode lists after the main event loop
-        // handles the reconfiguration. Wake on that notification, including on resize.
         let (changes, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let observer = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                                object: nil, queue: .main) { _ in continuation.yield(()) }
