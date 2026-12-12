@@ -123,30 +123,68 @@ bool queryExplorerFolderPath(HWND rootHwnd, std::wstring& outPath) {
     return false;
 }
 
+std::wstring queryProcessImagePath(DWORD pid) {
+    if (pid == 0) return {};
+    HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!proc) return {};
+    wchar_t pathBuf[MAX_PATH * 2]{};
+    DWORD size = static_cast<DWORD>(std::size(pathBuf));
+    const BOOL ok = QueryFullProcessImageNameW(proc, 0, pathBuf, &size);
+    CloseHandle(proc);
+    return (ok && size > 0) ? std::wstring(pathBuf, size) : std::wstring{};
+}
+
+const std::wstring& currentProcessImagePath() {
+    static const std::wstring kPath = [] {
+        wchar_t pathBuf[MAX_PATH * 2]{};
+        DWORD size = static_cast<DWORD>(std::size(pathBuf));
+        const BOOL ok = QueryFullProcessImageNameW(GetCurrentProcess(), 0, pathBuf, &size);
+        return (ok && size > 0) ? std::wstring(pathBuf, size) : std::wstring{};
+    }();
+    return kPath;
+}
+
+bool equalsIgnoreCase(std::wstring_view a, std::wstring_view b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (std::towlower(a[i]) != std::towlower(b[i])) return false;
+    }
+    return true;
+}
+
+bool isOwnWindow(HWND root) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(root, &pid);
+    if (pid == GetCurrentProcessId()) return true;
+    if (windowClassName(root) == L"TailRemote.NativePanel") return true;
+    if (pid != 0) {
+        const auto& selfPath = currentProcessImagePath();
+        if (!selfPath.empty()) {
+            const auto targetPath = queryProcessImagePath(pid);
+            if (!targetPath.empty() && equalsIgnoreCase(targetPath, selfPath)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 std::string queryAppLabel(HWND rootHwnd) {
     DWORD pid = 0;
     GetWindowThreadProcessId(rootHwnd, &pid);
-    if (pid != 0) {
-        HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-        if (proc) {
-            wchar_t pathBuf[MAX_PATH * 2]{};
-            DWORD size = static_cast<DWORD>(std::size(pathBuf));
-            const BOOL ok = QueryFullProcessImageNameW(proc, 0, pathBuf, &size);
-            CloseHandle(proc);
-            if (ok && size > 0) {
-                std::wstring stem = fs::filename(std::wstring_view(pathBuf, size));
-                if (stem.size() > 4) {
-                    std::wstring tail = stem.substr(stem.size() - 4);
-                    for (auto& ch : tail) ch = static_cast<wchar_t>(std::towlower(ch));
-                    if (tail == L".exe") stem.resize(stem.size() - 4);
-                }
-                if (!stem.empty()) {
-                    if (stem[0] >= L'a' && stem[0] <= L'z') {
-                        stem[0] = static_cast<wchar_t>(stem[0] - L'a' + L'A');
-                    }
-                    return i18n::toUtf8(stem);
-                }
+    const std::wstring imagePath = queryProcessImagePath(pid);
+    if (!imagePath.empty()) {
+        std::wstring stem = fs::filename(imagePath);
+        if (stem.size() > 4) {
+            std::wstring tail = stem.substr(stem.size() - 4);
+            for (auto& ch : tail) ch = static_cast<wchar_t>(std::towlower(ch));
+            if (tail == L".exe") stem.resize(stem.size() - 4);
+        }
+        if (!stem.empty()) {
+            if (stem[0] >= L'a' && stem[0] <= L'z') {
+                stem[0] = static_cast<wchar_t>(stem[0] - L'a' + L'A');
             }
+            return i18n::toUtf8(stem);
         }
     }
     wchar_t titleBuf[128]{};
@@ -173,10 +211,8 @@ DropTargetResult probeDropTarget(double normX, double normY, const RECT& display
     HWND root = GetAncestor(hit, GA_ROOT);
     if (!root) root = hit;
 
-    // Ignore our own host window if hovered.
-    DWORD pid = 0;
-    GetWindowThreadProcessId(root, &pid);
-    if (pid == GetCurrentProcessId()) return fallback;
+    // Ignore our own host and panel windows.
+    if (isOwnWindow(root)) return fallback;
 
     if (isDesktopWindow(hit, root)) {
         return DropTargetResult{"desktop", "Desktop", {}};
