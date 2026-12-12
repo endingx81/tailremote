@@ -1,6 +1,8 @@
 #include "tr_panel_internal.h"
 #include "tr_json.h"
 
+#include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -293,16 +295,68 @@ void tr_panel_cleanup_pending_clips(tr_wl_panel_t *p) {
     }
 }
 
+static bool str_contains_ci(const char *hay, const char *needle) {
+    if (!hay || !needle || !needle[0]) return false;
+    size_t nlen = strlen(needle);
+    for (const char *p = hay; *p; ++p) {
+        size_t i = 0;
+        while (i < nlen && p[i] &&
+               tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) {
+            ++i;
+        }
+        if (i == nlen) return true;
+    }
+    return false;
+}
+
+static bool detect_hyprland(void) {
+    const char *sig = getenv("HYPRLAND_INSTANCE_SIGNATURE");
+    if (sig && sig[0] != '\0') return true;
+
+    const char *desktop = getenv("XDG_CURRENT_DESKTOP");
+    if (desktop && str_contains_ci(desktop, "hyprland")) return true;
+
+    char hypr_dir[PATH_MAX];
+    const char *xdg_rt = getenv("XDG_RUNTIME_DIR");
+    int n = (xdg_rt && xdg_rt[0] != '\0')
+                ? snprintf(hypr_dir, sizeof(hypr_dir), "%s/hypr", xdg_rt)
+                : snprintf(hypr_dir, sizeof(hypr_dir), "/run/user/%u/hypr", (unsigned)geteuid());
+    if (n <= 0 || (size_t)n >= sizeof(hypr_dir)) return false;
+
+    DIR *d = opendir(hypr_dir);
+    if (!d) return false;
+    bool found = false;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (ent->d_name[0] == '.' &&
+            (ent->d_name[1] == '\0' || (ent->d_name[1] == '.' && ent->d_name[2] == '\0'))) {
+            continue;
+        }
+        char sock[PATH_MAX];
+        int sn = snprintf(sock, sizeof(sock), "%s/%s/.socket.sock", hypr_dir, ent->d_name);
+        if (sn > 0 && (size_t)sn < sizeof(sock) && access(sock, F_OK) == 0) {
+            found = true;
+            break;
+        }
+    }
+    closedir(d);
+    return found;
+}
+
 static void action_ai_fix(tr_wl_panel_t *p) {
+    const char *platform_label = p->theme.detected ? "Linux/Omarchy"
+                               : detect_hyprland() ? "Linux/Hyprland"
+                                                   : "Linux/Wayland";
     const char *ts_status = p->state.network_error[0] ? p->state.network_error
                           : p->state.url[0]           ? p->state.url
                                                       : "not connected";
     char prompt[1024];
     snprintf(prompt, sizeof(prompt),
-             "Help me troubleshoot TailRemote on Linux/Omarchy (host: %s). "
+             "Help me troubleshoot TailRemote on %s (host: %s). "
              "Status: Tailscale=%s; tailremote host=%s%s%s. "
              "Please help get Tailscale (tailscale up / serve), hardware video encoding "
              "(NVENC / VA-API), and Hyprland screen capture working cleanly.",
+             platform_label,
              p->state.hostname[0] ? p->state.hostname : "linux-host",
              ts_status,
              p->state.host_running ? "reachable" : "not reachable",

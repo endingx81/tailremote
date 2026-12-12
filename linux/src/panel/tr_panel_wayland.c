@@ -123,28 +123,32 @@ static void rearm_theme_watch(tr_wl_panel_t *p) {
         IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE_SELF | IN_MOVE_SELF);
 }
 
-static void init_omarchy_watch(tr_wl_panel_t *p) {
-    p->inotify_fd = -1;
-    p->wd_current = -1;
-    p->wd_theme = -1;
-
-    const char *xdg = getenv("XDG_CONFIG_HOME");
-    if (xdg && xdg[0]) {
-        snprintf(p->config_base, sizeof(p->config_base), "%s", xdg);
-    } else {
-        const char *home = getenv("HOME");
-        if (!home || !home[0]) return;
-        snprintf(p->config_base, sizeof(p->config_base), "%s/.config", home);
+static void rearm_current_watch(tr_wl_panel_t *p) {
+    if (p->inotify_fd < 0 || !p->config_base[0]) return;
+    if (p->wd_current >= 0) {
+        inotify_rm_watch(p->inotify_fd, p->wd_current);
+        p->wd_current = -1;
     }
-
-    p->inotify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-    if (p->inotify_fd < 0) return;
-
     char current_dir[PATH_MAX];
     snprintf(current_dir, sizeof(current_dir), "%s/omarchy/current", p->config_base);
     p->wd_current = inotify_add_watch(
         p->inotify_fd, current_dir,
         IN_CREATE | IN_MOVED_TO | IN_MODIFY | IN_ATTRIB | IN_DELETE);
+}
+
+static void init_omarchy_watch(tr_wl_panel_t *p) {
+    p->inotify_fd = -1;
+    p->wd_current = -1;
+    p->wd_theme = -1;
+
+    if (!tr_omarchy_resolve_base(p->config_base, sizeof(p->config_base))) {
+        return;
+    }
+
+    p->inotify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (p->inotify_fd < 0) return;
+
+    rearm_current_watch(p);
     rearm_theme_watch(p);
 }
 
@@ -159,6 +163,12 @@ static void handle_omarchy_inotify(tr_wl_panel_t *p) {
     }
     if (!changed) return;
 
+    char resolved_base[PATH_MAX];
+    if (tr_omarchy_resolve_base(resolved_base, sizeof(resolved_base)) &&
+        strcmp(resolved_base, p->config_base) != 0) {
+        snprintf(p->config_base, sizeof(p->config_base), "%s", resolved_base);
+        rearm_current_watch(p);
+    }
     rearm_theme_watch(p);
     tr_omarchy_theme_t next;
     memset(&next, 0, sizeof(next));
