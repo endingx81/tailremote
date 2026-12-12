@@ -245,7 +245,7 @@ final class UpdaterMenuTests: XCTestCase {
         XCTAssertTrue(reachedErrorState, "Expected SHA-256 verification failure to transition footer to retry button")
     }
 
-    func testMenuCheckForUpdatesOpensWindowAndDisplaysDiscoveredUpdate() async throws {
+    func testMenuHidesUpdateItemWhenIdleCheckingOrError() async throws {
         let version = "99.1.0"
         let manifestData = manifestJSON(version: version)
         let manifestRequested = Locked(false)
@@ -260,24 +260,33 @@ final class UpdaterMenuTests: XCTestCase {
             }
         }
 
-        XCTAssertEqual(updater.state, .idle)
-        XCTAssertNil(delegate.mainWindow)
-
-        try clickMenuItem(titled: AppLanguage.t("menu.checkUpdates"))
-
-        XCTAssertTrue(delegate.mainWindow?.window?.isVisible == true)
-        let requested = await waitUntil { manifestRequested.value }
-        XCTAssertTrue(requested, "Expected manifest request to start")
-        XCTAssertEqual(updater.state, .checking)
-
-        releaseManifest.signal()
-
-        let expectedAvailableTip = AppLanguage.t("menu.updateAvailable", ["version": version])
-        let showedAvailableButton = await waitUntil {
-            self.updater.availableRelease?.version == version
-                && self.hubViewController?.currentFooterUpdateView?.toolTip == expectedAvailableTip
+        func menuTitles() -> [String] {
+            let menu = NSMenu()
+            delegate.menuNeedsUpdate(menu)
+            return menu.items.map(\.title)
         }
-        XCTAssertTrue(showedAvailableButton, "Expected MainWindow footer to display discovered update button")
+
+        let checkTitle = AppLanguage.t("menu.checkUpdates")
+        let availableTitle = AppLanguage.t("menu.updateAvailable", ["version": version])
+
+        // 1. Idle: no update item in menu bar
+        XCTAssertEqual(updater.state, .idle)
+        XCTAssertFalse(menuTitles().contains(checkTitle))
+        XCTAssertFalse(menuTitles().contains(availableTitle))
+
+        // 2. Checking: still hidden
+        let checkTask = Task { await updater.checkForUpdates(manual: true, showAlerts: false) }
+        let requested = await waitUntil { manifestRequested.value }
+        XCTAssertTrue(requested)
+        XCTAssertEqual(updater.state, .checking)
+        XCTAssertFalse(menuTitles().contains(checkTitle))
+        XCTAssertFalse(menuTitles().contains(availableTitle))
+
+        // 3. Available: Update Available item appears dynamically
+        releaseManifest.signal()
+        _ = await checkTask.value
+        XCTAssertTrue(menuTitles().contains(availableTitle))
+        XCTAssertFalse(menuTitles().contains(checkTitle))
     }
 
     func testMenuClickDuringInFlightDownloadReopensWindowWithoutDuplicateDownload() async throws {
@@ -325,35 +334,10 @@ final class UpdaterMenuTests: XCTestCase {
         }
         XCTAssertTrue(finished, "Expected in-flight download to finish and reach error state")
         XCTAssertEqual(downloadCount.value, 1, "Clicking in-flight update menu item must not schedule a second download")
-    }
 
-    func testMenuCheckForUpdatesUpToDateAndErrorPresentAlertsAndReturnToIdle() async throws {
-        // 1. Up-to-date manifest
-        let upToDateManifest = manifestJSON(version: "0.0.1")
-        StubUpdaterURLProtocol.installHandler { _, proto in
-            proto.respond(headers: ["Content-Type": "application/json"], data: upToDateManifest)
-        }
-
-        try clickMenuItem(titled: AppLanguage.t("menu.checkUpdates"))
-
-        XCTAssertTrue(delegate.mainWindow?.window?.isVisible == true)
-        let showedUpToDateAlert = await waitUntil {
-            self.updater.state == .idle && !self.floatingAlertWindows().isEmpty
-        }
-        XCTAssertTrue(showedUpToDateAlert, "Expected up-to-date NonModalAlert and .idle state")
-        closeFloatingAlerts()
-
-        // 2. Manifest HTTP 500 error
-        StubUpdaterURLProtocol.installHandler { _, proto in
-            proto.respond(status: 500)
-        }
-
-        try clickMenuItem(titled: AppLanguage.t("menu.checkUpdates"))
-
-        let showedErrorAlert = await waitUntil {
-            self.updater.state == .idle && !self.floatingAlertWindows().isEmpty
-        }
-        XCTAssertTrue(showedErrorAlert, "Expected check-failed NonModalAlert and .idle state")
-        closeFloatingAlerts()
+        // Error state hides the menu item again (retry lives in main window footer).
+        let menu = NSMenu()
+        delegate.menuNeedsUpdate(menu)
+        XCTAssertFalse(menu.items.contains { $0.title == AppLanguage.t("menu.checkUpdates") || $0.title.contains(version) })
     }
 }

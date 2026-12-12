@@ -306,7 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if host.networkError != nil {
             menu.addItem(withTitle: AppLanguage.t("menu.connectTailscale"), action: #selector(connectAgain), keyEquivalent: "").target = self
         }
-        let updateTitle: String
+        let updateTitle: String?
         switch updater.state {
         case .available(let release):
             updateTitle = AppLanguage.t("menu.updateAvailable", ["version": release.version])
@@ -317,9 +317,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .installing:
             updateTitle = AppLanguage.t("update.installing")
         case .idle, .checking, .error:
-            updateTitle = AppLanguage.t("menu.checkUpdates")
+            updateTitle = nil
         }
-        menu.addItem(withTitle: updateTitle, action: #selector(checkForUpdates), keyEquivalent: "").target = self
+        if let updateTitle {
+            menu.addItem(withTitle: updateTitle, action: #selector(checkForUpdates), keyEquivalent: "").target = self
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: AppLanguage.t("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
