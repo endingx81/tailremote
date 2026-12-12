@@ -126,6 +126,10 @@ bool openUrl(const std::wstring &url, bool appMode = false);
 
 // PanelDraw.cpp
 void paint();
+std::wstring formatOfflineSubtitle(const Peer &peer);
+bool peerIsControlling(const Peer &peer);
+std::wstring peerActionLabel(const Peer &peer);
+float peerActionButtonWidth(int rowWidthPx);
 bool peerRelayInfo(const Peer &peer, std::string &regionOut);
 std::wstring peerRelaySubtitle(const Peer &peer, std::string &relayTagOut);
 RECT peerRelayLinkRect(size_t index);

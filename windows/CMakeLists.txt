@@ -148,6 +148,7 @@ add_library(host STATIC
   host/updater/Updater.cpp
   host/updater/UpdaterApply.cpp
   host/VirtualDisplay.cpp
+  host/VirtualDisplayPackage.cpp
 )
 target_link_libraries(host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi newdev windowscodecs powrprof)
 
@@ -158,6 +159,7 @@ add_executable(TailRemote WIN32
   panel/PanelMessages.cpp
   panel/PanelLayout.cpp
   panel/PanelDraw.cpp
+  panel/PanelPeer.cpp
   panel/PanelActions.cpp
   panel/PanelRender.cpp
   panel/PanelDialogs.cpp
@@ -167,6 +169,7 @@ add_executable(TailRemote WIN32
   panel/app.manifest
   installer/Installer.cpp
   installer/InstallerCore.cpp
+  installer/InstallerPayload.cpp
   installer/LzmaBcj.c
 )
 tv_add_version_rc(TailRemote "TailRemote" "TailRemote" "TailRemote.exe")
