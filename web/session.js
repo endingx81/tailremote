@@ -102,64 +102,30 @@ export async function snapshotRtcStats(pc = current?.pc, timeoutMs = 250) {
   }
 }
 
-export function shouldFallbackHevcToH264({
-  codecPref,
-  negotiatedCodec,
-  hostSupportsH264,
-  alreadyFellBack,
-  streamReady,
-  keyframeRequested,
-  consecutiveZeroDecodeSessions,
-  framesDecoded,
-  framesReceived,
-  packetsReceived,
-  framesReceivedDelta,
-  packetsReceivedDelta,
-  packetsLostTotal,
-} = {}) {
-  return (
-    codecPref === 'auto' &&
-    !alreadyFellBack &&
-    hostSupportsH264 === true &&
-    keyframeRequested === true &&
-    Number(consecutiveZeroDecodeSessions || 0) >= 2 &&
-    /h265|hevc/i.test(negotiatedCodec || '') &&
-    !streamReady &&
-    framesDecoded === 0 &&
-    Number(packetsLostTotal || 0) === 0 &&
-    Number(framesReceived || 0) >= 2 &&
-    Number(packetsReceived || 0) >= 30 &&
-    Number(framesReceivedDelta || 0) >= 2 &&
-    Number(packetsReceivedDelta || 0) >= 15
-  );
-}
-
-export function evaluateHevcFallbackWatchdog({
+export function isHevcDecodeFailure({
   diagBefore,
   diagAfter,
   keyframeRequested,
-  consecutiveZeroDecodeSessions,
   codecPref,
   hostSupportsH264,
   alreadyFellBack,
   streamReady,
 } = {}) {
   if (!diagBefore || !diagAfter) return false;
-  return shouldFallbackHevcToH264({
-    codecPref,
-    negotiatedCodec: diagAfter.codec,
-    hostSupportsH264,
-    alreadyFellBack,
-    streamReady,
-    keyframeRequested,
-    consecutiveZeroDecodeSessions,
-    framesDecoded: diagAfter.framesDecoded,
-    framesReceived: diagAfter.framesReceived,
-    packetsReceived: diagAfter.packetsReceived,
-    framesReceivedDelta: Math.max(0, diagAfter.framesReceived - diagBefore.framesReceived),
-    packetsReceivedDelta: Math.max(0, diagAfter.packetsReceived - diagBefore.packetsReceived),
-    packetsLostTotal: Math.max(diagBefore.packetsLost, diagAfter.packetsLost),
-  });
+  return (
+    codecPref === 'auto' &&
+    !alreadyFellBack &&
+    hostSupportsH264 === true &&
+    keyframeRequested === true &&
+    /h265|hevc/i.test(diagAfter.codec || '') &&
+    !streamReady &&
+    diagAfter.framesDecoded === 0 &&
+    Math.max(diagBefore.packetsLost || 0, diagAfter.packetsLost || 0) === 0 &&
+    (diagAfter.framesReceived || 0) >= 2 &&
+    (diagAfter.packetsReceived || 0) >= 30 &&
+    (diagAfter.framesReceived || 0) - (diagBefore.framesReceived || 0) >= 2 &&
+    (diagAfter.packetsReceived || 0) - (diagBefore.packetsReceived || 0) >= 15
+  );
 }
 
 export function createHevcFallbackTracker() {
@@ -172,15 +138,8 @@ export function createHevcFallbackTracker() {
       return zeroDecodeSessions;
     },
     record(args) {
-      const matched = evaluateHevcFallbackWatchdog({
-        ...args,
-        consecutiveZeroDecodeSessions: 2,
-      });
-      zeroDecodeSessions = matched ? zeroDecodeSessions + 1 : 0;
-      return evaluateHevcFallbackWatchdog({
-        ...args,
-        consecutiveZeroDecodeSessions: zeroDecodeSessions,
-      });
+      zeroDecodeSessions = isHevcDecodeFailure(args) ? zeroDecodeSessions + 1 : 0;
+      return zeroDecodeSessions >= 2;
     },
   };
 }
@@ -203,11 +162,6 @@ export async function readInboundVideoDiag(pc) {
     }
   } catch {}
   return null;
-}
-
-async function readDecodedFrames(pc) {
-  const diag = await readInboundVideoDiag(pc);
-  return diag ? diag.framesDecoded : null;
 }
 
 export let current;
