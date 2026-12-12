@@ -94,6 +94,7 @@ set(TR_LINUX_SOURCES
   src/tr_settings.c
   src/tr_tailscale.c
   src/tr_transfer.c
+  src/tr_transfer_clipboard.c
   ${TR_WOL_SOURCES}
   src/tr_host.c
   src/tr_host_http.c
