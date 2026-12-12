@@ -129,11 +129,16 @@ final class AppUpdater {
     var state: State = .idle {
         didSet {
             onStateChanged?(remoteStatusPayload())
-            NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+            NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
         }
     }
     var onStateChanged: (([String: Any]) -> Void)?
     private(set) var lastAvailableRelease: UpdateRelease?
+    private let makeSessionConfiguration: () -> URLSessionConfiguration
+
+    init(makeSessionConfiguration: @escaping () -> URLSessionConfiguration = { .ephemeral }) {
+        self.makeSessionConfiguration = makeSessionConfiguration
+    }
 
     func remoteStatusPayload() -> [String: Any] {
         var payload: [String: Any] = ["current": currentVersion]
@@ -204,7 +209,7 @@ final class AppUpdater {
     @discardableResult
     func checkForUpdates(manual: Bool, showAlerts: Bool = true) async -> String? {
         switch state {
-        case .downloading, .verifying, .installing:
+        case .checking, .downloading, .verifying, .installing:
             return nil
         default:
             break
@@ -218,6 +223,8 @@ final class AppUpdater {
             let manifest = try await fetchManifest()
             switch state {
             case .downloading, .verifying, .installing:
+                return nil
+            case .checking where !manual:
                 return nil
             default:
                 break
@@ -245,7 +252,9 @@ final class AppUpdater {
             return nil
         } catch {
             if manual {
-                state = .idle
+                if case .checking = state {
+                    state = .idle
+                }
                 if showAlerts {
                     showErrorAlert(
                         title: AppLanguage.t("update.checkFailedTitle"),
@@ -468,6 +477,7 @@ final class NonModalAlert: NSObject {
             button.tag = index < responses.count ? responses[index].rawValue : (1000 + index)
         }
         let window = alert.window
+        window.isReleasedWhenClosed = false
         NotificationCenter.default.addObserver(
             controller,
             selector: #selector(windowWillClose(_:)),
@@ -490,16 +500,20 @@ final class NonModalAlert: NSObject {
     }
 
     @objc private func windowWillClose(_ notification: Notification) {
-        finish(.cancel)
+        finish(.cancel, closeWindow: false)
     }
 
-    private func finish(_ response: NSApplication.ModalResponse) {
+    private func finish(_ response: NSApplication.ModalResponse, closeWindow: Bool = true) {
         guard !completed else { return }
         completed = true
         NotificationCenter.default.removeObserver(self)
-        alert.window.close()
+        let retainedAlert = alert
+        if closeWindow {
+            retainedAlert.window.orderOut(nil)
+        }
         Self.active.removeAll { $0 === self }
         onResponse(response)
+        DispatchQueue.main.async { _ = retainedAlert }
     }
 
     deinit {
@@ -512,7 +526,7 @@ extension AppUpdater {
     // MARK: - Networking & Verification
 
     private func fetchManifest() async throws -> UpdateManifest {
-        let config = URLSessionConfiguration.ephemeral
+        let config = makeSessionConfiguration()
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 15
         let session = URLSession(configuration: config)
@@ -539,6 +553,10 @@ extension AppUpdater {
         for url in urls {
             do {
                 return try await downloadSingle(url: url, onProgress: onProgress)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let urlError as URLError where urlError.code == .cancelled {
+                throw CancellationError()
             } catch {
                 NSLog("TailRemote updater: download failed from %@ (%@), trying fallback…",
                       url.absoluteString, error.localizedDescription)
@@ -556,61 +574,80 @@ extension AppUpdater {
             let lock = NSLock()
             var lastReport = Date.distantPast
             var observation: NSKeyValueObservation?
+            var task: URLSessionDownloadTask?
+            var cancelled = false
         }
 
-        let config = URLSessionConfiguration.ephemeral
+        let config = makeSessionConfiguration()
         config.timeoutIntervalForRequest = 15
         config.timeoutIntervalForResource = 300
-        return try await withCheckedThrowingContinuation { continuation in
-            let session = URLSession(configuration: config)
-            let state = ProgressState()
-            let task = session.downloadTask(with: url) { location, response, error in
-                state.lock.withLock {
-                    state.observation?.invalidate()
-                    state.observation = nil
+        let state = ProgressState()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let session = URLSession(configuration: config)
+                let task = session.downloadTask(with: url) { location, response, error in
+                    state.lock.withLock {
+                        state.observation?.invalidate()
+                        state.observation = nil
+                        state.task = nil
+                    }
+                    if let error {
+                        continuation.resume(throwing: error)
+                        return
+                    }
+                    if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                        continuation.resume(throwing: NSError(domain: "TailRemoteUpdater", code: 3, userInfo: [
+                            NSLocalizedDescriptionKey: "Download failed with HTTP status \(http.statusCode)."
+                        ]))
+                        return
+                    }
+                    guard let location else {
+                        continuation.resume(throwing: NSError(domain: "TailRemoteUpdater", code: 3, userInfo: [
+                            NSLocalizedDescriptionKey: "Download did not produce a file."
+                        ]))
+                        return
+                    }
+                    let ext = url.lastPathComponent.hasSuffix(".tar.xz") ? "tar.xz" : "zip"
+                    let dest = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("TailRemote-download-\(UUID().uuidString).\(ext)")
+                    do {
+                        try FileManager.default.moveItem(at: location, to: dest)
+                        onProgress(1.0)
+                        continuation.resume(returning: dest)
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
                 }
-                if let error {
-                    continuation.resume(throwing: error)
-                    return
+                let obs = task.progress.observe(\.fractionCompleted) { progress, _ in
+                    guard progress.totalUnitCount > 0 else { return }
+                    let now = Date()
+                    let shouldReport = state.lock.withLock { () -> Bool in
+                        guard now.timeIntervalSince(state.lastReport) >= 0.12 else { return false }
+                        state.lastReport = now
+                        return true
+                    }
+                    if shouldReport {
+                        onProgress(min(1.0, progress.fractionCompleted))
+                    }
                 }
-                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                    continuation.resume(throwing: NSError(domain: "TailRemoteUpdater", code: 3, userInfo: [
-                        NSLocalizedDescriptionKey: "Download failed with HTTP status \(http.statusCode)."
-                    ]))
-                    return
+                let alreadyCancelled = state.lock.withLock { () -> Bool in
+                    state.observation = obs
+                    state.task = task
+                    return state.cancelled
                 }
-                guard let location else {
-                    continuation.resume(throwing: NSError(domain: "TailRemoteUpdater", code: 3, userInfo: [
-                        NSLocalizedDescriptionKey: "Download did not produce a file."
-                    ]))
-                    return
+                if alreadyCancelled {
+                    task.cancel()
+                } else {
+                    task.resume()
                 }
-                let ext = url.lastPathComponent.hasSuffix(".tar.xz") ? "tar.xz" : "zip"
-                let dest = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("TailRemote-download-\(UUID().uuidString).\(ext)")
-                do {
-                    try FileManager.default.moveItem(at: location, to: dest)
-                    onProgress(1.0)
-                    continuation.resume(returning: dest)
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+                session.finishTasksAndInvalidate()
             }
-            let obs = task.progress.observe(\.fractionCompleted) { progress, _ in
-                guard progress.totalUnitCount > 0 else { return }
-                let now = Date()
-                let shouldReport = state.lock.withLock { () -> Bool in
-                    guard now.timeIntervalSince(state.lastReport) >= 0.12 else { return false }
-                    state.lastReport = now
-                    return true
-                }
-                if shouldReport {
-                    onProgress(min(1.0, progress.fractionCompleted))
-                }
+        } onCancel: {
+            let taskToCancel = state.lock.withLock { () -> URLSessionDownloadTask? in
+                state.cancelled = true
+                return state.task
             }
-            state.lock.withLock { state.observation = obs }
-            task.resume()
-            session.finishTasksAndInvalidate()
+            taskToCancel?.cancel()
         }
     }
 
