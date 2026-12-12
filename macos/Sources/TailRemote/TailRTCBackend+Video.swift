@@ -189,6 +189,8 @@ extension TailRTCSession {
         vtHeight = 0
 
         let codecType: CMVideoCodecType = isHEVC ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264
+        let is4K = Int(width) * Int(height) > 2560 * 1440
+        let useLowLatencyRateControl = !isHEVC
         let lowLatencySpec: [CFString: Any] = [
             kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true,
             kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true
@@ -205,19 +207,22 @@ extension TailRTCSession {
         let encBoxRef = Unmanaged.passRetained(encBox)
         let refcon = encBoxRef.toOpaque()
         var newSession: VTCompressionSession?
-        var lowLatencyRateControl = true
-        var status = VTCompressionSessionCreate(
-            allocator: nil,
-            width: width,
-            height: height,
-            codecType: codecType,
-            encoderSpecification: lowLatencySpec as CFDictionary,
-            imageBufferAttributes: attrs as CFDictionary,
-            compressedDataAllocator: nil,
-            outputCallback: tailrtcVTOutputCallback,
-            refcon: refcon,
-            compressionSessionOut: &newSession
-        )
+        var lowLatencyRateControl = useLowLatencyRateControl
+        var status: OSStatus = -1
+        if useLowLatencyRateControl {
+            status = VTCompressionSessionCreate(
+                allocator: nil,
+                width: width,
+                height: height,
+                codecType: codecType,
+                encoderSpecification: lowLatencySpec as CFDictionary,
+                imageBufferAttributes: attrs as CFDictionary,
+                compressedDataAllocator: nil,
+                outputCallback: tailrtcVTOutputCallback,
+                refcon: refcon,
+                compressionSessionOut: &newSession
+            )
+        }
         if status != noErr || newSession == nil {
             lowLatencyRateControl = false
             newSession = nil
@@ -274,8 +279,9 @@ extension TailRTCSession {
         let (initBps, initFixed) = bitrateLock.withLock { (targetBitrateBps, fixedBenchmarkBitrateBps != nil) }
         applyBitrateProperties(created, bps: initBps, isFixed: initFixed, lowLatency: lowLatencyRateControl)
 
+        let maxDelayCount = (isHEVC && is4K) ? 1 : 0
         var optionalProps: [(CFString, CFTypeRef)] = [
-            (kVTCompressionPropertyKey_MaxFrameDelayCount, NSNumber(value: 0)),
+            (kVTCompressionPropertyKey_MaxFrameDelayCount, NSNumber(value: maxDelayCount)),
             (kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue)
         ]
         if #available(macOS 12.0, *) {
