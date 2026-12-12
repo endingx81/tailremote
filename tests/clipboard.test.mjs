@@ -912,3 +912,54 @@ test('tracked window drop always re-probes even at same pointer position if wind
     clock.restore();
   }
 });
+
+test('indeterminate native drag response (pending: true) does not show manual paste instruction', async () => {
+  const clock = createFakeClock();
+  try {
+    const h = createClipboardHarness({ session: { id: 'sess-A' } });
+    h.setFetchHandler(async (url, init) => {
+      if (url.startsWith('/api/drop-target?')) {
+        const resp = { kind: 'app', label: 'Notes', pasteShortcut: '⌘V' };
+        return {
+          ok: true,
+          status: 200,
+          async json() { return resp; },
+          async text() { return JSON.stringify(resp); },
+        };
+      }
+      if (url === '/api/clipboard' && init?.method === 'POST') {
+        return {
+          ok: true,
+          status: 200,
+          async text() { return JSON.stringify({ pasted: false, dropped: false, pending: true }); },
+        };
+      }
+      return { ok: true, status: 200, async text() { return '{}'; } };
+    });
+
+    h.emitWindow('dragenter', {
+      preventDefault() {},
+      clientX: 400,
+      clientY: 300,
+      target: null,
+      dataTransfer: { types: ['Files'] },
+    });
+    await flushMicrotasks();
+
+    const file = { name: 'pending-drop.pdf', size: 2048, lastModified: 1 };
+    h.emitWindow('drop', {
+      preventDefault() {},
+      clientX: 400,
+      clientY: 300,
+      target: null,
+      dataTransfer: { types: ['Files'], items: [], files: [file] },
+    });
+    await flushMicrotasks(16);
+
+    const toastText = h.els.get('transferToastText')?.textContent || '';
+    assert.ok(toastText.length > 0, 'Expected completion toast text');
+    assert.ok(!toastText.includes('⌘V'), `Should not instruct manual ⌘V paste when pending:true, got: "${toastText}"`);
+  } finally {
+    clock.restore();
+  }
+});

@@ -258,7 +258,7 @@ export function installClipboard({ getCurrent, getHostName, showTransferToast, h
       remoteOwnsClipboard = false;
       leftSinceRemoteOwnership = false;
     }
-    return Boolean(commitRes?.pasted);
+    return Boolean(commitRes?.pasted || commitRes?.dropped || commitRes?.pending);
   }
 
   async function syncClipboardBeforePaste(pastedPayload) {
