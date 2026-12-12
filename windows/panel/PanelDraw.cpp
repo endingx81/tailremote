@@ -97,11 +97,18 @@ static std::wstring formatOfflineSubtitle(const Peer &peer) {
     return base + L" \u00B7 " + rel;
 }
 
+static bool peerIsControlling(const Peer &peer) {
+    if (peer.id.empty() || !peer.available || stalePeers) return false;
+    return std::find(model.controllingPeerIds.begin(), model.controllingPeerIds.end(), peer.id) !=
+           model.controllingPeerIds.end();
+}
+
 static std::wstring peerActionLabel(const Peer &peer) {
     if (!peer.available) {
         return T(tv::i18n::Key::DeviceWakeBtn);
     }
-    return (!stalePeers && peer.viewing) ? T(tv::i18n::Key::DeviceShowBtn) : T(tv::i18n::Key::DeviceConnectBtn);
+    return (!stalePeers && peer.viewing && !peerIsControlling(peer)) ? T(tv::i18n::Key::DeviceShowBtn)
+                                                                     : T(tv::i18n::Key::DeviceConnectBtn);
 }
 
 static float peerActionButtonWidth(int rowWidthPx) {
@@ -145,6 +152,8 @@ std::wstring peerRelaySubtitle(const Peer &peer, std::string &relayTagOut) {
 
 RECT peerRelayLinkRect(size_t index) {
     if (stalePeers || index >= peers.size() || FirstPeer + index >= controls.size())
+        return {};
+    if (!peers[index].available || peerIsControlling(peers[index]))
         return {};
     if (!copiedPeerDns.empty() && copiedPeerDns == peers[index].dns)
         return {};
@@ -423,7 +432,8 @@ static void drawControl(int id) {
         }
         const auto &peer = peers[index];
         const bool isOffline = !peer.available;
-        const bool isViewing = !isOffline && !stalePeers && peer.viewing;
+        const bool isControlling = !isOffline && !stalePeers && peerIsControlling(peer);
+        const bool isViewing = !isOffline && !stalePeers && peer.viewing && !isControlling;
         const bool isCopied = !copiedPeerDns.empty() && copiedPeerDns == peer.dns;
         const std::wstring fbKey = peerFeedbackKey(peer);
         const auto fbIt = peerWakeFeedback.find(fbKey);
@@ -463,6 +473,12 @@ static void drawControl(int id) {
             rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(pxf(63.0f), pxf(38.0f)), dotR, dotR), dotBr.Get());
             drawText(T(tv::i18n::Key::DeviceLastSeenOnline), fmtSmall.Get(),
                      pxf(71.0f), pxf(29.0f), std::max(pxf(50.0f), btnX - pxf(83.0f)), pxf(18.0f), muted);
+        } else if (isControlling) {
+            float dotR = pxf(3.0f);
+            auto dotBr = makeBrush(accent);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(pxf(63.0f), pxf(38.0f)), dotR, dotR), dotBr.Get());
+            drawText(T(tv::i18n::Key::DeviceControlling), fmtSmall.Get(),
+                     pxf(71.0f), pxf(29.0f), std::max(pxf(50.0f), textRight - pxf(83.0f)), pxf(18.0f), muted);
         } else {
             std::string relayRegion;
             const bool isRelayed = peerRelayInfo(peer, relayRegion);

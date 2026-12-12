@@ -54,6 +54,7 @@ enum class Key {
     DeviceLastSeenOnline,
     DeviceConnectBtn,
     DeviceConnected,
+    DeviceControlling,
     DeviceShowBtn,
     DeviceAccessibleOnlineFmt,   // "Connect to {name}, online"
     DeviceAccessibleLastSeenFmt, // "Connect to {name}, last seen online"
