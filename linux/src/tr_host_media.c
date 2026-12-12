@@ -226,7 +226,7 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
     tr_session_t *s = (tr_session_t *)userdata;
     if (!s || !data || len == 0) return;
 
-    /* Binary input frames from web/input.js (opcodes 0x01..0x06) */
+    /* Binary input frames from web/input-sender.js (opcodes 0x01..0x06) */
     uint8_t op = data[0];
     tr_input_t *in = s->input ? s->input : (s->host ? s->host->input : NULL);
 
