@@ -83,12 +83,18 @@ target_link_options(tailhttp INTERFACE
 )
 target_link_libraries(tailhttp PRIVATE pthread)
 
+set(TR_WOL_SOURCES
+  src/tr_wol.c
+  src/tr_wol_cache.c
+  src/tr_wol_relay.c
+)
+
 set(TR_LINUX_SOURCES
   src/tr_json.c
   src/tr_settings.c
   src/tr_tailscale.c
   src/tr_transfer.c
-  src/tr_wol.c
+  ${TR_WOL_SOURCES}
   src/tr_host.c
   src/tr_host_http.c
   src/tr_host_status.c
@@ -175,7 +181,7 @@ if(BUILD_TESTING)
 
   add_executable(test_wol
     tests/test_wol.c
-    src/tr_wol.c
+    ${TR_WOL_SOURCES}
     src/tr_settings.c
     src/tr_json.c
   )
