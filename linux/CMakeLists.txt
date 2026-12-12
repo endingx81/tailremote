@@ -169,6 +169,9 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(test_transfer_pacer tests/test_transfer_pacer.c)
+  add_test(NAME test_transfer_pacer COMMAND test_transfer_pacer)
+
   add_executable(test_wol
     tests/test_wol.c
     src/tr_wol.c

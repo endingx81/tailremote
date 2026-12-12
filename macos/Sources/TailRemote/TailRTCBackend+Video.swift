@@ -165,7 +165,7 @@ extension TailRTCSession {
             let clamped = min(max(bps, 300_000), maxBitrateCapBps)
             targetBitrateBps = clamped
             pendingBitrateBps = clamped
-            return effectivePrev > 0 && clamped * 100 <= effectivePrev * 95
+            return tr_pacer_bitrate_dropped(Int64(effectivePrev), Int64(clamped))
         }
         if dropped {
             HTTPTransferPacer.shared.noteCongestion()
