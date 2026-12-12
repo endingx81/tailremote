@@ -135,6 +135,18 @@ typedef struct {
     size_t probe_result_count;
     int64_t next_probe_ms;
 
+    /* Async Wake-on-LAN worker */
+    pthread_t wake_thread;
+    pthread_mutex_t wake_mu;
+    bool wake_mu_init;
+    bool wake_thread_active;
+    bool wake_done;
+    char wake_peer_id[128];
+    char wake_peer_dns[256];
+    char wake_feedback[96];
+    bool wake_is_err;
+    int wake_evfd;
+
     /* Non-blocking wl-copy / AI helper child watchers */
     struct {
         pid_t pid;
@@ -166,8 +178,12 @@ void tr_panel_curl_unload(tr_curl_t *c);
 void tr_panel_show_toast(tr_wl_panel_t *p, const char *msg, int64_t duration_ms);
 void tr_panel_poll_pending_clips(tr_wl_panel_t *p, int64_t now, bool *any_pending);
 void tr_panel_cleanup_pending_clips(tr_wl_panel_t *p);
+void tr_panel_poll_wake_result(tr_wl_panel_t *p, int64_t now);
+void tr_panel_cleanup_wake(tr_wl_panel_t *p);
 void tr_panel_action_copy_url(tr_wl_panel_t *p);
 void tr_panel_action_copy_direct_url(tr_wl_panel_t *p);
+void tr_panel_relayout(tr_wl_panel_t *p);
+void tr_panel_action_commit_port_edit(tr_wl_panel_t *p);
 void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit);
 
 extern const struct xdg_surface_listener tr_panel_xdg_surface_listener;

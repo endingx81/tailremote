@@ -90,6 +90,8 @@ struct tr_host {
     tailhttp_server_t *http;
     tailhttp_server_t *direct_http;
     uint16_t direct_port;
+    bool direct_want_enabled;
+    char direct_error[192];
     tr_transfer_t *transfer;
     tr_input_t *input;
     tr_ts_status_t ts;
@@ -97,6 +99,7 @@ struct tr_host {
     tr_sleep_inhibit_t sleep_inhibit;
 
     pthread_mutex_t mu;
+    pthread_mutex_t direct_ctrl_mu;
     pthread_mutex_t vdisp_mu;
     bool stopping;
     uint64_t direct_auth_gen;
@@ -127,6 +130,7 @@ void tr_host_reap_stale_sessions(tr_host_t *host);
 void tr_host_get_caller_ip(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req,
                            char *out, size_t cap);
 bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req);
+tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, uint16_t port);
 int tr_host_start_http(tr_host_t *host);
 
 /* tr_host_status.c */

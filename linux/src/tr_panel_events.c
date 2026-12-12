@@ -11,11 +11,27 @@
 #endif
 
 /* Linux evdev keycodes (for wl_keyboard.key) */
-#define TR_KEY_ESC 1
-#define TR_KEY_Q   16
-#define TR_KEY_R   19
-#define TR_KEY_C   46
-#define TR_KEY_F5  63
+#define TR_KEY_ESC       1
+#define TR_KEY_1         2
+#define TR_KEY_9         10
+#define TR_KEY_0         11
+#define TR_KEY_BACKSPACE 14
+#define TR_KEY_Q         16
+#define TR_KEY_R         19
+#define TR_KEY_ENTER     28
+#define TR_KEY_C         46
+#define TR_KEY_F5        63
+#define TR_KEY_KP7       71
+#define TR_KEY_KP8       72
+#define TR_KEY_KP9       73
+#define TR_KEY_KP4       75
+#define TR_KEY_KP5       76
+#define TR_KEY_KP6       77
+#define TR_KEY_KP1       79
+#define TR_KEY_KP2       80
+#define TR_KEY_KP3       81
+#define TR_KEY_KP0       82
+#define TR_KEY_KPENTER   96
 
 static bool hit_is_interactive(tr_hit_t h) {
     return h.kind != TR_HIT_NONE && h.kind != TR_HIT_HEADER_DRAG;
@@ -85,10 +101,7 @@ static void on_xdg_toplevel_configure(void *data, struct xdg_toplevel *toplevel,
         if (nw != p->width || nh != p->height) {
             p->width = nw;
             p->height = nh;
-            tr_panel_compute_layout(p->width, p->height, &p->state, &p->layout);
-            double max_sc = tr_panel_max_peers_scroll(&p->layout, p->state.peer_count);
-            if (p->scroll_y > max_sc) p->scroll_y = max_sc;
-            p->dirty = true;
+            tr_panel_relayout(p);
         }
     }
 }
@@ -300,11 +313,53 @@ static void on_keyboard_modifiers(void *data, struct wl_keyboard *kbd, uint32_t 
     p->kbd_mods = depressed;
 }
 
+static int keycode_to_digit(uint32_t key) {
+    if (key >= TR_KEY_1 && key <= TR_KEY_9) return (int)(key - TR_KEY_1 + 1);
+    if (key == TR_KEY_0 || key == TR_KEY_KP0) return 0;
+    if (key >= TR_KEY_KP1 && key <= TR_KEY_KP3) return (int)(key - TR_KEY_KP1 + 1);
+    if (key >= TR_KEY_KP4 && key <= TR_KEY_KP6) return (int)(key - TR_KEY_KP4 + 4);
+    if (key >= TR_KEY_KP7 && key <= TR_KEY_KP9) return (int)(key - TR_KEY_KP7 + 7);
+    return -1;
+}
+
 static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial,
                             uint32_t time, uint32_t key, uint32_t state) {
     (void)kbd; (void)serial; (void)time;
     tr_wl_panel_t *p = (tr_wl_panel_t *)data;
     if (state != WL_KEYBOARD_KEY_STATE_PRESSED) return;
+
+    if (p->state.port_editing) {
+        if (key == TR_KEY_ESC) {
+            p->state.port_editing = false;
+            p->state.port_err = false;
+            p->dirty = true;
+            return;
+        }
+        if (key == TR_KEY_ENTER || key == TR_KEY_KPENTER) {
+            tr_panel_action_commit_port_edit(p);
+            return;
+        }
+        if (key == TR_KEY_BACKSPACE) {
+            size_t len = strlen(p->state.port_buf);
+            if (len > 0) {
+                p->state.port_buf[len - 1] = '\0';
+                p->state.port_err = false;
+                p->dirty = true;
+            }
+            return;
+        }
+        int digit = keycode_to_digit(key);
+        if (digit >= 0) {
+            size_t len = strlen(p->state.port_buf);
+            if (len < 5) {
+                p->state.port_buf[len] = (char)('0' + digit);
+                p->state.port_buf[len + 1] = '\0';
+                p->state.port_err = false;
+                p->dirty = true;
+            }
+            return;
+        }
+    }
 
     /* Standard XKB modifier masks: Ctrl = bit 2 (0x4), Super/Meta = bit 6 (0x40) */
     bool ctrl_or_super = (p->kbd_mods & (0x04U | 0x40U)) != 0;
@@ -322,7 +377,7 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
     } else if (key == TR_KEY_F5 || (key == TR_KEY_R && ctrl_or_super)) {
         tr_panel_refresh_live_state(&p->state, p->cfg.host_port, p->cfg.fuzz_steps > 0);
         tr_panel_start_peer_probe_async(p);
-        tr_panel_compute_layout(p->width, p->height, &p->state, &p->layout);
+        tr_panel_relayout(p);
         p->last_refresh_ms = tr_panel_monotonic_ms();
         tr_panel_show_toast(p, "Devices refreshed", 1400);
     }
@@ -443,9 +498,16 @@ void tr_panel_fuzz_step(tr_wl_panel_t *p, uint64_t *rng) {
         if (p->state.share_tab != TR_TAB_DIRECT) fuzz_click_rect(p, p->layout.tab_direct);
         if (!p->state.direct_enabled) fuzz_click_rect(p, p->layout.direct_toggle);
         if (p->state.direct_enabled) {
-            tr_rect_t t[4] = { p->layout.direct_copy, p->layout.direct_qr,
-                               p->layout.direct_rotate, p->layout.direct_addr };
-            fuzz_click_rect(p, t[fuzz_next(rng) % 4U]);
+            tr_rect_t t[5] = { p->layout.direct_copy, p->layout.direct_qr,
+                               p->layout.direct_rotate, p->layout.direct_addr,
+                               p->layout.direct_port_pill };
+            uint64_t pick = fuzz_next(rng) % 5U;
+            fuzz_click_rect(p, t[pick]);
+            if (pick == 4U && p->state.port_editing) {
+                on_keyboard_key(p, p->keyboard, 0, 0, TR_KEY_BACKSPACE, WL_KEYBOARD_KEY_STATE_PRESSED);
+                on_keyboard_key(p, p->keyboard, 0, 0, TR_KEY_1 + (uint32_t)(fuzz_next(rng) % 8U), WL_KEYBOARD_KEY_STATE_PRESSED);
+                on_keyboard_key(p, p->keyboard, 0, 0, (r & 32U) ? TR_KEY_ENTER : TR_KEY_ESC, WL_KEYBOARD_KEY_STATE_PRESSED);
+            }
         }
         break;
     }

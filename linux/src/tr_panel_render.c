@@ -79,10 +79,7 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
 
     tr_panel_fill_stroke_rounded_rect(g, cr, pill_x, pill_y, pill_w, pill_h, pill_h * 0.5,
                                       pill_bg, pill_bd, 1.0);
-    g->new_sub_path(cr);
-    g->arc(cr, pill_x + 11.5, pill_y + pill_h * 0.5, 3.2, 0.0, 2.0 * M_PI);
-    tr_panel_set_color(g, cr, dot_col);
-    g->fill(cr);
+    tr_panel_draw_circle_dot(g, cr, pill_x + 11.5, pill_y + pill_h * 0.5, 3.2, dot_col);
     tr_panel_draw_text_box(g, cr, status_txt, pill_x + 19.0, pill_y, pill_w - 24.0, pill_h,
                            &f_pill, pill_fg);
 
@@ -117,10 +114,8 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
         double sx = tr.x + (tr.w - content_w) * 0.5;
         if (sx < tr.x + 5.0) sx = tr.x + 5.0;
 
-        g->new_sub_path(cr);
-        g->arc(cr, sx + dot_d * 0.5, tr.y + tr.h * 0.5, dot_d * 0.5, 0.0, 2.0 * M_PI);
-        tr_panel_set_color(g, cr, active ? pal->emerald : tr_panel_rgba_with_alpha(pal->fg, 0.28));
-        g->fill(cr);
+        tr_panel_draw_circle_dot(g, cr, sx + dot_d * 0.5, tr.y + tr.h * 0.5, dot_d * 0.5,
+                                 active ? pal->emerald : tr_panel_rgba_with_alpha(pal->fg, 0.28));
 
         tr_panel_draw_text_box(g, cr, tlabel, sx + dot_d + gap, tr.y, tr.w - (sx - tr.x) - dot_d - gap, tr.h,
                                tf, selected ? pal->fg : pal->fg_secondary);
@@ -146,10 +141,7 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
                            220.0, 20.0, &f_section, pal->fg_secondary);
 
     /* 4. Share Card */
-    tr_panel_draw_card_shadow(g, cr, l->share_card, (double)TR_CARD_RADIUS, pal->shadow);
-    tr_panel_fill_stroke_rounded_rect(g, cr, l->share_card.x, l->share_card.y,
-                                      l->share_card.w, l->share_card.h, (double)TR_CARD_RADIUS,
-                                      pal->surface, pal->border, 1.0);
+    tr_panel_draw_card(g, cr, l->share_card, pal);
 
     if (st->share_tab == TR_TAB_TAILSCALE) {
         /* 40x40 accent-tinted device icon badge */
@@ -197,17 +189,37 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
         tr_panel_draw_text_box(g, cr, "Direct Network", text_x, l->share_card.y + 15.0,
                                title_tw + 4.0, 22.0, &f_host, pal->fg);
 
-        if (st->direct_enabled) {
-            char port_txt[16];
-            snprintf(port_txt, sizeof(port_txt), ":%u", (unsigned)(st->direct_port ? st->direct_port : 7444));
+        {
+            char port_txt[20];
+            if (st->port_editing) {
+                snprintf(port_txt, sizeof(port_txt), ":%s|", st->port_buf);
+            } else {
+                snprintf(port_txt, sizeof(port_txt), ":%u",
+                         (unsigned)(st->direct_port ? st->direct_port : TR_DIRECT_DEFAULT_PORT));
+            }
             double ptw = 0.0, pth = 0.0;
-            tr_panel_measure_text(g, cr, port_txt, &f_port, 64.0, &ptw, &pth);
+            tr_panel_measure_text(g, cr, port_txt, &f_port, 72.0, &ptw, &pth);
             double pw = ptw + 14.0;
+            if (st->port_editing && pw < 62.0) pw = 62.0;
             double px = text_x + title_tw + 8.0;
             double py = l->share_card.y + 16.0;
+            double max_pw = l->direct_toggle.x - px - 8.0;
+            if (max_pw > 36.0 && pw > max_pw) pw = max_pw;
+            l->direct_port_pill = (tr_rect_t){ px, py, pw, 20.0 };
+
+            bool port_hot = (hovered.kind == TR_HIT_DIRECT_PORT);
+            tr_rgba_t pbg = st->port_editing ? pal->bg
+                          : port_hot         ? pal->hover
+                                             : pal->seg_track;
+            tr_rgba_t pbd = st->port_editing ? (st->port_err ? pal->warning : pal->accent)
+                          : port_hot         ? pal->border_strong
+                                             : pal->border;
+            tr_rgba_t pfg = st->port_editing ? pal->fg
+                          : port_hot         ? pal->fg
+                                             : pal->fg_secondary;
             tr_panel_fill_stroke_rounded_rect(g, cr, px, py, pw, 20.0, 10.0,
-                                              pal->seg_track, pal->border, 1.0);
-            tr_panel_draw_text_box(g, cr, port_txt, px, py, pw, 20.0, &f_port, pal->fg_secondary);
+                                              pbg, pbd, st->port_editing ? 1.5 : 1.0);
+            tr_panel_draw_text_box(g, cr, port_txt, px, py, pw, 20.0, &f_port, pfg);
         }
 
         const char *dsub = st->direct_error[0] ? "Direct Network needs attention"
@@ -223,11 +235,9 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
 
         if (st->direct_enabled) {
             /* Crisp 1px hairline divider */
-            tr_panel_set_color(g, cr, pal->divider);
-            g->set_line_width(cr, 1.0);
-            g->move_to(cr, l->share_card.x + (double)TR_CARD_PAD, l->share_card.y + 66.5);
-            g->line_to(cr, l->share_card.x + l->share_card.w - (double)TR_CARD_PAD, l->share_card.y + 66.5);
-            g->stroke(cr);
+            tr_panel_draw_hline(g, cr, l->share_card.x + (double)TR_CARD_PAD,
+                                l->share_card.x + l->share_card.w - (double)TR_CARD_PAD,
+                                l->share_card.y + 66.5, pal->divider);
 
             /* Interface selector pill */
             if (st->direct_addr_count > 0) {
@@ -280,10 +290,7 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
                            180.0, 20.0, &f_section, pal->fg_secondary);
 
     /* 6. Peers Card */
-    tr_panel_draw_card_shadow(g, cr, l->peers_card, (double)TR_CARD_RADIUS, pal->shadow);
-    tr_panel_fill_stroke_rounded_rect(g, cr, l->peers_card.x, l->peers_card.y,
-                                      l->peers_card.w, l->peers_card.h, (double)TR_CARD_RADIUS,
-                                      pal->surface, pal->border, 1.0);
+    tr_panel_draw_card(g, cr, l->peers_card, pal);
 
     g->save(cr);
     tr_panel_path_rounded_rect(g, cr, l->peers_card.x + 1.0, l->peers_card.y + (double)TR_PEERS_PAD_Y,
@@ -317,11 +324,9 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
             }
 
             if (i > 0) {
-                tr_panel_set_color(g, cr, pal->divider);
-                g->set_line_width(cr, 1.0);
-                g->move_to(cr, row.x + 60.0, row.y + 0.5);
-                g->line_to(cr, row.x + row.w - ((double)TR_CARD_PAD - 1.0), row.y + 0.5);
-                g->stroke(cr);
+                tr_panel_draw_hline(g, cr, row.x + 60.0,
+                                    row.x + row.w - ((double)TR_CARD_PAD - 1.0),
+                                    row.y + 0.5, pal->divider);
             }
 
             /* 34x34 device icon tile */
@@ -349,27 +354,15 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
             bool has_wake_fb = (!peer->online && peer->wake_feedback[0] && now_ms < peer->wake_feedback_until_ms);
 
             if (peer_copied) {
-                g->new_sub_path(cr);
-                g->arc(cr, text_x + 3.0, row.y + 38.0, 2.8, 0.0, 2.0 * M_PI);
-                tr_panel_set_color(g, cr, pal->emerald);
-                g->fill(cr);
-                tr_panel_draw_text_box(g, cr, "Copied", text_x + 11.0, row.y + 29.0,
-                                       text_w - 11.0, 18.0, &f_sub, pal->emerald_fg);
+                tr_panel_draw_dot_label(g, cr, text_x, row.y + 29.0, text_w,
+                                        pal->emerald, pal->emerald_fg, "Copied", &f_sub);
             } else if (has_wake_fb) {
                 tr_rgba_t fb_col = peer->wake_feedback_is_err ? pal->warning : pal->emerald_fg;
-                g->new_sub_path(cr);
-                g->arc(cr, text_x + 3.0, row.y + 38.0, 2.8, 0.0, 2.0 * M_PI);
-                tr_panel_set_color(g, cr, fb_col);
-                g->fill(cr);
-                tr_panel_draw_text_box(g, cr, peer->wake_feedback, text_x + 11.0, row.y + 29.0,
-                                       text_w - 11.0, 18.0, &f_sub, fb_col);
+                tr_panel_draw_dot_label(g, cr, text_x, row.y + 29.0, text_w,
+                                        fb_col, fb_col, peer->wake_feedback, &f_sub);
             } else if (peer->incoming) {
-                g->new_sub_path(cr);
-                g->arc(cr, text_x + 3.0, row.y + 38.0, 2.8, 0.0, 2.0 * M_PI);
-                tr_panel_set_color(g, cr, pal->accent);
-                g->fill(cr);
-                tr_panel_draw_text_box(g, cr, "Controlling this PC", text_x + 11.0, row.y + 29.0,
-                                       text_w - 11.0, 18.0, &f_sub, pal->accent_icon);
+                tr_panel_draw_dot_label(g, cr, text_x, row.y + 29.0, text_w,
+                                        pal->accent, pal->accent_icon, "Controlling this PC", &f_sub);
             } else if (peer->online) {
                 int bars = 3;
                 if (peer->latency_ms >= 0) {
@@ -421,35 +414,18 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
                 } else {
                     snprintf(off_sub, sizeof(off_sub), "Offline");
                 }
-                g->new_sub_path(cr);
-                g->arc(cr, text_x + 3.0, row.y + 38.0, 2.8, 0.0, 2.0 * M_PI);
-                tr_panel_set_color(g, cr, pal->fg_muted);
-                g->fill(cr);
-                tr_panel_draw_text_box(g, cr, off_sub, text_x + 11.0, row.y + 29.0,
-                                       text_w - 11.0, 18.0, &f_sub, pal->fg_muted);
+                tr_panel_draw_dot_label(g, cr, text_x, row.y + 29.0, text_w,
+                                        pal->fg_muted, pal->fg_muted, off_sub, &f_sub);
             }
 
             if (peer->online) {
                 bool connecting = (now_ms < peer->connecting_until_ms);
-                tr_rgba_t pbg = connecting ? pal->surface_alt
-                              : btn_prs    ? pal->btn_secondary_press
-                              : btn_hot    ? pal->btn_secondary_hover
-                                           : pal->btn_secondary;
-                tr_rgba_t pbd = (btn_hot && !connecting) ? pal->border_strong : pal->btn_secondary_border;
-                tr_rgba_t pfg = connecting ? pal->fg_secondary : pal->btn_secondary_fg;
                 const char *plabel = connecting ? "Connecting..." : (peer->viewing ? "Show" : "Connect");
-                tr_panel_fill_stroke_rounded_rect(g, cr, btn.x, btn.y, btn.w, btn.h, 8.0, pbg, pbd, 1.0);
-                tr_panel_draw_text_box(g, cr, plabel, btn.x, btn.y, btn.w, btn.h, &f_pbtn, pfg);
+                tr_panel_draw_secondary_btn(g, cr, btn, plabel, connecting, btn_hot, btn_prs, &f_pbtn, pal);
             } else if (peer->can_wake) {
                 bool waking = (now_ms < peer->waking_until_ms);
-                tr_rgba_t wbg = waking  ? pal->surface_alt
-                              : btn_prs ? pal->btn_secondary_press
-                              : btn_hot ? pal->btn_secondary_hover
-                                        : pal->btn_secondary;
-                tr_rgba_t wbd = (btn_hot && !waking) ? pal->border_strong : pal->btn_secondary_border;
-                tr_panel_fill_stroke_rounded_rect(g, cr, btn.x, btn.y, btn.w, btn.h, 8.0, wbg, wbd, 1.0);
-                tr_panel_draw_text_box(g, cr, waking ? "Waking..." : "Wake", btn.x, btn.y, btn.w, btn.h,
-                                       &f_pbtn, waking ? pal->fg_secondary : pal->btn_secondary_fg);
+                tr_panel_draw_secondary_btn(g, cr, btn, waking ? "Waking..." : "Wake",
+                                            waking, btn_hot, btn_prs, &f_pbtn, pal);
             }
         }
 
@@ -469,11 +445,8 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
     g->restore(cr);
 
     /* 7. Refined Subtle Footer Bar: Left muted version | Right Launch at Login */
-    tr_panel_set_color(g, cr, tr_panel_rgba_with_alpha(pal->fg, pal->is_light ? 0.08 : 0.06));
-    g->set_line_width(cr, 1.0);
-    g->move_to(cr, (double)TR_OUTER_MARGIN, l->footer.y + 0.5);
-    g->line_to(cr, (double)l->width - (double)TR_OUTER_MARGIN, l->footer.y + 0.5);
-    g->stroke(cr);
+    tr_panel_draw_hline(g, cr, (double)TR_OUTER_MARGIN, (double)l->width - (double)TR_OUTER_MARGIN,
+                        l->footer.y + 0.5, tr_panel_rgba_with_alpha(pal->fg, pal->is_light ? 0.08 : 0.06));
 
     {
         bool ver_hot = (hovered.kind == TR_HIT_FOOTER_VERSION);

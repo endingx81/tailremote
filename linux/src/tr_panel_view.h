@@ -211,6 +211,7 @@ typedef enum {
     TR_HIT_AI_FIX,
     TR_HIT_QR_BADGE,
     TR_HIT_DIRECT_TOGGLE,
+    TR_HIT_DIRECT_PORT,
     TR_HIT_DIRECT_ADDR,
     TR_HIT_DIRECT_COPY,
     TR_HIT_DIRECT_ROTATE,
@@ -243,6 +244,7 @@ typedef struct {
     tr_rect_t copy_btn;
     /* Direct Network (LAN / VPN) tab controls */
     tr_rect_t direct_toggle;
+    tr_rect_t direct_port_pill;
     tr_rect_t direct_addr;
     tr_rect_t direct_copy;
     tr_rect_t direct_rotate;
@@ -283,8 +285,11 @@ void tr_panel_path_rounded_rect(const tr_gfx_t *g, cairo_t *cr,
 void tr_panel_fill_stroke_rounded_rect(const tr_gfx_t *g, cairo_t *cr,
                                        double x, double y, double w, double h, double r,
                                        tr_rgba_t fill, tr_rgba_t stroke, double stroke_w);
-void tr_panel_draw_card_shadow(const tr_gfx_t *g, cairo_t *cr,
-                               tr_rect_t r, double radius, tr_rgba_t shadow);
+void tr_panel_draw_card(const tr_gfx_t *g, cairo_t *cr, tr_rect_t r, const tr_palette_t *pal);
+void tr_panel_draw_hline(const tr_gfx_t *g, cairo_t *cr,
+                         double x1, double x2, double y, tr_rgba_t col);
+void tr_panel_draw_circle_dot(const tr_gfx_t *g, cairo_t *cr,
+                              double cx, double cy, double r, tr_rgba_t col);
 void tr_panel_measure_text(const tr_gfx_t *g, cairo_t *cr, const char *text,
                            const tr_text_style_t *st, double max_w,
                            double *out_w, double *out_h);
@@ -313,6 +318,13 @@ void tr_panel_draw_toggle_switch(const tr_gfx_t *g, cairo_t *cr,
 void tr_panel_draw_qr_badge(const tr_gfx_t *g, cairo_t *cr, tr_rect_t badge,
                             const uint8_t qr_buf[MINIQR_BUF_LEN], bool qr_valid,
                             bool hovered, const tr_palette_t *pal);
+void tr_panel_draw_dot_label(const tr_gfx_t *g, cairo_t *cr,
+                             double x, double y, double w,
+                             tr_rgba_t dot_col, tr_rgba_t text_col,
+                             const char *text, const tr_text_style_t *style);
+void tr_panel_draw_secondary_btn(const tr_gfx_t *g, cairo_t *cr, tr_rect_t r,
+                                 const char *label, bool disabled, bool hot, bool pressed,
+                                 const tr_text_style_t *style, const tr_palette_t *pal);
 void tr_panel_draw_share_action_btn(const tr_gfx_t *g, cairo_t *cr, tr_rect_t r,
                                     const tr_text_style_t *f_btn, const tr_palette_t *pal,
                                     bool ready, bool copied, bool has_ai_cli,

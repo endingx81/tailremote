@@ -361,25 +361,82 @@ void tr_panel_action_copy_direct_url(tr_wl_panel_t *p) {
     }
 }
 
+void tr_panel_relayout(tr_wl_panel_t *p) {
+    tr_panel_compute_layout(p->width, p->height, &p->state, &p->layout);
+    double max_sc = tr_panel_max_peers_scroll(&p->layout, p->state.peer_count);
+    if (p->scroll_y > max_sc) p->scroll_y = max_sc;
+    p->dirty = true;
+}
+
 static void action_toggle_direct(tr_wl_panel_t *p) {
     if (!p->state.host_running || p->state.host_port == 0) {
         tr_panel_show_toast(p, "Start TailRemote host to enable Direct Network", 2200);
         return;
     }
+    p->state.port_editing = false;
     bool next = !p->state.direct_enabled;
     const char *payload = next ? "{\"enabled\":true}" : "{\"enabled\":false}";
-    if (!tr_panel_post_local_direct(p->state.host_port, payload, &p->state)) {
-        tr_panel_show_toast(p, "Failed to update Direct Network listener", 2200);
+    char err[128] = {0};
+    if (!tr_panel_post_local_direct(p->state.host_port, payload, &p->state, err, sizeof(err))) {
+        tr_panel_show_toast(p, err[0] ? err : "Failed to update Direct Network listener", 2200);
         return;
     }
     if (p->state.direct_enabled && p->state.direct_addr_count == 0) {
         p->state.direct_addr_count = tr_tailscale_local_ipv4s(p->state.direct_addrs, 8);
     }
     tr_panel_update_direct_url_and_qr(&p->state);
-    tr_panel_compute_layout(p->width, p->height, &p->state, &p->layout);
-    double max_sc = tr_panel_max_peers_scroll(&p->layout, p->state.peer_count);
-    if (p->scroll_y > max_sc) p->scroll_y = max_sc;
+    tr_panel_relayout(p);
+}
+
+static void action_start_port_edit(tr_wl_panel_t *p) {
+    p->state.port_editing = true;
+    p->state.port_err = false;
+    snprintf(p->state.port_buf, sizeof(p->state.port_buf), "%u",
+             (unsigned)(p->state.direct_port ? p->state.direct_port : TR_DIRECT_DEFAULT_PORT));
     p->dirty = true;
+}
+
+void tr_panel_action_commit_port_edit(tr_wl_panel_t *p) {
+    if (!p->state.port_editing) return;
+    char *end = NULL;
+    long val = strtol(p->state.port_buf, &end, 10);
+    if (!p->state.port_buf[0] || !end || *end != '\0' ||
+        !tr_settings_is_valid_direct_port((int)val, p->state.host_port)) {
+        p->state.port_err = true;
+        tr_panel_show_toast(p, "Port must be 1024-65535 (not 7443/17581)", 2400);
+        return;
+    }
+    uint16_t cur = p->state.direct_port ? p->state.direct_port : TR_DIRECT_DEFAULT_PORT;
+    if ((uint16_t)val == cur) {
+        p->state.port_editing = false;
+        p->state.port_err = false;
+        p->dirty = true;
+        return;
+    }
+    if (p->cfg.fuzz_steps > 0) {
+        p->state.direct_port = (uint16_t)val;
+        p->state.port_editing = false;
+        p->state.port_err = false;
+        tr_panel_update_direct_url_and_qr(&p->state);
+        p->dirty = true;
+        return;
+    }
+    if (!p->state.host_running || p->state.host_port == 0) {
+        tr_panel_show_toast(p, "TailRemote host is not running", 2000);
+        return;
+    }
+    char payload[48];
+    snprintf(payload, sizeof(payload), "{\"port\":%ld}", val);
+    char err[128] = {0};
+    if (!tr_panel_post_local_direct(p->state.host_port, payload, &p->state, err, sizeof(err))) {
+        p->state.port_err = true;
+        tr_panel_show_toast(p, err[0] ? err : "Failed to update Direct Network port", 2400);
+        return;
+    }
+    p->state.port_editing = false;
+    p->state.port_err = false;
+    tr_panel_update_direct_url_and_qr(&p->state);
+    tr_panel_show_toast(p, "Direct Network port updated", 1800);
 }
 
 static void action_cycle_direct_addr(tr_wl_panel_t *p) {
@@ -394,8 +451,9 @@ static void action_rotate_direct_token(tr_wl_panel_t *p) {
         tr_panel_show_toast(p, "TailRemote host is not running", 2000);
         return;
     }
-    if (!tr_panel_post_local_direct(p->state.host_port, "{\"rotate\":true}", &p->state)) {
-        tr_panel_show_toast(p, "Failed to rotate Direct Network token", 2000);
+    char err[128] = {0};
+    if (!tr_panel_post_local_direct(p->state.host_port, "{\"rotate\":true}", &p->state, err, sizeof(err))) {
+        tr_panel_show_toast(p, err[0] ? err : "Failed to rotate Direct Network token", 2000);
         return;
     }
     tr_panel_update_direct_url_and_qr(&p->state);
@@ -424,6 +482,160 @@ static void action_peer_copy_url(tr_wl_panel_t *p, int idx) {
     }
 }
 
+typedef struct {
+    tr_wl_panel_t *panel;
+    bool host_running;
+    uint16_t host_port;
+    char hostname[128];
+    char peer_id[128];
+    char peer_dns[256];
+    char peer_query[256];
+    tr_lan_iface_t wol_lans[TR_WOL_MAX_PEER_LANS];
+    size_t wol_lan_count;
+    tr_wol_online_peer_t online_peers[TR_TS_MAX_PEERS];
+    size_t online_peer_count;
+} tr_wake_job_t;
+
+static void *wake_worker_main(void *arg) {
+    tr_wake_job_t *job = (tr_wake_job_t *)arg;
+    tr_wl_panel_t *p = job->panel;
+
+    char feedback[96] = {0};
+    bool is_err = false;
+
+    if (job->host_running && job->host_port != 0 && job->peer_query[0]) {
+        tr_jb_t jb;
+        tr_jb_init(&jb, 128);
+        tr_jb_obj_begin(&jb);
+        tr_jb_kv_str(&jb, "peer", job->peer_query);
+        tr_jb_obj_end(&jb);
+        size_t plen = 0;
+        char *payload = tr_jb_take(&jb, &plen);
+
+        char resp_buf[4096];
+        const char *rbody = NULL;
+        size_t rlen = 0;
+        int rstatus = 0;
+        bool ok = payload && tr_panel_local_http_request(job->host_port, "POST", "/api/wake",
+                                                         payload, TR_WOL_WAKE_DEADLINE_MS + 3000,
+                                                         resp_buf, sizeof(resp_buf),
+                                                         &rbody, &rlen, &rstatus);
+        free(payload);
+
+        tr_jv_t *root = (ok && rbody && rlen > 0) ? tr_json_parse(rbody, rlen) : NULL;
+        if (ok && rstatus == 200 && tr_jv_is_obj(root)) {
+            bool relayed = tr_jv_bool(tr_jv_get(root, "relayed"), false);
+            const char *via = tr_jv_str(tr_jv_get(root, "via"), "");
+            if (relayed && via[0]) {
+                snprintf(feedback, sizeof(feedback), "Wake sent via %s", via);
+            } else {
+                snprintf(feedback, sizeof(feedback), "Wake signal sent");
+            }
+            is_err = false;
+        } else {
+            const char *e = tr_jv_is_obj(root) ? tr_jv_str(tr_jv_get(root, "error"), NULL) : NULL;
+            snprintf(feedback, sizeof(feedback), "%s", (e && e[0]) ? e : "Wake failed");
+            is_err = true;
+        }
+        tr_json_free(root);
+    } else {
+        tr_wol_wake_result_t wr;
+        tr_wol_wake_interfaces(job->wol_lans, job->wol_lan_count, NULL,
+                               job->online_peers, job->online_peer_count, job->hostname,
+                               NULL, 0, NULL, NULL, NULL, &wr);
+        if (wr.ok) {
+            if (wr.relayed && wr.via[0]) {
+                snprintf(feedback, sizeof(feedback), "Wake sent via %s", wr.via);
+            } else {
+                snprintf(feedback, sizeof(feedback), "Wake signal sent");
+            }
+            is_err = false;
+        } else {
+            snprintf(feedback, sizeof(feedback), "%s", wr.error[0] ? wr.error : "Wake failed");
+            is_err = true;
+        }
+    }
+
+    if (p->wake_mu_init) pthread_mutex_lock(&p->wake_mu);
+    snprintf(p->wake_peer_id, sizeof(p->wake_peer_id), "%s", job->peer_id);
+    snprintf(p->wake_peer_dns, sizeof(p->wake_peer_dns), "%s", job->peer_dns);
+    snprintf(p->wake_feedback, sizeof(p->wake_feedback), "%s", feedback);
+    p->wake_is_err = is_err;
+    p->wake_done = true;
+    if (p->wake_mu_init) pthread_mutex_unlock(&p->wake_mu);
+
+    if (p->wake_evfd >= 0) {
+        uint64_t one = 1;
+        ssize_t wr = write(p->wake_evfd, &one, sizeof(one));
+        (void)wr;
+    }
+
+    free(job);
+    return NULL;
+}
+
+void tr_panel_poll_wake_result(tr_wl_panel_t *p, int64_t now) {
+    if (!p || !p->wake_thread_active) return;
+
+    bool done = false;
+    char pid[128] = {0};
+    char pdns[256] = {0};
+    char fb[96] = {0};
+    bool is_err = false;
+
+    if (p->wake_mu_init) pthread_mutex_lock(&p->wake_mu);
+    if (p->wake_done) {
+        done = true;
+        snprintf(pid, sizeof(pid), "%s", p->wake_peer_id);
+        snprintf(pdns, sizeof(pdns), "%s", p->wake_peer_dns);
+        snprintf(fb, sizeof(fb), "%s", p->wake_feedback);
+        is_err = p->wake_is_err;
+        p->wake_done = false;
+    }
+    if (p->wake_mu_init) pthread_mutex_unlock(&p->wake_mu);
+
+    if (!done) return;
+
+    pthread_join(p->wake_thread, NULL);
+    p->wake_thread_active = false;
+
+    bool matched = false;
+    for (size_t i = 0; i < p->state.peer_count; ++i) {
+        tr_panel_peer_t *peer = &p->state.peers[i];
+        if ((pid[0] && peer->id[0] && strcmp(peer->id, pid) == 0) ||
+            (pdns[0] && peer->dns[0] && strcmp(peer->dns, pdns) == 0)) {
+            peer->waking_until_ms = 0;
+            snprintf(peer->wake_feedback, sizeof(peer->wake_feedback), "%s",
+                     fb[0] ? fb : "Wake signal sent");
+            peer->wake_feedback_is_err = is_err;
+            peer->wake_feedback_until_ms = now + 4000;
+            matched = true;
+            break;
+        }
+    }
+    if (!matched && fb[0]) {
+        tr_panel_show_toast(p, fb, 2400);
+    }
+    p->dirty = true;
+}
+
+void tr_panel_cleanup_wake(tr_wl_panel_t *p) {
+    if (!p) return;
+    if (p->wake_thread_active) {
+        pthread_join(p->wake_thread, NULL);
+        p->wake_thread_active = false;
+        p->wake_done = false;
+    }
+    if (p->wake_mu_init) {
+        pthread_mutex_destroy(&p->wake_mu);
+        p->wake_mu_init = false;
+    }
+    if (p->wake_evfd >= 0) {
+        close(p->wake_evfd);
+        p->wake_evfd = -1;
+    }
+}
+
 static void action_peer_click(tr_wl_panel_t *p, int idx) {
     if (idx < 0 || (size_t)idx >= p->state.peer_count) return;
     tr_panel_peer_t *peer = &p->state.peers[idx];
@@ -434,47 +646,66 @@ static void action_peer_click(tr_wl_panel_t *p, int idx) {
         launch_peer_url(peer->url);
         p->dirty = true;
     } else if (!peer->online && peer->can_wake) {
-        if (now < peer->waking_until_ms) return;
+        if (now < peer->waking_until_ms || p->wake_thread_active) return;
         peer->wake_feedback[0] = '\0';
         peer->wake_feedback_until_ms = 0;
         if (p->cfg.fuzz_steps > 0) {
             snprintf(peer->pending_wake_feedback, sizeof(peer->pending_wake_feedback), "Wake signal sent");
             peer->pending_wake_is_err = false;
             peer->waking_until_ms = now + 1100;
-        } else {
-            tr_lan_iface_t lans[16];
-            size_t lan_n = tr_wol_active_lan_interfaces(lans, 16);
-            char last_err[128] = { 0 };
-            size_t sent_ok = 0;
-            for (size_t li = 0; li < peer->wol_lan_count && li < TR_PEER_MAX_WOL_LANS; ++li) {
-                if (!peer->wol_lans[li].mac[0]) continue;
-                const char *bcast = peer->wol_lans[li].broadcast[0]
-                    ? peer->wol_lans[li].broadcast
-                    : "255.255.255.255";
-                char err[128] = { 0 };
-                int http_st = 0;
-                if (tr_wol_send_magic_packet(peer->wol_lans[li].mac, bcast, lans, lan_n,
-                                             err, sizeof(err), &http_st) == 0) {
-                    sent_ok++;
-                } else if (err[0]) {
-                    snprintf(last_err, sizeof(last_err), "%s", err);
-                }
-            }
-            if (sent_ok > 0) {
-                snprintf(peer->pending_wake_feedback, sizeof(peer->pending_wake_feedback), "Wake signal sent");
-                peer->pending_wake_is_err = false;
-            } else {
-                snprintf(peer->pending_wake_feedback, sizeof(peer->pending_wake_feedback), "%s",
-                         last_err[0] ? last_err : "Wake failed");
-                peer->pending_wake_is_err = true;
-            }
-            peer->waking_until_ms = now + 600;
+            p->dirty = true;
+            return;
         }
-        p->dirty = true;
+        tr_wake_job_t *job = (tr_wake_job_t *)calloc(1, sizeof(*job));
+        if (!job) {
+            tr_panel_show_toast(p, "Out of memory", 2000);
+            return;
+        }
+        job->panel = p;
+        job->host_running = p->state.host_running;
+        job->host_port = p->state.host_port;
+        snprintf(job->hostname, sizeof(job->hostname), "%s", p->state.hostname);
+        snprintf(job->peer_id, sizeof(job->peer_id), "%s", peer->id);
+        snprintf(job->peer_dns, sizeof(job->peer_dns), "%s", peer->dns);
+        const char *q = peer->id[0] ? peer->id : (peer->dns[0] ? peer->dns : peer->hostname);
+        snprintf(job->peer_query, sizeof(job->peer_query), "%s", q);
+        job->wol_lan_count = peer->wol_lan_count <= TR_WOL_MAX_PEER_LANS
+                                 ? peer->wol_lan_count
+                                 : TR_WOL_MAX_PEER_LANS;
+        if (job->wol_lan_count > 0) {
+            memcpy(job->wol_lans, peer->wol_lans, job->wol_lan_count * sizeof(peer->wol_lans[0]));
+        }
+        for (size_t oi = 0; oi < p->state.peer_count && job->online_peer_count < TR_TS_MAX_PEERS; ++oi) {
+            const tr_panel_peer_t *op = &p->state.peers[oi];
+            if (!op->online || !op->dns[0] || op->wol_lan_count == 0) continue;
+            tr_wol_online_peer_t *dst = &job->online_peers[job->online_peer_count++];
+            memset(dst, 0, sizeof(*dst));
+            snprintf(dst->id, sizeof(dst->id), "%s", op->id);
+            snprintf(dst->name, sizeof(dst->name), "%s", op->hostname);
+            snprintf(dst->dns, sizeof(dst->dns), "%s", op->dns);
+            dst->lan_count = op->wol_lan_count;
+            memcpy(dst->lans, op->wol_lans, op->wol_lan_count * sizeof(op->wol_lans[0]));
+            dst->available = true;
+        }
+        p->wake_done = false;
+        if (pthread_create(&p->wake_thread, NULL, wake_worker_main, job) == 0) {
+            p->wake_thread_active = true;
+            peer->pending_wake_feedback[0] = '\0';
+            peer->waking_until_ms = now + 20000;
+            p->dirty = true;
+        } else {
+            free(job);
+            tr_panel_show_toast(p, "Failed to start Wake-on-LAN worker", 2000);
+        }
     }
 }
 
 void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
+    if (p->state.port_editing && hit.kind != TR_HIT_DIRECT_PORT) {
+        p->state.port_editing = false;
+        p->state.port_err = false;
+        p->dirty = true;
+    }
     switch (hit.kind) {
     case TR_HIT_CLOSE_BTN:
         p->running = false;
@@ -482,19 +713,15 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
     case TR_HIT_TAB_TAILSCALE:
         if (p->state.share_tab != TR_TAB_TAILSCALE) {
             p->state.share_tab = TR_TAB_TAILSCALE;
-            tr_panel_compute_layout(p->width, p->height, &p->state, &p->layout);
-            double max_sc = tr_panel_max_peers_scroll(&p->layout, p->state.peer_count);
-            if (p->scroll_y > max_sc) p->scroll_y = max_sc;
-            p->dirty = true;
+            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab_is_direct(false);
+            tr_panel_relayout(p);
         }
         break;
     case TR_HIT_TAB_DIRECT:
         if (p->state.share_tab != TR_TAB_DIRECT) {
             p->state.share_tab = TR_TAB_DIRECT;
-            tr_panel_compute_layout(p->width, p->height, &p->state, &p->layout);
-            double max_sc = tr_panel_max_peers_scroll(&p->layout, p->state.peer_count);
-            if (p->scroll_y > max_sc) p->scroll_y = max_sc;
-            p->dirty = true;
+            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab_is_direct(true);
+            tr_panel_relayout(p);
         }
         break;
     case TR_HIT_COPY_BTN:
@@ -506,6 +733,9 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
         break;
     case TR_HIT_DIRECT_TOGGLE:
         action_toggle_direct(p);
+        break;
+    case TR_HIT_DIRECT_PORT:
+        action_start_port_edit(p);
         break;
     case TR_HIT_DIRECT_ADDR:
         action_cycle_direct_addr(p);

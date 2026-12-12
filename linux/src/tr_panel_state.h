@@ -2,6 +2,7 @@
 
 #include "MiniQr.h"
 #include "tr_panel.h"
+#include "tr_settings.h"
 #include "tr_tailscale.h"
 #include "tr_wol.h"
 
@@ -14,13 +15,6 @@ typedef enum {
     TR_TAB_DIRECT = 1,
 } tr_share_tab_t;
 
-#define TR_PEER_MAX_WOL_LANS 4
-
-typedef struct {
-    char mac[18];
-    char broadcast[16];
-} tr_peer_wol_lan_t;
-
 typedef struct {
     char id[128];
     char hostname[128];
@@ -29,7 +23,7 @@ typedef struct {
     char ipv6[64];
     char url[300];
     char relay[64];
-    tr_peer_wol_lan_t wol_lans[TR_PEER_MAX_WOL_LANS];
+    tr_lan_iface_t wol_lans[TR_WOL_MAX_PEER_LANS];
     size_t wol_lan_count;
     bool online;
     bool viewing;
@@ -77,6 +71,9 @@ typedef struct {
     char direct_qr_url[300];
     int64_t direct_copied_until_ms;
     char direct_error[128];
+    bool port_editing;
+    char port_buf[8];
+    bool port_err;
 
     /* Cached AI CLI detection for One-Click Fix with AI */
     bool has_ai_cli;
@@ -101,6 +98,12 @@ int64_t tr_panel_monotonic_ms(void);
 void tr_panel_update_direct_url_and_qr(tr_panel_state_t *st);
 bool tr_panel_autostart_set_enabled(bool enable);
 void tr_panel_sync_peer_incoming_flags(tr_panel_state_t *st);
-bool tr_panel_post_local_direct(uint16_t port, const char *json_body, tr_panel_state_t *st);
+bool tr_panel_local_http_request(uint16_t port, const char *method, const char *path,
+                                 const char *json_body, int timeout_ms,
+                                 char *resp_buf, size_t resp_cap,
+                                 const char **body_out, size_t *body_len_out,
+                                 int *http_status_out);
+bool tr_panel_post_local_direct(uint16_t port, const char *json_body, tr_panel_state_t *st,
+                                char *err_out, size_t err_cap);
 void tr_panel_refresh_live_state(tr_panel_state_t *st, uint16_t host_port, bool fuzz_mode);
 void tr_panel_populate_preview_state(tr_panel_state_t *st);

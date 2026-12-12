@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "tr_settings.h"
 
 #include <arpa/inet.h>
 #include <stdio.h>
@@ -137,49 +138,116 @@ static bool host_is_streaming(const tailhttp_req_t *req, void *userdata) {
 
 static void host_on_direct_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata);
 
+tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, uint16_t port) {
+    tailhttp_config_t dcfg;
+    memset(&dcfg, 0, sizeof(dcfg));
+    dcfg.bind_addr = "0.0.0.0";
+    dcfg.port = port;
+    dcfg.on_request = host_on_direct_request;
+    dcfg.is_streaming = host_is_streaming;
+    dcfg.userdata = host;
+    tailhttp_server_t *srv = tailhttp_create(&dcfg);
+    if (srv && tailhttp_start(srv) == 0) {
+        return srv;
+    }
+    if (srv) tailhttp_destroy(srv);
+    return NULL;
+}
+
 static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req) {
     tr_jv_t *body = tr_json_parse(req->body ? req->body : "", req->body_len);
     const tr_jv_t *en_val = tr_jv_get(body, "enabled");
+    const tr_jv_t *port_val = tr_jv_get(body, "port");
     bool want_rotate = tr_jv_bool(tr_jv_get(body, "rotate"), false) ||
                        tr_jv_bool(tr_jv_get(body, "rotateToken"), false);
     bool has_enabled = (en_val != NULL);
     bool want_enabled = has_enabled ? tr_jv_bool(en_val, false) : false;
+    bool has_port = (port_val != NULL);
+    uint16_t main_port = host->http ? tailhttp_port(host->http) : host->cfg.port;
+    uint16_t parsed_port = 0;
+    bool port_ok = !has_port || tr_settings_parse_direct_port_jv(port_val, main_port, &parsed_port);
     tr_json_free(body);
+
+    if (!port_ok) {
+        tailhttp_send_error(conn, 400,
+                            "Port must be between 1024 and 65535 (excluding 7443 and 17581).",
+                            NULL, false);
+        return;
+    }
+
+    pthread_mutex_lock(&host->direct_ctrl_mu);
+
+    pthread_mutex_lock(&host->mu);
+    bool direct_mode = host->cfg.direct_mode;
+    bool was_enabled = (host->direct_http != NULL);
+    uint16_t prev_port = host->direct_port ? host->direct_port : TR_DIRECT_DEFAULT_PORT;
+    char cand_tok[65];
+    snprintf(cand_tok, sizeof(cand_tok), "%s", host->direct_token);
+    pthread_mutex_unlock(&host->mu);
+
+    if (want_rotate) {
+        tr_host_generate_random_hex(cand_tok, 16);
+    }
+
+    uint16_t target_port = has_port ? parsed_port : prev_port;
+    bool port_changed = has_port && (target_port != prev_port);
+    bool next_enabled = direct_mode ? true : (has_enabled ? want_enabled : was_enabled);
+    bool need_start = !direct_mode && next_enabled && (!was_enabled || port_changed);
+
+    tailhttp_server_t *new_srv = NULL;
+    if (need_start) {
+        new_srv = tr_host_start_direct_listener(host, target_port);
+        if (!new_srv) {
+            pthread_mutex_lock(&host->mu);
+            snprintf(host->direct_error, sizeof(host->direct_error),
+                     "Failed to bind Direct Network port %u.", (unsigned)target_port);
+            pthread_mutex_unlock(&host->mu);
+            pthread_mutex_unlock(&host->direct_ctrl_mu);
+            char emsg[128];
+            snprintf(emsg, sizeof(emsg), "Failed to bind Direct Network port %u.", (unsigned)target_port);
+            tailhttp_send_error(conn, 500, emsg, NULL, false);
+            return;
+        }
+        target_port = tailhttp_port(new_srv);
+    }
+
+    if (!direct_mode) {
+        tr_direct_settings_t ds;
+        memset(&ds, 0, sizeof(ds));
+        ds.enabled = next_enabled;
+        ds.port = target_port;
+        snprintf(ds.token, sizeof(ds.token), "%s", cand_tok);
+        if (!tr_settings_save_direct(&ds)) {
+            if (new_srv) {
+                tailhttp_stop(new_srv);
+                tailhttp_destroy(new_srv);
+            }
+            pthread_mutex_unlock(&host->direct_ctrl_mu);
+            tailhttp_send_error(conn, 500, "Failed to persist Direct Network settings.", NULL, false);
+            return;
+        }
+    }
 
     tailhttp_server_t *to_stop = NULL;
     tr_session_t *to_close[TR_MAX_SESSIONS];
     int close_count = 0;
     bool need_wake = false;
-    bool ok = true;
 
     pthread_mutex_lock(&host->mu);
-    if (want_rotate) {
-        tr_host_generate_random_hex(host->direct_token, 16);
-    }
-    if (has_enabled && !host->cfg.direct_mode) {
-        if (want_enabled && !host->direct_http) {
-            tailhttp_config_t dcfg;
-            memset(&dcfg, 0, sizeof(dcfg));
-            dcfg.bind_addr = "0.0.0.0";
-            dcfg.port = 7444;
-            dcfg.on_request = host_on_direct_request;
-            dcfg.is_streaming = host_is_streaming;
-            dcfg.userdata = host;
-            tailhttp_server_t *srv = tailhttp_create(&dcfg);
-            if (srv && tailhttp_start(srv) == 0) {
-                host->direct_http = srv;
-                host->direct_port = tailhttp_port(srv);
-            } else {
-                if (srv) tailhttp_destroy(srv);
-                ok = false;
-            }
-        } else if (!want_enabled && host->direct_http) {
+    snprintf(host->direct_token, sizeof(host->direct_token), "%s", cand_tok);
+    if (!direct_mode) {
+        if (new_srv) {
+            to_stop = host->direct_http;
+            host->direct_http = new_srv;
+        } else if (!next_enabled && host->direct_http) {
             to_stop = host->direct_http;
             host->direct_http = NULL;
-            host->direct_port = 0;
         }
+        host->direct_port = target_port;
+        host->direct_want_enabled = next_enabled;
+        host->direct_error[0] = '\0';
     }
-    if (want_rotate || (has_enabled && !want_enabled)) {
+    if (want_rotate || port_changed || (has_enabled && !want_enabled)) {
         host->direct_auth_gen++;
         for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
             tr_session_t *s = host->sessions[i];
@@ -193,13 +261,13 @@ static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const 
             need_wake = tr_host_update_idle_state_locked(host);
         }
     }
-    bool enabled = host->cfg.direct_mode || (host->direct_http != NULL);
-    uint16_t port = host->cfg.direct_mode
+    bool enabled = direct_mode || (host->direct_http != NULL);
+    uint16_t port = direct_mode
                         ? (host->http ? tailhttp_port(host->http) : host->cfg.port)
-                        : (host->direct_http ? host->direct_port : 7444);
-    char tok[65];
-    snprintf(tok, sizeof(tok), "%s", host->direct_token);
+                        : (host->direct_port ? host->direct_port : TR_DIRECT_DEFAULT_PORT);
     pthread_mutex_unlock(&host->mu);
+
+    pthread_mutex_unlock(&host->direct_ctrl_mu);
 
     for (int i = 0; i < close_count; ++i) {
         tr_host_teardown_session_resources(to_close[i]);
@@ -210,17 +278,12 @@ static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const 
         tailhttp_destroy(to_stop);
     }
 
-    if (!ok) {
-        tailhttp_send_error(conn, 500, "Failed to bind Direct Network port 7444.", NULL, false);
-        return;
-    }
-
     tr_jb_t jb;
     tr_jb_init(&jb, 192);
     tr_jb_obj_begin(&jb);
     tr_jb_kv_bool(&jb, "enabled", enabled);
     tr_jb_kv_uint(&jb, "port", port);
-    tr_jb_kv_str(&jb, "token", tok);
+    tr_jb_kv_str(&jb, "token", cand_tok);
     tr_jb_obj_end(&jb);
     size_t jlen = 0;
     char *json = tr_jb_take(&jb, &jlen);
