@@ -1,6 +1,6 @@
 #include "Transfer.h"
 #include "TransferInternal.h"
-#include "DesktopSync.h"
+#include "media/DesktopSync.h"
 #include "I18n.h"
 #include "Json.h"
 #include "WinFs.h"

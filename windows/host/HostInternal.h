@@ -1,9 +1,9 @@
 #pragma once
 #include "DirectNetwork.h"
-#include "Session.h"
+#include "rtc/Session.h"
 #include "Tailnet.h"
-#include "Transfer.h"
-#include "Updater.h"
+#include "transfer/Transfer.h"
+#include "updater/Updater.h"
 #include "TailHTTP.h"
 #include "SmallContainers.h"
 #include <functional>

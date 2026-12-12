@@ -1,5 +1,5 @@
 #include "Service.h"
-#include "DesktopSync.h"
+#include "media/DesktopSync.h"
 #include "Firewall.h"
 #include "Tailnet.h"
 #include "WinFs.h"

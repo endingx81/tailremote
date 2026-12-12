@@ -57,13 +57,13 @@ endif()
 
 add_library(noeh_stubs OBJECT host/NoEhStubs.cpp)
 add_library(media STATIC
-  host/WgcTrayBridge.cpp
-  host/Desktop.cpp
-  host/DesktopCapture.cpp
-  host/DesktopColor.cpp
-  host/DesktopGdi.cpp
-  host/Encoder.cpp
-  host/EncoderSelection.cpp
+  host/media/WgcTrayBridge.cpp
+  host/media/Desktop.cpp
+  host/media/DesktopCapture.cpp
+  host/media/DesktopColor.cpp
+  host/media/DesktopGdi.cpp
+  host/media/Encoder.cpp
+  host/media/EncoderSelection.cpp
 )
 target_sources(media INTERFACE $<TARGET_OBJECTS:noeh_stubs>)
 target_include_directories(media PUBLIC host)
@@ -80,10 +80,10 @@ set(TAILRTC_DTLS_SERVER_ONLY ON CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc" "${CMAKE_CURRENT_BINARY_DIR}/tailrtc")
 
 add_library(rtc STATIC
-  host/Input.cpp
-  host/RtcMedia.cpp
-  host/Session.cpp
-  host/Loopback.cpp
+  host/rtc/Input.cpp
+  host/rtc/RtcMedia.cpp
+  host/rtc/Session.cpp
+  host/rtc/Loopback.cpp
   ../shared/TailOpus.c
 )
 target_include_directories(rtc PRIVATE ../shared)
@@ -123,7 +123,7 @@ endif()
 
 add_library(host STATIC
   host/DisplayModes.cpp
-  host/DropTargetProbe.cpp
+  host/transfer/DropTargetProbe.cpp
   host/Host.cpp
   host/HostAuth.cpp
   host/HostRoutes.cpp
@@ -135,17 +135,17 @@ add_library(host STATIC
   host/Preferences.cpp
   host/Peer.cpp
   host/Service.cpp
-  host/Cli.cpp
-  host/CliStatus.cpp
-  host/CliService.cpp
-  host/Transfer.cpp
-  host/TransferClipboard.cpp
+  host/cli/Cli.cpp
+  host/cli/CliStatus.cpp
+  host/cli/CliService.cpp
+  host/transfer/Transfer.cpp
+  host/transfer/TransferClipboard.cpp
   host/DirectNetwork.cpp
   host/Firewall.cpp
   host/WakeOnLAN.cpp
   host/I18n.cpp
-  host/Updater.cpp
-  host/UpdaterApply.cpp
+  host/updater/Updater.cpp
+  host/updater/UpdaterApply.cpp
   host/VirtualDisplay.cpp
 )
 target_link_libraries(host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi newdev windowscodecs powrprof)
@@ -172,7 +172,7 @@ tv_add_version_rc(TailRemote "TailRemote" "TailRemote" "TailRemote.exe")
 target_include_directories(TailRemote PRIVATE host panel installer ../shared)
 target_link_libraries(TailRemote PRIVATE host comctl32 d2d1 dwrite uiautomationcore)
 
-add_executable(tailremote-cli host/CliMain.c)
+add_executable(tailremote-cli host/cli/CliMain.c)
 tv_add_version_rc(tailremote-cli "TailRemote CLI" "tailremote" "tailremote.com")
 target_compile_definitions(tailremote-cli PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 target_compile_options(tailremote-cli PRIVATE /GS- /utf-8)
@@ -241,7 +241,7 @@ if(TAILREMOTE_BUILD_TESTS)
   target_link_libraries(test_wake_on_lan PRIVATE host)
   add_test(NAME test_wake_on_lan COMMAND test_wake_on_lan)
 
-  add_executable(test_input tests/test_input.cpp host/Input.cpp $<TARGET_OBJECTS:noeh_stubs>)
+  add_executable(test_input tests/test_input.cpp host/rtc/Input.cpp $<TARGET_OBJECTS:noeh_stubs>)
   target_include_directories(test_input PRIVATE host)
   target_compile_definitions(test_input PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE _WIN32_WINNT=0x0A00)
   if(MSVC)

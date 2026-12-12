@@ -1,10 +1,10 @@
-#include "WgcTrayBridge.h"
-#include "Cli.h"
+#include "media/WgcTrayBridge.h"
+#include "cli/Cli.h"
 #include "Host.h"
 #include "I18n.h"
 #include "Service.h"
 #include "Tailnet.h"
-#include "Updater.h"
+#include "updater/Updater.h"
 #include "VirtualDisplay.h"
 #include "WinFs.h"
 #include <windows.h>

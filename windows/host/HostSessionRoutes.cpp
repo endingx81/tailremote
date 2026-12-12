@@ -1,4 +1,4 @@
-#include "DropTargetProbe.h"
+#include "transfer/DropTargetProbe.h"
 #include "HostInternal.h"
 #include "Service.h"
 #include "WinFs.h"
