@@ -56,7 +56,15 @@ if(MSVC)
 endif()
 
 add_library(noeh_stubs OBJECT host/NoEhStubs.cpp)
-add_library(media STATIC host/WgcTrayBridge.cpp host/Desktop.cpp host/Encoder.cpp host/EncoderSelection.cpp)
+add_library(media STATIC
+  host/WgcTrayBridge.cpp
+  host/Desktop.cpp
+  host/DesktopCapture.cpp
+  host/DesktopColor.cpp
+  host/DesktopGdi.cpp
+  host/Encoder.cpp
+  host/EncoderSelection.cpp
+)
 target_sources(media INTERFACE $<TARGET_OBJECTS:noeh_stubs>)
 target_include_directories(media PUBLIC host)
 target_compile_definitions(media PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
@@ -81,7 +89,7 @@ target_link_libraries(rtc PUBLIC media tailrtc ws2_32 iphlpapi
 if(MSVC)
   # Keep /Ob1 on hot per-frame / per-packet TUs; compile cold control-plane TUs with /Ob0 for size.
   set(_tv_hot_tus
-    Desktop.cpp Encoder.cpp TailOpus.c
+    Desktop.cpp DesktopCapture.cpp DesktopColor.cpp DesktopGdi.cpp Encoder.cpp TailOpus.c
     srtp_wrap.c rtp_rtcp.c bwe.c tailrtc_media.c tailrtc_transport.c sctp_data.c
   )
   foreach(_tgt media rtc tailrtc)

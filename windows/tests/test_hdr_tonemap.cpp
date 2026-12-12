@@ -65,7 +65,7 @@ float linearNitsToPqChannel(float nits) {
     return std::pow((c1 + c2 * ym1) / (1.0f + c3 * ym1), m2);
 }
 
-// Mirrors toSrgb() in windows/host/Desktop.cpp (kRgbToNv12Hlsl).
+// Mirrors toSrgb() in windows/host/DesktopColor.cpp (kRgbToNv12Hlsl).
 Float3 toLinearToneMapped(Float3 rgb, unsigned mode, float sdrWhiteScale) {
     const float white = std::max(sdrWhiteScale, 1.0f);
     if (mode == 1u) {
