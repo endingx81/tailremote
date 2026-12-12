@@ -305,13 +305,15 @@ int tailrtc_stun_build_binding_request(const char *remote_ufrag,
                                        uint8_t *out_buf,
                                        size_t out_cap);
 
-/* ---- DTLS (Mbed TLS 3.6.4) ---- */
+/* ---- DTLS ---- */
+#define TAILRTC_SRTP_AES128_CM_HMAC_SHA1_80 0x0001u
+
 typedef struct tailrtc_dtls_s tailrtc_dtls_t;
 
 typedef int (*tailrtc_dtls_send_cb_t)(void *ctx, const uint8_t *buf, size_t len);
 
 typedef struct tailrtc_srtp_keys_s {
-    uint16_t profile; /* MBEDTLS_TLS_SRTP_AES128_CM_HMAC_SHA1_80 etc. */
+    uint16_t profile; /* TAILRTC_SRTP_AES128_CM_HMAC_SHA1_80 */
     uint8_t local_key[32];
     size_t local_key_len; /* key + salt */
     uint8_t remote_key[32];
@@ -804,8 +806,15 @@ struct tailrtc_s {
     char negotiated_fmtp[128];
 };
 
-/* Core session helpers (tailrtc.c) */
+/* Core session & crypto helpers (tailrtc.c) */
 int tailrtc_random_bytes(uint8_t *out, size_t len);
+void tailrtc_zeroize(void *buf, size_t len);
+int tailrtc_hmac_sha1(const uint8_t *key, size_t key_len,
+                      const uint8_t *data, size_t data_len,
+                      uint8_t out[20]);
+int tailrtc_hmac_sha256(const uint8_t *key, size_t key_len,
+                        const uint8_t *data, size_t data_len,
+                        uint8_t out[32]);
 void tailrtc_free_resources(tailrtc_t *rtc);
 
 /* Transport & I/O loop (tailrtc_transport.c) */

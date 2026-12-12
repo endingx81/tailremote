@@ -5,12 +5,10 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
-# Reuse shared pure-C11 TailRTC with minimal server-only Mbed TLS 3.6.4
+# Reuse shared pure-C11 TailRTC with system OpenSSL 3
 set(TAILRTC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(TAILRTC_CRYPTO_BACKEND "openssl" CACHE STRING "" FORCE)
 set(TAILRTC_DTLS_SERVER_ONLY ON CACHE BOOL "" FORCE)
-if(NOT DEFINED MBEDTLS_INCLUDE_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc/.deps/mbedtls-min/include")
-  set(MBEDTLS_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc/.deps/mbedtls-min/include" CACHE PATH "" FORCE)
-endif()
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc" "${CMAKE_CURRENT_BINARY_DIR}/tailrtc")
 
 find_package(PkgConfig REQUIRED)
