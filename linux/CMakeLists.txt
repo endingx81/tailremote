@@ -89,6 +89,8 @@ set(TR_LINUX_SOURCES
   src/tr_wol.c
   src/tr_host.c
   src/tr_capture_hypr.c
+  src/tr_capture_displays.c
+  src/tr_capture_wayland.c
   src/tr_encoder_nvenc.c
   src/tr_encoder_vaapi.c
   src/tr_encoder.c
