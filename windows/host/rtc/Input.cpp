@@ -1,5 +1,5 @@
 #include "Input.h"
-#include "DesktopSync.h"
+#include "media/DesktopSync.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>

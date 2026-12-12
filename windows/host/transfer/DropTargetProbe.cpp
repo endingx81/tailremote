@@ -1,5 +1,5 @@
 #include "DropTargetProbe.h"
-#include "DesktopSync.h"
+#include "media/DesktopSync.h"
 #include "I18n.h"
 #include "WinFs.h"
 #include <objbase.h>

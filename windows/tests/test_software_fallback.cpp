@@ -1,4 +1,4 @@
-#include "../host/CapturePolicy.h"
+#include "../host/media/CapturePolicy.h"
 
 #include <cmath>
 #include <cstdio>

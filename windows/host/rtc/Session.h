@@ -1,5 +1,5 @@
 #pragma once
-#include "CapturePolicy.h"
+#include "media/CapturePolicy.h"
 #include "Input.h"
 #include "Loopback.h"
 #include "RtcMedia.h"

@@ -1,7 +1,7 @@
 #include "VirtualDisplay.h"
 #include "HttpClient.h"
 #include "I18n.h"
-#include "Updater.h"
+#include "updater/Updater.h"
 #include "WinFs.h"
 #include <windows.h>
 #include <winhttp.h>
