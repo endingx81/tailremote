@@ -228,4 +228,206 @@ final class DropTargetTests: XCTestCase {
         XCTAssertTrue(PlatformDisplayMode.isRefreshRateCompatible(60, with: 0))
         XCTAssertFalse(PlatformDisplayMode.isRefreshRateCompatible(30, with: 0))
     }
+
+    func testParseLocalDirectoryURLHandlesPercentEncodingUnicodeSchemesAndPermissions() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("tailremote-ax-url-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let cjkDir = root.appendingPathComponent("Drop Test 测试目录 日本語", isDirectory: true)
+        let regularFile = root.appendingPathComponent("readme.txt")
+        let readOnlyDir = root.appendingPathComponent("ReadOnly", isDirectory: true)
+        let appPackage = root.appendingPathComponent("Fake.app", isDirectory: true)
+
+        try fm.createDirectory(at: cjkDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: readOnlyDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: appPackage, withIntermediateDirectories: true)
+        try Data("hi".utf8).write(to: regularFile)
+
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnlyDir.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnlyDir.path) }
+
+        let canonicalCJK = cjkDir.resolvingSymlinksInPath().standardizedFileURL
+
+        // 1. Percent-encoded file:// URL with spaces & CJK (with and without trailing slash)
+        let encodedWithSlash = cjkDir.absoluteString
+        XCTAssertTrue(encodedWithSlash.hasPrefix("file:///"))
+        XCTAssertEqual(DropTargetProbe.parseLocalDirectoryURL(encodedWithSlash)?.path, canonicalCJK.path)
+
+        let encodedNoSlash = encodedWithSlash.hasSuffix("/") ? String(encodedWithSlash.dropLast()) : encodedWithSlash
+        XCTAssertEqual(DropTargetProbe.parseLocalDirectoryURL(encodedNoSlash)?.path, canonicalCJK.path)
+
+        // 2. file://localhost/... is accepted; remote host is rejected
+        let localhostURL = encodedNoSlash.replacingOccurrences(of: "file:///", with: "file://localhost/")
+        XCTAssertEqual(DropTargetProbe.parseLocalDirectoryURL(localhostURL)?.path, canonicalCJK.path)
+
+        let remoteHostURL = encodedNoSlash.replacingOccurrences(of: "file:///", with: "file://evil.example.com/")
+        XCTAssertNil(DropTargetProbe.parseLocalDirectoryURL(remoteHostURL))
+
+        // 3. attributeValue helper handles URL, NSURL, String, and rejects other types
+        XCTAssertEqual(DropTargetProbe.parseLocalDirectoryURL(attributeValue: cjkDir)?.path, canonicalCJK.path)
+        XCTAssertEqual(DropTargetProbe.parseLocalDirectoryURL(attributeValue: cjkDir as NSURL)?.path, canonicalCJK.path)
+        XCTAssertEqual(DropTargetProbe.parseLocalDirectoryURL(attributeValue: encodedWithSlash)?.path, canonicalCJK.path)
+        XCTAssertNil(DropTargetProbe.parseLocalDirectoryURL(attributeValue: nil))
+        XCTAssertNil(DropTargetProbe.parseLocalDirectoryURL(attributeValue: 42))
+
+        // 4. Rejects non-file schemes, empty/whitespace, and bare paths
+        XCTAssertNil(DropTargetProbe.parseLocalDirectoryURL(""))
+        XCTAssertNil(DropTargetProbe.parseLocalDirectoryURL("   \n  "))
+        XCTAssertNil(DropTargetProbe.parseLocalDirectoryURL("https://example.com/folder"))
+        XCTAssertNil(DropTargetProbe.parseLocalDirectoryURL("http://localhost/tmp"))
+        XCTAssertNil(DropTargetProbe.parseLocalDirectoryURL("smb://server/share"))
+        XCTAssertNil(DropTargetProbe.parseLocalDirectoryURL("afp://server/share"))
+        XCTAssertNil(DropTargetProbe.parseLocalDirectoryURL("javascript:alert(1)"))
+        XCTAssertNil(DropTargetProbe.parseLocalDirectoryURL(cjkDir.path))
+
+        // 5. Rejects regular files and non-existent paths
+        XCTAssertNil(DropTargetProbe.parseLocalDirectoryURL(regularFile.absoluteString))
+        XCTAssertNil(DropTargetProbe.parseLocalDirectoryURL(root.appendingPathComponent("MissingDir").absoluteString))
+
+        // 6. Rejects non-writable directories (when not running as root)
+        if geteuid() != 0 {
+            XCTAssertNil(DropTargetProbe.parseLocalDirectoryURL(readOnlyDir.absoluteString))
+        }
+
+        // 7. Package rejection (.app bundle) when rejectPackages == true
+        XCTAssertNil(DropTargetProbe.parseLocalDirectoryURL(appPackage.absoluteString, rejectPackages: true))
+        XCTAssertNotNil(DropTargetProbe.parseLocalDirectoryURL(appPackage.absoluteString, rejectPackages: false))
+    }
+
+    func testDropTargetResultJSONObjectAndEquality() {
+        let folder = DropTargetResult(kind: "folder", label: "Drop Test 测试目录", path: "/tmp/Drop Test 测试目录")
+        XCTAssertEqual(folder.pasteShortcut, "⌘V")
+        let folderJSON = folder.jsonObject
+        XCTAssertEqual(folderJSON["kind"] as? String, "folder")
+        XCTAssertEqual(folderJSON["label"] as? String, "Drop Test 测试目录")
+        XCTAssertEqual(folderJSON["path"] as? String, "/tmp/Drop Test 测试目录")
+        XCTAssertEqual(folderJSON["pasteShortcut"] as? String, "⌘V")
+
+        let desktop = DropTargetResult(kind: "desktop", label: "Desktop")
+        let desktopJSON = desktop.jsonObject
+        XCTAssertEqual(desktopJSON["kind"] as? String, "desktop")
+        XCTAssertEqual(desktopJSON["label"] as? String, "Desktop")
+        XCTAssertNil(desktopJSON["path"])
+        XCTAssertEqual(desktopJSON["pasteShortcut"] as? String, "⌘V")
+
+        let app = DropTargetResult(kind: "app", label: "TextEdit", pasteShortcut: "⌘V")
+        XCTAssertEqual(app, DropTargetResult(kind: "app", label: "TextEdit"))
+        XCTAssertNotEqual(app, desktop)
+    }
+
+    @MainActor
+    func testPasteAtAbortsWhenTargetActivationFailsOrMismatches() async {
+        // 1. Target PID never becomes frontmost -> clicks BEFORE activate, returns false and NEVER fires Cmd+V.
+        var order: [String] = []
+        var activateCalled: [pid_t] = []
+        var pasteCount = 0
+        let failedResult = await DropTargetProbe.performPasteWithActivationCheck(
+            targetPID: 4242,
+            activate: {
+                order.append("activate")
+                activateCalled.append($0)
+            },
+            postClick: {
+                order.append("click")
+                return true
+            },
+            frontmostPID: { 9999 },
+            postPasteShortcut: { pasteCount += 1; return true },
+            timeoutSeconds: 0.03,
+            initialSettleMs: 5,
+            pollIntervalMs: 5
+        )
+        XCTAssertFalse(failedResult)
+        XCTAssertEqual(order, ["click", "activate"], "Click must happen strictly before activate so the hovered window is raised")
+        XCTAssertEqual(activateCalled, [4242])
+        XCTAssertEqual(pasteCount, 0, "Cmd+V must NOT fire when target app is not frontmost")
+
+        // 2. Target PID becomes frontmost during poll -> activates, clicks, and fires Cmd+V.
+        var polls = 0
+        var activate2 = 0
+        var paste2 = 0
+        let okResult = await DropTargetProbe.performPasteWithActivationCheck(
+            targetPID: 4242,
+            activate: { _ in activate2 += 1 },
+            postClick: { true },
+            frontmostPID: {
+                polls += 1
+                return polls >= 3 ? 4242 : 1111
+            },
+            postPasteShortcut: { paste2 += 1; return true },
+            timeoutSeconds: 0.10,
+            initialSettleMs: 5,
+            pollIntervalMs: 5
+        )
+        XCTAssertTrue(okResult)
+        XCTAssertEqual(activate2, 1)
+        XCTAssertEqual(paste2, 1)
+
+        // 3. Target PID is already frontmost -> skips activate, clicks, and fires Cmd+V.
+        var activate3 = 0
+        var paste3 = 0
+        let alreadyFront = await DropTargetProbe.performPasteWithActivationCheck(
+            targetPID: 4242,
+            activate: { _ in activate3 += 1 },
+            postClick: { true },
+            frontmostPID: { 4242 },
+            postPasteShortcut: { paste3 += 1; return true },
+            timeoutSeconds: 0.05,
+            initialSettleMs: 0,
+            pollIntervalMs: 5
+        )
+        XCTAssertTrue(alreadyFront)
+        XCTAssertEqual(activate3, 0)
+        XCTAssertEqual(paste3, 1)
+
+        // 4. Missing targetPID (nil) -> returns false immediately without clicking or posting Cmd+V.
+        var activateNil = 0
+        var clickNil = 0
+        var pasteNil = 0
+        let nilResult = await DropTargetProbe.performPasteWithActivationCheck(
+            targetPID: nil,
+            activate: { _ in activateNil += 1 },
+            postClick: { clickNil += 1; return true },
+            frontmostPID: { 1234 },
+            postPasteShortcut: { pasteNil += 1; return true },
+            timeoutSeconds: 0.05,
+            initialSettleMs: 0,
+            pollIntervalMs: 5
+        )
+        XCTAssertFalse(nilResult)
+        XCTAssertEqual(activateNil, 0)
+        XCTAssertEqual(clickNil, 0)
+        XCTAssertEqual(pasteNil, 0, "Cmd+V must NOT fire when targetPID is nil")
+    }
+
+    @MainActor
+    func testPostCommandVPasteEventsAllocatesAllFourBeforePosting() async {
+        // 1. If the 4th event (cmdUp) fails to allocate, 0 events are posted and returns false.
+        var created = 0
+        var postedCount = 0
+        let partialFail = await DropTargetProbe.postCommandVPasteEvents(
+            makeKeyEvent: { key, down in
+                created += 1
+                if created == 4 { return nil }
+                return CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)
+            },
+            post: { _ in postedCount += 1 },
+            keyHoldMs: 0
+        )
+        XCTAssertFalse(partialFail)
+        XCTAssertEqual(postedCount, 0, "No events may be posted if any of the 4 CGEvents fails to allocate")
+
+        // 2. When all 4 allocate, posts 4 events in order (flagsChanged down, keyDown, keyUp, flagsChanged up).
+        var postedTypes: [CGEventType] = []
+        let ok = await DropTargetProbe.postCommandVPasteEvents(
+            makeKeyEvent: { key, down in
+                CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)
+            },
+            post: { postedTypes.append($0.type) },
+            keyHoldMs: 0
+        )
+        XCTAssertTrue(ok)
+        XCTAssertEqual(postedTypes, [.flagsChanged, .keyDown, .keyUp, .flagsChanged])
+    }
 }
