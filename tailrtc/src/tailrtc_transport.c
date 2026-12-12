@@ -628,7 +628,6 @@ static void *io_thread_main(void *arg)
         }
 
         tailrtc_drain_audio_ring(rtc);
-        tx_backpressure = tailrtc_drain_tx_slab(rtc);
 
         if (rtc->sctp && atomic_load_explicit(&rtc->dtls_connected, memory_order_acquire)) {
             if (rtc->dtls) {
@@ -643,6 +642,8 @@ static void *io_thread_main(void *arg)
                 tailrtc_sctp_tick(rtc->sctp, now);
             }
         }
+
+        tx_backpressure = tailrtc_drain_tx_slab(rtc);
 
         uint64_t stun_interval = (atomic_load_explicit(&rtc->ice_connected, memory_order_relaxed) &&
                                   !rtc->has_pending_remote_addr) ? 5000ULL : 50ULL;
