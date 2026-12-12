@@ -47,8 +47,8 @@ void tr_panel_fill_stroke_rounded_rect(const tr_gfx_t *g, cairo_t *cr,
     }
 }
 
-void tr_panel_draw_card_shadow(const tr_gfx_t *g, cairo_t *cr,
-                               tr_rect_t r, double radius, tr_rgba_t shadow) {
+static void draw_card_shadow(const tr_gfx_t *g, cairo_t *cr,
+                             tr_rect_t r, double radius, tr_rgba_t shadow) {
     if (shadow.a <= 0.001) return;
     for (int i = 3; i >= 1; --i) {
         double spread = (double)i * 1.6;
@@ -59,6 +59,29 @@ void tr_panel_draw_card_shadow(const tr_gfx_t *g, cairo_t *cr,
         tr_panel_set_color(g, cr, tr_panel_rgba_with_alpha(shadow, a));
         g->fill(cr);
     }
+}
+
+void tr_panel_draw_card(const tr_gfx_t *g, cairo_t *cr, tr_rect_t r, const tr_palette_t *pal) {
+    draw_card_shadow(g, cr, r, (double)TR_CARD_RADIUS, pal->shadow);
+    tr_panel_fill_stroke_rounded_rect(g, cr, r.x, r.y, r.w, r.h, (double)TR_CARD_RADIUS,
+                                      pal->surface, pal->border, 1.0);
+}
+
+void tr_panel_draw_hline(const tr_gfx_t *g, cairo_t *cr,
+                         double x1, double x2, double y, tr_rgba_t col) {
+    tr_panel_set_color(g, cr, col);
+    g->set_line_width(cr, 1.0);
+    g->move_to(cr, x1, y);
+    g->line_to(cr, x2, y);
+    g->stroke(cr);
+}
+
+void tr_panel_draw_circle_dot(const tr_gfx_t *g, cairo_t *cr,
+                              double cx, double cy, double r, tr_rgba_t col) {
+    g->new_sub_path(cr);
+    g->arc(cr, cx, cy, r, 0.0, 2.0 * M_PI);
+    tr_panel_set_color(g, cr, col);
+    g->fill(cr);
 }
 
 void tr_panel_measure_text(const tr_gfx_t *g, cairo_t *cr, const char *text,
@@ -469,6 +492,27 @@ void tr_panel_draw_qr_badge(const tr_gfx_t *g, cairo_t *cr, tr_rect_t badge,
         g->fill(cr);
     }
     g->restore(cr);
+}
+
+void tr_panel_draw_dot_label(const tr_gfx_t *g, cairo_t *cr,
+                             double x, double y, double w,
+                             tr_rgba_t dot_col, tr_rgba_t text_col,
+                             const char *text, const tr_text_style_t *style) {
+    tr_panel_draw_circle_dot(g, cr, x + 3.0, y + 9.0, 2.8, dot_col);
+    tr_panel_draw_text_box(g, cr, text, x + 11.0, y, w - 11.0, 18.0, style, text_col);
+}
+
+void tr_panel_draw_secondary_btn(const tr_gfx_t *g, cairo_t *cr, tr_rect_t r,
+                                 const char *label, bool disabled, bool hot, bool pressed,
+                                 const tr_text_style_t *style, const tr_palette_t *pal) {
+    tr_rgba_t bg = disabled ? pal->surface_alt
+                 : pressed  ? pal->btn_secondary_press
+                 : hot      ? pal->btn_secondary_hover
+                            : pal->btn_secondary;
+    tr_rgba_t bd = (hot && !disabled) ? pal->border_strong : pal->btn_secondary_border;
+    tr_rgba_t fg = disabled ? pal->fg_secondary : pal->btn_secondary_fg;
+    tr_panel_fill_stroke_rounded_rect(g, cr, r.x, r.y, r.w, r.h, 8.0, bg, bd, 1.0);
+    tr_panel_draw_text_box(g, cr, label, r.x, r.y, r.w, r.h, style, fg);
 }
 
 void tr_panel_draw_share_action_btn(const tr_gfx_t *g, cairo_t *cr, tr_rect_t r,

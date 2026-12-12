@@ -126,8 +126,17 @@ void tr_panel_sync_peer_incoming_flags(tr_panel_state_t *st) {
     }
 }
 
-/* Lightweight loopback HTTP GET to 127.0.0.1:<port>/api/status with short timeout */
-static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
+/* Shared non-blocking loopback HTTP client for 127.0.0.1:<port> */
+bool tr_panel_local_http_request(uint16_t port, const char *method, const char *path,
+                                 const char *json_body, int timeout_ms,
+                                 char *resp_buf, size_t resp_cap,
+                                 const char **body_out, size_t *body_len_out,
+                                 int *http_status_out) {
+    if (http_status_out) *http_status_out = 0;
+    if (body_out) *body_out = NULL;
+    if (body_len_out) *body_len_out = 0;
+    if (!resp_buf || resp_cap < 32) return false;
+
     int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0) return false;
 
@@ -144,7 +153,7 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
     }
 
     struct pollfd pfd = { .fd = fd, .events = POLLOUT };
-    if (poll(&pfd, 1, 250) <= 0) {
+    if (poll(&pfd, 1, 300) <= 0) {
         close(fd);
         return false;
     }
@@ -155,38 +164,70 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
         return false;
     }
 
-    char req[256];
-    int rlen = snprintf(req, sizeof(req),
-                        "GET /api/status HTTP/1.1\r\n"
+    char req[1024];
+    int rlen = 0;
+    if (json_body) {
+        size_t blen = strlen(json_body);
+        rlen = snprintf(req, sizeof(req),
+                        "%s %s HTTP/1.1\r\n"
+                        "Host: 127.0.0.1:%u\r\n"
+                        "Origin: http://127.0.0.1:%u\r\n"
+                        "Content-Type: application/json\r\n"
+                        "Content-Length: %zu\r\n"
+                        "Connection: close\r\n\r\n%s",
+                        method, path, (unsigned)port, (unsigned)port, blen, json_body);
+    } else {
+        rlen = snprintf(req, sizeof(req),
+                        "%s %s HTTP/1.1\r\n"
                         "Host: 127.0.0.1:%u\r\n"
                         "Connection: close\r\n\r\n",
-                        (unsigned)port);
-    if (rlen <= 0 || send(fd, req, (size_t)rlen, MSG_NOSIGNAL) != rlen) {
+                        method, path, (unsigned)port);
+    }
+    if (rlen <= 0 || (size_t)rlen >= sizeof(req) ||
+        send(fd, req, (size_t)rlen, MSG_NOSIGNAL) != rlen) {
         close(fd);
         return false;
     }
 
-    char buf[32768];
     size_t total = 0;
-    int64_t deadline = tr_panel_monotonic_ms() + 350;
-    while (total + 1 < sizeof(buf)) {
+    int64_t deadline = tr_panel_monotonic_ms() + timeout_ms;
+    while (total + 1 < resp_cap) {
         int64_t rem = deadline - tr_panel_monotonic_ms();
         if (rem <= 0) break;
         pfd.events = POLLIN;
-        int pr = poll(&pfd, 1, (int)rem);
-        if (pr <= 0) break;
-        ssize_t n = recv(fd, buf + total, sizeof(buf) - 1 - total, 0);
+        if (poll(&pfd, 1, (int)rem) <= 0) break;
+        ssize_t n = recv(fd, resp_buf + total, resp_cap - 1 - total, 0);
         if (n <= 0) break;
         total += (size_t)n;
     }
     close(fd);
-    buf[total] = '\0';
+    resp_buf[total] = '\0';
 
-    const char *body = strstr(buf, "\r\n\r\n");
+    int status = 0;
+    if (strncmp(resp_buf, "HTTP/1.", 7) == 0) {
+        const char *sp = strchr(resp_buf, ' ');
+        if (sp) status = atoi(sp + 1);
+    }
+    if (http_status_out) *http_status_out = status;
+
+    const char *body = strstr(resp_buf, "\r\n\r\n");
     if (!body) return false;
     body += 4;
-    size_t blen = total - (size_t)(body - buf);
-    if (blen == 0) return false;
+    if (body_out) *body_out = body;
+    if (body_len_out) *body_len_out = total - (size_t)(body - resp_buf);
+    return status > 0;
+}
+
+static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
+    char buf[32768];
+    const char *body = NULL;
+    size_t blen = 0;
+    int status = 0;
+    if (!tr_panel_local_http_request(port, "GET", "/api/status", NULL, 350,
+                                     buf, sizeof(buf), &body, &blen, &status) ||
+        status != 200 || blen == 0) {
+        return false;
+    }
 
     tr_jv_t *root = tr_json_parse(body, blen);
     if (!root || !tr_jv_is_obj(root)) {
@@ -247,81 +288,38 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
     return true;
 }
 
-bool tr_panel_post_local_direct(uint16_t port, const char *json_body, tr_panel_state_t *st) {
+bool tr_panel_post_local_direct(uint16_t port, const char *json_body, tr_panel_state_t *st,
+                                char *err_out, size_t err_cap) {
+    if (err_out && err_cap > 0) err_out[0] = '\0';
     if (port == 0) return false;
-    int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    if (fd < 0) return false;
-
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port);
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-
-    int rc = connect(fd, (struct sockaddr *)&addr, sizeof(addr));
-    if (rc < 0 && errno != EINPROGRESS) {
-        close(fd);
-        return false;
-    }
-    struct pollfd pfd = { .fd = fd, .events = POLLOUT };
-    if (poll(&pfd, 1, 300) <= 0) {
-        close(fd);
-        return false;
-    }
-    int so_err = 0;
-    socklen_t so_len = sizeof(so_err);
-    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &so_len) != 0 || so_err != 0) {
-        close(fd);
-        return false;
-    }
-
-    size_t blen = strlen(json_body);
-    char req[512];
-    int rlen = snprintf(req, sizeof(req),
-                        "POST /api/direct HTTP/1.1\r\n"
-                        "Host: 127.0.0.1:%u\r\n"
-                        "Origin: http://127.0.0.1:%u\r\n"
-                        "Content-Type: application/json\r\n"
-                        "Content-Length: %zu\r\n"
-                        "Connection: close\r\n\r\n%s",
-                        (unsigned)port, (unsigned)port, blen, json_body);
-    if (rlen <= 0 || (size_t)rlen >= sizeof(req) ||
-        send(fd, req, (size_t)rlen, MSG_NOSIGNAL) != rlen) {
-        close(fd);
-        return false;
-    }
 
     char buf[4096];
-    size_t total = 0;
-    int64_t deadline = tr_panel_monotonic_ms() + 500;
-    while (total + 1 < sizeof(buf)) {
-        int64_t rem = deadline - tr_panel_monotonic_ms();
-        if (rem <= 0) break;
-        pfd.events = POLLIN;
-        if (poll(&pfd, 1, (int)rem) <= 0) break;
-        ssize_t n = recv(fd, buf + total, sizeof(buf) - 1 - total, 0);
-        if (n <= 0) break;
-        total += (size_t)n;
-    }
-    close(fd);
-    buf[total] = '\0';
-
-    if (strncmp(buf, "HTTP/1.1 200", 12) != 0 && strncmp(buf, "HTTP/1.0 200", 12) != 0) {
+    const char *body = NULL;
+    size_t blen = 0;
+    int status = 0;
+    if (!tr_panel_local_http_request(port, "POST", "/api/direct", json_body, 1500,
+                                     buf, sizeof(buf), &body, &blen, &status)) {
         return false;
     }
-    const char *body = strstr(buf, "\r\n\r\n");
-    if (!body) return false;
-    body += 4;
-    tr_jv_t *root = tr_json_parse(body, total - (size_t)(body - buf));
+    tr_jv_t *root = (body && blen > 0) ? tr_json_parse(body, blen) : NULL;
+    if (status != 200) {
+        if (err_out && err_cap > 0 && tr_jv_is_obj(root)) {
+            const char *e = tr_jv_str(tr_jv_get(root, "error"), NULL);
+            if (e && e[0]) snprintf(err_out, err_cap, "%s", e);
+        }
+        tr_json_free(root);
+        return false;
+    }
     if (!root || !tr_jv_is_obj(root)) {
         tr_json_free(root);
         return false;
     }
     st->direct_enabled = tr_jv_bool(tr_jv_get(root, "enabled"), false);
-    int64_t dp = tr_jv_i64(tr_jv_get(root, "port"), 7444);
+    int64_t dp = tr_jv_i64(tr_jv_get(root, "port"), TR_DIRECT_DEFAULT_PORT);
     if (dp > 0 && dp <= 65535) st->direct_port = (uint16_t)dp;
     const char *dtok = tr_jv_str(tr_jv_get(root, "token"), NULL);
     if (dtok) snprintf(st->direct_token, sizeof(st->direct_token), "%s", dtok);
+    st->direct_error[0] = '\0';
     tr_json_free(root);
     return true;
 }

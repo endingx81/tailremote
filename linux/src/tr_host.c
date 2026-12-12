@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "tr_settings.h"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -381,13 +382,26 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
     }
     host->device_type = detect_device_type();
 
+    host->direct_port = TR_DIRECT_DEFAULT_PORT;
+    if (!cfg->direct_mode) {
+        tr_direct_settings_t ds;
+        tr_settings_load_direct(&ds);
+        host->direct_want_enabled = ds.enabled;
+        if (tr_settings_is_valid_direct_port((int)ds.port, cfg->port)) {
+            host->direct_port = ds.port;
+        }
+        if (ds.token[0]) {
+            snprintf(host->direct_token, sizeof(host->direct_token), "%s", ds.token);
+        }
+    }
     if (cfg->direct_token && cfg->direct_token[0]) {
         snprintf(host->direct_token, sizeof(host->direct_token), "%s", cfg->direct_token);
-    } else {
+    } else if (!host->direct_token[0]) {
         tr_host_generate_random_hex(host->direct_token, 16);
     }
 
     pthread_mutex_init(&host->mu, NULL);
+    pthread_mutex_init(&host->direct_ctrl_mu, NULL);
     pthread_mutex_init(&host->vdisp_mu, NULL);
     pthread_mutex_init(&host->reaper_mu, NULL);
     pthread_condattr_t cv_attr;
@@ -447,6 +461,21 @@ int tr_host_start(tr_host_t *host) {
             snprintf(host->ts.error, sizeof(host->ts.error), "Tailscale MagicDNS URL unavailable");
         }
         snprintf(host->url, sizeof(host->url), "http://127.0.0.1:%u", (unsigned)bound_port);
+    }
+
+    if (!host->cfg.direct_mode && host->direct_want_enabled) {
+        uint16_t dp = host->direct_port ? host->direct_port : TR_DIRECT_DEFAULT_PORT;
+        tailhttp_server_t *srv = tr_host_start_direct_listener(host, dp);
+        pthread_mutex_lock(&host->mu);
+        if (srv) {
+            host->direct_http = srv;
+            host->direct_port = tailhttp_port(srv);
+            host->direct_error[0] = '\0';
+        } else {
+            snprintf(host->direct_error, sizeof(host->direct_error),
+                     "Failed to bind Direct Network port %u.", (unsigned)dp);
+        }
+        pthread_mutex_unlock(&host->mu);
     }
 
     host->reaper_stop = false;
@@ -521,6 +550,7 @@ void tr_host_destroy(tr_host_t *host) {
     pthread_cond_destroy(&host->reaper_cv);
     pthread_mutex_destroy(&host->reaper_mu);
     pthread_mutex_destroy(&host->vdisp_mu);
+    pthread_mutex_destroy(&host->direct_ctrl_mu);
     pthread_mutex_destroy(&host->mu);
     free(host);
 }

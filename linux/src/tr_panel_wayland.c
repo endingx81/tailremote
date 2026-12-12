@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
@@ -220,6 +221,7 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
     p.scale = 1;
     p.running = true;
     p.inotify_fd = -1;
+    p.wake_evfd = -1;
     p.wd_current = -1;
     p.wd_theme = -1;
 
@@ -253,6 +255,13 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
     }
     tr_panel_build_palette(&p.theme, &p.pal);
     p.state.has_ai_cli = tr_omarchy_detect_ai_cli(p.state.ai_cli_name, sizeof(p.state.ai_cli_name));
+    if (p.cfg.fuzz_steps == 0 && tr_settings_load_share_tab_is_direct()) {
+        p.state.share_tab = TR_TAB_DIRECT;
+    }
+    p.wake_evfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (pthread_mutex_init(&p.wake_mu, NULL) == 0) {
+        p.wake_mu_init = true;
+    }
     const char *no_probe_env = getenv("TAILREMOTE_PANEL_NO_PEER_PROBE");
     bool enable_peer_probe = (p.cfg.fuzz_steps == 0) && (!no_probe_env || no_probe_env[0] == '\0');
     if (enable_peer_probe) {
@@ -392,9 +401,10 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
             }
         }
 
-        /* Harvest async clipboard copy results (non-blocking) */
+        /* Harvest async clipboard copy & Wake-on-LAN results (non-blocking) */
         bool any_clip_pending = false;
         tr_panel_poll_pending_clips(&p, now, &any_clip_pending);
+        tr_panel_poll_wake_result(&p, now);
 
         /* Harvest async peer probe results & kick periodic discovery */
         tr_panel_poll_peer_probe_result(&p);
@@ -442,18 +452,28 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
 
         int timeout_ms = (p.cfg.fuzz_steps > 0 && p.configured) ? 5
                        : (any_clip_pending ? 20
-                       : (any_active_timer || p.probe_thread_active ? 80 : 500));
+                       : (any_active_timer || p.probe_thread_active || p.wake_thread_active ? 80 : 500));
 
-        struct pollfd pfds[2];
+        struct pollfd pfds[3];
         nfds_t nfds = 1;
+        int inotify_idx = -1;
+        int wake_idx = -1;
         pfds[0].fd = wl_fd;
         pfds[0].events = POLLIN;
         pfds[0].revents = 0;
         if (p.inotify_fd >= 0) {
-            pfds[1].fd = p.inotify_fd;
-            pfds[1].events = POLLIN;
-            pfds[1].revents = 0;
-            nfds = 2;
+            inotify_idx = (int)nfds;
+            pfds[nfds].fd = p.inotify_fd;
+            pfds[nfds].events = POLLIN;
+            pfds[nfds].revents = 0;
+            nfds++;
+        }
+        if (p.wake_evfd >= 0) {
+            wake_idx = (int)nfds;
+            pfds[nfds].fd = p.wake_evfd;
+            pfds[nfds].events = POLLIN;
+            pfds[nfds].revents = 0;
+            nfds++;
         }
 
         int pr = poll(pfds, nfds, timeout_ms);
@@ -474,13 +494,19 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
             wl_display_cancel_read(p.display);
         }
 
-        if (nfds == 2 && (pfds[1].revents & POLLIN)) {
+        if (inotify_idx >= 0 && (pfds[inotify_idx].revents & POLLIN)) {
             handle_omarchy_inotify(&p);
+        }
+        if (wake_idx >= 0 && (pfds[wake_idx].revents & POLLIN)) {
+            uint64_t val = 0;
+            ssize_t rr = read(p.wake_evfd, &val, sizeof(val));
+            (void)rr;
         }
     }
 
 cleanup:
     tr_panel_cleanup_pending_clips(&p);
+    tr_panel_cleanup_wake(&p);
     if (p.probe_thread_active) {
         atomic_store(&p.probe_stop, true);
         pthread_join(p.probe_thread, NULL);

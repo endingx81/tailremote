@@ -5,9 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/stat.h>
 #include <time.h>
-#include <unistd.h>
 
 static bool is_desktop_os(const char *os) {
     if (!os || !os[0]) return true;
@@ -17,174 +15,6 @@ static bool is_desktop_os(const char *os) {
     return strcasecmp(os, "macos") == 0 ||
            strcasecmp(os, "windows") == 0 ||
            strcasecmp(os, "linux") == 0;
-}
-
-typedef struct {
-    char id[128];
-    char dns[256];
-    char name[128];
-    tr_peer_wol_lan_t lans[TR_PEER_MAX_WOL_LANS];
-    size_t lan_count;
-    bool is_desktop;
-} tr_wol_cache_entry_t;
-
-static bool wol_cache_path(char *out, size_t cap) {
-    const char *xdg = getenv("XDG_CONFIG_HOME");
-    if (xdg && xdg[0]) {
-        int n = snprintf(out, cap, "%s/tailremote/peer-wol-cache.json", xdg);
-        return n > 0 && (size_t)n < cap;
-    }
-    const char *home = getenv("HOME");
-    if (!home || !home[0]) return false;
-    int n = snprintf(out, cap, "%s/.config/tailremote/peer-wol-cache.json", home);
-    return n > 0 && (size_t)n < cap;
-}
-
-static size_t wol_cache_load(tr_wol_cache_entry_t *out, size_t cap) {
-    char path[PATH_MAX];
-    if (!wol_cache_path(path, sizeof(path))) return 0;
-    FILE *fp = fopen(path, "rb");
-    if (!fp) return 0;
-    enum { WOL_CACHE_MAX_BYTES = 131072 };
-    char *buf = (char *)malloc(WOL_CACHE_MAX_BYTES);
-    if (!buf) {
-        fclose(fp);
-        return 0;
-    }
-    size_t n = fread(buf, 1, WOL_CACHE_MAX_BYTES - 1, fp);
-    fclose(fp);
-    if (n == 0) {
-        free(buf);
-        return 0;
-    }
-    buf[n] = '\0';
-
-    tr_jv_t *root = tr_json_parse(buf, n);
-    free(buf);
-    if (!tr_jv_is_arr(root)) {
-        tr_json_free(root);
-        return 0;
-    }
-    size_t count = 0;
-    size_t total = tr_jv_len(root);
-    for (size_t i = 0; i < total && count < cap; ++i) {
-        const tr_jv_t *it = tr_jv_at(root, i);
-        if (!tr_jv_is_obj(it)) continue;
-        tr_wol_cache_entry_t entry;
-        memset(&entry, 0, sizeof(entry));
-        snprintf(entry.id, sizeof(entry.id), "%s", tr_jv_str(tr_jv_get(it, "id"), ""));
-        snprintf(entry.dns, sizeof(entry.dns), "%s", tr_jv_str(tr_jv_get(it, "dns"), ""));
-        snprintf(entry.name, sizeof(entry.name), "%s", tr_jv_str(tr_jv_get(it, "name"), ""));
-        const char *dt = tr_jv_str(tr_jv_get(it, "deviceType"), "desktop");
-        entry.is_desktop = (strcasecmp(dt, "laptop") != 0);
-
-        const tr_jv_t *lan_arr = tr_jv_get(it, "lan");
-        if (tr_jv_is_arr(lan_arr)) {
-            size_t ln = tr_jv_len(lan_arr);
-            for (size_t j = 0; j < ln && entry.lan_count < TR_PEER_MAX_WOL_LANS; ++j) {
-                const tr_jv_t *li = tr_jv_at(lan_arr, j);
-                if (!tr_jv_is_obj(li)) continue;
-                const char *mac = tr_jv_str(tr_jv_get(li, "mac"), "");
-                if (!mac[0]) continue;
-                tr_peer_wol_lan_t *dst_l = &entry.lans[entry.lan_count++];
-                snprintf(dst_l->mac, sizeof(dst_l->mac), "%s", mac);
-                snprintf(dst_l->broadcast, sizeof(dst_l->broadcast), "%s",
-                         tr_jv_str(tr_jv_get(li, "broadcast"), ""));
-            }
-        }
-        if (entry.lan_count == 0) {
-            const char *mac = tr_jv_str(tr_jv_get(it, "mac"), "");
-            if (mac[0]) {
-                snprintf(entry.lans[0].mac, sizeof(entry.lans[0].mac), "%s", mac);
-                snprintf(entry.lans[0].broadcast, sizeof(entry.lans[0].broadcast), "%s",
-                         tr_jv_str(tr_jv_get(it, "broadcast"), ""));
-                entry.lan_count = 1;
-            }
-        }
-        if (entry.lan_count == 0) continue;
-        out[count++] = entry;
-    }
-    tr_json_free(root);
-    return count;
-}
-
-static void wol_cache_save(const tr_wol_cache_entry_t *entries, size_t count) {
-    char path[PATH_MAX];
-    if (!wol_cache_path(path, sizeof(path))) return;
-    char dir[PATH_MAX];
-    snprintf(dir, sizeof(dir), "%s", path);
-    char *slash = strrchr(dir, '/');
-    if (slash) {
-        *slash = '\0';
-        (void)mkdir(dir, 0755);
-    }
-
-    tr_jb_t jb;
-    tr_jb_init(&jb, 1024);
-    tr_jb_arr_begin(&jb);
-    for (size_t i = 0; i < count; ++i) {
-        if (entries[i].lan_count == 0) continue;
-        tr_jb_obj_begin(&jb);
-        tr_jb_kv_str(&jb, "id", entries[i].id);
-        tr_jb_kv_str(&jb, "dns", entries[i].dns);
-        tr_jb_kv_str(&jb, "name", entries[i].name);
-        tr_jb_kv_arr_begin(&jb, "lan");
-        for (size_t j = 0; j < entries[i].lan_count && j < TR_PEER_MAX_WOL_LANS; ++j) {
-            if (!entries[i].lans[j].mac[0]) continue;
-            tr_jb_obj_begin(&jb);
-            tr_jb_kv_str(&jb, "mac", entries[i].lans[j].mac);
-            tr_jb_kv_str(&jb, "broadcast", entries[i].lans[j].broadcast);
-            tr_jb_obj_end(&jb);
-        }
-        tr_jb_arr_end(&jb);
-        tr_jb_kv_str(&jb, "deviceType", entries[i].is_desktop ? "desktop" : "laptop");
-        tr_jb_obj_end(&jb);
-    }
-    tr_jb_arr_end(&jb);
-
-    size_t jlen = 0;
-    char *json = tr_jb_take(&jb, &jlen);
-    if (!json) return;
-
-    char tmp[PATH_MAX];
-    int tn = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-    if (tn > 0 && (size_t)tn < sizeof(tmp)) {
-        FILE *fp = fopen(tmp, "wb");
-        if (fp) {
-            bool ok = (fwrite(json, 1, jlen, fp) == jlen);
-            if (fclose(fp) == 0 && ok) {
-                (void)rename(tmp, path);
-            } else {
-                (void)unlink(tmp);
-            }
-        }
-    }
-    free(json);
-}
-
-static const tr_wol_cache_entry_t *wol_cache_find(const tr_wol_cache_entry_t *entries, size_t count,
-                                                  const char *id, const char *dns) {
-    for (size_t i = 0; i < count; ++i) {
-        if (id && id[0] && entries[i].id[0] && strcmp(entries[i].id, id) == 0) return &entries[i];
-        if (dns && dns[0] && entries[i].dns[0] && strcmp(entries[i].dns, dns) == 0) return &entries[i];
-    }
-    return NULL;
-}
-
-static void wol_cache_upsert(tr_wol_cache_entry_t *entries, size_t *count, size_t cap,
-                             const tr_wol_cache_entry_t *item) {
-    if (item->lan_count == 0) return;
-    for (size_t i = 0; i < *count; ++i) {
-        bool match = (item->id[0] && entries[i].id[0] && strcmp(entries[i].id, item->id) == 0) ||
-                     (item->dns[0] && entries[i].dns[0] && strcmp(entries[i].dns, item->dns) == 0);
-        if (match) {
-            entries[i] = *item;
-            return;
-        }
-    }
-    if (*count < cap) {
-        entries[(*count)++] = *item;
-    }
 }
 
 static int compare_panel_peers(const void *va, const void *vb) {
@@ -260,9 +90,8 @@ static size_t probe_peers_discover(const tr_curl_t *curl, atomic_bool *stop_flag
         return 0;
     }
 
-    tr_wol_cache_entry_t wol_cache[TR_TS_MAX_PEERS];
-    size_t wol_count = wol_cache_load(wol_cache, TR_TS_MAX_PEERS);
-    bool wol_dirty = false;
+    tr_wol_cached_peer_t wol_updates[TR_WOL_MAX_CACHED_PEERS];
+    size_t wol_update_count = 0;
 
     tr_probe_job_t jobs[TR_TS_MAX_PEERS];
     size_t job_count = 0;
@@ -407,34 +236,46 @@ static size_t probe_peers_discover(const tr_curl_t *curl, atomic_bool *stop_flag
 
         const tr_jv_t *lan = tr_jv_get(root, "lan");
         if (tr_jv_is_arr(lan) && tr_jv_len(lan) > 0) {
-            tr_wol_cache_entry_t entry;
+            tr_wol_cached_peer_t entry;
             memset(&entry, 0, sizeof(entry));
             snprintf(entry.id, sizeof(entry.id), "%s", dst->id);
             snprintf(entry.dns, sizeof(entry.dns), "%s", dst->dns);
             snprintf(entry.name, sizeof(entry.name), "%s", dst->hostname);
-            entry.is_desktop = dst->is_desktop;
+            snprintf(entry.device_type, sizeof(entry.device_type), "%s",
+                     dev_type[0] ? dev_type : "desktop");
+            entry.updated_at = (int64_t)time(NULL);
             size_t ln = tr_jv_len(lan);
-            for (size_t li = 0; li < ln && entry.lan_count < TR_PEER_MAX_WOL_LANS; ++li) {
+            for (size_t li = 0; li < ln && entry.lan_count < TR_WOL_MAX_PEER_LANS; ++li) {
                 const tr_jv_t *item = tr_jv_at(lan, li);
                 if (!tr_jv_is_obj(item)) continue;
-                const char *mac = tr_jv_str(tr_jv_get(item, "mac"), "");
-                if (!mac[0]) continue;
-                tr_peer_wol_lan_t *wl = &entry.lans[entry.lan_count++];
-                snprintf(wl->mac, sizeof(wl->mac), "%s", mac);
+                const char *raw_mac = tr_jv_str(tr_jv_get(item, "mac"), "");
+                char norm_mac[18];
+                if (!tr_wol_normalize_mac(raw_mac, norm_mac)) continue;
+                tr_lan_iface_t *wl = &entry.lans[entry.lan_count++];
+                memset(wl, 0, sizeof(*wl));
+                snprintf(wl->mac, sizeof(wl->mac), "%s", norm_mac);
+                snprintf(wl->ip, sizeof(wl->ip), "%s", tr_jv_str(tr_jv_get(item, "ip"), ""));
                 snprintf(wl->broadcast, sizeof(wl->broadcast), "%s",
                          tr_jv_str(tr_jv_get(item, "broadcast"), ""));
+                snprintf(wl->subnet, sizeof(wl->subnet), "%s",
+                         tr_jv_str(tr_jv_get(item, "subnet"), ""));
             }
             if (entry.lan_count > 0) {
-                wol_cache_upsert(wol_cache, &wol_count, TR_TS_MAX_PEERS, &entry);
-                wol_dirty = true;
+                dst->wol_lan_count = entry.lan_count;
+                memcpy(dst->wol_lans, entry.lans, entry.lan_count * sizeof(entry.lans[0]));
+                if (wol_update_count < TR_WOL_MAX_CACHED_PEERS) {
+                    wol_updates[wol_update_count++] = entry;
+                }
             }
         }
         tr_json_free(root);
     }
 
-    if (wol_dirty) {
-        wol_cache_save(wol_cache, wol_count);
+    if (wol_update_count > 0) {
+        (void)tr_wol_cache_merge_and_save(wol_updates, wol_update_count);
     }
+    tr_wol_cached_peer_t wol_cache[TR_WOL_MAX_CACHED_PEERS];
+    size_t wol_count = tr_wol_cache_load(wol_cache, TR_WOL_MAX_CACHED_PEERS);
 
     /* Refresh Tailscale peer relay/address status after probing. */
     if (any_online && (!stop_flag || !atomic_load(stop_flag))) {
@@ -459,7 +300,8 @@ static size_t probe_peers_discover(const tr_curl_t *curl, atomic_bool *stop_flag
     for (size_t i = 0; i < ts.peer_count && out_count < max_peers; ++i) {
         const tr_ts_peer_t *tp = &ts.peers[i];
         if (!is_desktop_os(tp->os) || tp->online) continue;
-        const tr_wol_cache_entry_t *cached = wol_cache_find(wol_cache, wol_count, tp->id, tp->dns);
+        const tr_wol_cached_peer_t *cached =
+            tr_wol_cache_find_by_id_or_dns(wol_cache, wol_count, tp->id, tp->dns);
         if (!cached) continue;
 
         tr_panel_peer_t *dst = &out_peers[out_count++];
@@ -478,12 +320,12 @@ static size_t probe_peers_discover(const tr_curl_t *curl, atomic_bool *stop_flag
                      tp->ipv4, (unsigned)TR_TS_DEFAULT_HTTPS_PORT);
         }
         dst->online = false;
-        dst->wol_lan_count = (cached->lan_count <= TR_PEER_MAX_WOL_LANS) ? cached->lan_count : TR_PEER_MAX_WOL_LANS;
+        dst->wol_lan_count = (cached->lan_count <= TR_WOL_MAX_PEER_LANS) ? cached->lan_count : TR_WOL_MAX_PEER_LANS;
         for (size_t li = 0; li < dst->wol_lan_count; ++li) {
             dst->wol_lans[li] = cached->lans[li];
         }
         dst->can_wake = (dst->wol_lan_count > 0);
-        dst->is_desktop = cached->is_desktop;
+        dst->is_desktop = (strcasecmp(cached->device_type, "laptop") != 0);
         dst->latency_ms = -1;
         dst->last_seen_epoch = tp->last_seen_epoch;
     }

@@ -85,6 +85,7 @@ target_link_libraries(tailhttp PRIVATE pthread)
 
 set(TR_LINUX_SOURCES
   src/tr_json.c
+  src/tr_settings.c
   src/tr_tailscale.c
   src/tr_transfer.c
   src/tr_wol.c
@@ -175,6 +176,7 @@ if(BUILD_TESTING)
   add_executable(test_wol
     tests/test_wol.c
     src/tr_wol.c
+    src/tr_settings.c
     src/tr_json.c
   )
   target_include_directories(test_wol PRIVATE
@@ -186,6 +188,7 @@ if(BUILD_TESTING)
     -Wall -Wextra -Werror
     $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
   )
+  target_link_libraries(test_wol PRIVATE dl)
   add_test(NAME test_wol COMMAND test_wol)
 
   add_executable(tailhttp_test_host
