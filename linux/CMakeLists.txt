@@ -88,6 +88,12 @@ set(TR_LINUX_SOURCES
   src/tr_transfer.c
   src/tr_wol.c
   src/tr_host.c
+  src/tr_host_http.c
+  src/tr_host_status.c
+  src/tr_host_media.c
+  src/tr_host_offer.c
+  src/tr_host_sessions.c
+  src/tr_host_transfer.c
   src/tr_capture_hypr.c
   src/tr_capture_displays.c
   src/tr_capture_wayland.c
