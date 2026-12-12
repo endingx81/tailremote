@@ -17,7 +17,7 @@ extern bool tr_nvenc_supports_hevc(void);
 extern bool tr_nvenc_probe(bool *has_h264, bool *has_hevc);
 
 #ifdef TAILREMOTE_HAS_VAAPI
-/* VA-API backend entrypoints (tr_encoder_vaapi.c) */
+/* VA-API backend entrypoints */
 extern void *tr_vaapi_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *userdata);
 extern int tr_vaapi_encode(void *ctx, const tr_frame_t *frame, bool force_idr);
 extern int tr_vaapi_set_bitrate(void *ctx, uint32_t bitrate_bps);

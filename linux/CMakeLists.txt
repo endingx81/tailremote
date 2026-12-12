@@ -93,6 +93,10 @@ set(TR_LINUX_SOURCES
   src/tr_capture_wayland.c
   src/tr_encoder_nvenc.c
   src/tr_encoder_vaapi.c
+  src/tr_vaapi_device.c
+  src/tr_vaapi_upload.c
+  src/tr_vaapi_bitstream.c
+  src/tr_vaapi_buffers.c
   src/tr_encoder.c
   src/tr_input_wayland.c
   src/tr_clipboard_wayland.c
