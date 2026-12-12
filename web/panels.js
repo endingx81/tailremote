@@ -82,6 +82,7 @@ export function installPanels({
   scheduleHide,
   clearHideTimer,
   onHostUpdate,
+  onCodecChange,
   showToast,
 }) {
   const content = $('panelContent');
@@ -89,6 +90,7 @@ export function installPanels({
   let statTimer = null;
   let streamUpdates = Promise.resolve();
   let disposeModes = () => {};
+  let syncDataSaverUi = null;
   let creatingVirtualDisplay = false;
 
   let update = null;
@@ -166,6 +168,7 @@ export function installPanels({
     clearInterval(statTimer);
     input.releaseAll();
     disposeModes();
+    syncDataSaverUi = null;
     content.replaceChildren();
     panel.setAttribute('aria-label', title);
     activeTrigger = trigger || null;
@@ -177,6 +180,7 @@ export function installPanels({
 
   panel.addEventListener('close', () => {
     disposeModes();
+    syncDataSaverUi = null;
     clearInterval(statTimer);
     if (activeTrigger) {
       activeTrigger.setAttribute('aria-expanded', 'false');
@@ -423,35 +427,53 @@ export function installPanels({
     const prefs = getPrefs();
     if (prefs[key] === value) return;
     prefs[key] = value;
+    if (key === 'codec') onCodecChange?.();
     save();
     refreshBadges();
     connect();
   }
 
+  function updateLiveStream(payload) {
+    const session = getCurrent();
+    streamUpdates = streamUpdates.then(async () => {
+      if (getCurrent() !== session) return;
+      await applyLiveStream(payload);
+    });
+  }
+
+  async function applyLiveStream(payload) {
+    const current = getCurrent();
+    if (current?.id) {
+      try {
+        await api('/api/sessions/' + encodeURIComponent(current.id) + '/stream', 'POST', payload);
+        return;
+      } catch {
+      }
+    }
+    if (current !== getCurrent()) return;
+    connect();
+  }
+
+  function setDataSaver(enabled) {
+    const currentPrefs = getPrefs();
+    if (!currentPrefs) return;
+    currentPrefs.dataSaver = Boolean(enabled);
+    const mode = streamMode(currentPrefs);
+    currentPrefs.fps = mode.fps;
+    save();
+    refreshBadges();
+    syncDataSaverUi?.(currentPrefs.dataSaver);
+    updateLiveStream({
+      fps: mode.fps,
+      updateBitrate: true,
+      maxBitrateMbps: mode.maxBitrateMbps,
+    });
+  }
+
   $('qualityButton').onclick = () => {
     if (!openPanel(t('toolbar.stream'), $('qualityButton'))) return;
     const prefs = getPrefs();
-    function updateLiveStream(payload) {
-      const session = getCurrent();
-      streamUpdates = streamUpdates.then(async () => {
-        if (getCurrent() !== session) return;
-        await applyLiveStream(payload);
-      });
-    }
-    async function applyLiveStream(payload) {
-      const current = getCurrent();
-      if (current?.id) {
-        try {
-          await api('/api/sessions/' + encodeURIComponent(current.id) + '/stream', 'POST', payload);
-          return;
-        } catch {
-          // Fall back to reconnect if the session closed mid-update.
-        }
-      }
-      if (current !== getCurrent()) return;
-      connect();
-    }
-    segmentedField(
+    const modeRow = segmentedField(
       content,
       t('panel.streamMode'),
       [
@@ -459,21 +481,13 @@ export function installPanels({
         ['saver', t('panel.dataSaver')],
       ],
       prefs.dataSaver ? 'saver' : 'auto',
-      (value) => {
-        const currentPrefs = getPrefs();
-        if (!currentPrefs) return;
-        currentPrefs.dataSaver = value === 'saver';
-        const mode = streamMode(currentPrefs);
-        currentPrefs.fps = mode.fps;
-        save();
-        refreshBadges();
-        updateLiveStream({
-          fps: mode.fps,
-          updateBitrate: true,
-          maxBitrateMbps: mode.maxBitrateMbps,
-        });
-      },
+      (value) => setDataSaver(value === 'saver'),
     );
+    const modeButtons = [...modeRow.querySelectorAll('.segmented button')];
+    syncDataSaverUi = (isSaver) => {
+      if (modeButtons[0]) modeButtons[0].setAttribute('aria-pressed', String(!isSaver));
+      if (modeButtons[1]) modeButtons[1].setAttribute('aria-pressed', String(Boolean(isSaver)));
+    };
     content.append(el('p', t('panel.streamModeDesc'), 'sub'));
     segmentedField(
       content,
@@ -697,5 +711,5 @@ export function installPanels({
     if (current) readReceiver(current).catch((error) => (receiver.textContent = error.message));
   };
 
-  return { closePanel, refreshUpdate };
+  return { closePanel, refreshUpdate, setDataSaver };
 }

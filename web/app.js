@@ -13,6 +13,7 @@ import {
   initOverlay,
   receiveHostUpdate,
   refreshHud,
+  resetWeakNetworkDetector,
   showAuth,
   showConnection,
 } from './overlay.js';
@@ -27,6 +28,7 @@ import {
   lastIceState,
   lastRtcStats,
   recordRtcStats,
+  resetHevcAutoFallback,
   resetStartupRecovery,
   retireOnPageHide,
   setSuppressAutoReconnect,
@@ -394,6 +396,7 @@ function startViewer() {
     refreshBadges();
     refreshTouchMode();
     refreshSound();
+    resetWeakNetworkDetector();
     refreshHud();
     if (
       prevSession?.id &&
@@ -512,6 +515,7 @@ function startViewer() {
   $('fallbackH264Button').onclick = () => {
     if (hostUpdating || !display || !prefs) return;
     resetStartupRecovery();
+    resetHevcAutoFallback();
     prefs.codec = 'H264';
     prefs.dataSaver = true;
     prefs.fps = streamMode(prefs).fps;
@@ -602,6 +606,7 @@ function startViewer() {
     scheduleHide,
     clearHideTimer: () => clearTimeout(hideTimer),
     onHostUpdate: receiveHostUpdate,
+    onCodecChange: resetHevcAutoFallback,
     showToast: (msg, ms) => transfer.showToast(msg, ms),
   });
   const { refreshTouchMode } = installMobileUI({
