@@ -132,6 +132,10 @@ RECT peerRelayLinkRect(size_t index);
 RECT peerNameRect(size_t index);
 void openTroubleshootingDocs();
 
+// PanelMessages.cpp
+LRESULT handlePanelTimer(HWND w, UINT_PTR timer);
+LRESULT handlePanelAppMessage(HWND w, UINT msg, WPARAM a, LPARAM b);
+
 // PanelUia.cpp
 LRESULT handlePanelGetObject(HWND w, WPARAM a, LPARAM b);
 void detachPanelUia(HWND w);

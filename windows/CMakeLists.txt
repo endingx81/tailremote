@@ -140,7 +140,24 @@ add_library(host STATIC
 )
 target_link_libraries(host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi newdev windowscodecs powrprof)
 
-add_executable(TailRemote WIN32 host/Main.cpp Packaging/Icon.rc panel/Panel.cpp panel/PanelLayout.cpp panel/PanelDraw.cpp panel/PanelActions.cpp panel/PanelRender.cpp panel/PanelDialogs.cpp panel/PanelPopupMenu.cpp panel/PanelUia.cpp panel/MiniQr.c panel/app.manifest installer/Installer.cpp installer/InstallerCore.cpp installer/LzmaBcj.c)
+add_executable(TailRemote WIN32
+  host/Main.cpp
+  Packaging/Icon.rc
+  panel/Panel.cpp
+  panel/PanelMessages.cpp
+  panel/PanelLayout.cpp
+  panel/PanelDraw.cpp
+  panel/PanelActions.cpp
+  panel/PanelRender.cpp
+  panel/PanelDialogs.cpp
+  panel/PanelPopupMenu.cpp
+  panel/PanelUia.cpp
+  panel/MiniQr.c
+  panel/app.manifest
+  installer/Installer.cpp
+  installer/InstallerCore.cpp
+  installer/LzmaBcj.c
+)
 tv_add_version_rc(TailRemote "TailRemote" "TailRemote" "TailRemote.exe")
 target_include_directories(TailRemote PRIVATE host panel installer)
 target_link_libraries(TailRemote PRIVATE host comctl32 d2d1 dwrite uiautomationcore)
