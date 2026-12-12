@@ -43,8 +43,7 @@ inline bool isEncoderHealthy(const EncoderMetrics& m, int fps) {
     return m.avgFrameMs < framePeriodMs && m.bufferedFramesP95 <= 1.05;
 }
 
-// Only probe fallback (non-capture) GPUs when no capture-GPU hardware encoder is healthy,
-// since cross-GPU encoding requires a synchronous CPU staging readback + PCIe upload per frame.
+// Probe fallback GPUs only when no capture-GPU hardware encoder is healthy.
 inline bool shouldProbeFallbackGpus(const std::vector<EncoderMetrics>& captureCandidates, int fps) {
     return std::none_of(captureCandidates.begin(), captureCandidates.end(),
                         [fps](const EncoderMetrics& m) { return m.onCaptureGpu && isEncoderHealthy(m, fps); });
@@ -53,7 +52,7 @@ inline bool shouldProbeFallbackGpus(const std::vector<EncoderMetrics>& captureCa
 // Strict weak ordering key (lower is better):
 //   Tier 0: healthy capture-GPU encoder (zero-copy GPU-to-GPU)
 //   Tier 1: healthy cross-GPU encoder (only chosen if capture GPU has no healthy encoder)
-//   Tier 2: degraded capture-GPU encoder (avoids CPU readback if cross-GPU is also degraded)
+//   Tier 2: degraded capture-GPU encoder
 //   Tier 3: degraded cross-GPU encoder
 inline std::tuple<int, double, double> encoderRankKey(const EncoderMetrics& m, int fps) {
     const bool healthy = isEncoderHealthy(m, fps);

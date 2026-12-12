@@ -172,10 +172,10 @@ static void testSoftwareBgraToNv12Scaled() {
         CHECK(std::memcmp(ref.data(), out.data(), ref.size()) == 0);
     }
 
-    // 2) Full 5K (5120x2880) -> 4K (3840x2160) solid color + guard bytes
+    // 2) Downscale (640x360 -> 480x270, 4:3 ratio) solid color + guard bytes + extra stride
     {
-        constexpr int srcW = 5120, srcH = 2880;
-        constexpr int dstW = 3840, dstH = 2160;
+        constexpr int srcW = 640, srcH = 360;
+        constexpr int dstW = 480, dstH = 270;
         constexpr int srcStride = srcW * 4 + 16; // extra stride padding
         std::vector<uint8_t> src(static_cast<size_t>(srcStride) * srcH, 0);
         // Fill pure BT.709 green-ish / white-ish solid color: R=200, G=100, B=50

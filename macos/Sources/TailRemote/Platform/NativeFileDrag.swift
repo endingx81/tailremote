@@ -260,8 +260,7 @@ final class NativeFileDrag {
             }
             return (false, false, true, false)
         case .indeterminate:
-            // Do NOT run clipboard fallback (prevents duplicate delivery) and hold the FIFO slot
-            // until the live OS drag session actually reports endedAt:operation:.
+            // Hold the FIFO slot until the OS drag session ends.
             if let registerSettled = execResult.onSessionSettled {
                 releaseOnExit = false
                 registerSettled { [weak self] in

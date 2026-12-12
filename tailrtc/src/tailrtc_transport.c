@@ -203,7 +203,7 @@ static void fire_cb_void(tailrtc_t *rtc, void (*cb)(void *))
     cb(rtc->config.user_data);
 }
 
-/* CRITICAL deadlock rule: ONLY ever call from io_thread_main (never from tailrtc_send_video_frame*). */
+/* Called from io_thread_main. */
 void tailrtc_fire_target_bitrate(tailrtc_t *rtc, uint32_t bitrate_bps)
 {
     if (!rtc->config.on_target_bitrate ||

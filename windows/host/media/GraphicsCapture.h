@@ -239,7 +239,7 @@ public:
                 return false;
             }
             if (!frame) return false;
-            // Drain queued frames and convert only the newest one to avoid extra capture-pool latency.
+            // Drain queued frames and keep the newest one.
             for (;;) {
                 ComPtr<ICaptureFrame> newer;
                 hr = pool_->TryGetNextFrame(&newer);

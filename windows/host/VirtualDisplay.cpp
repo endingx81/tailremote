@@ -453,7 +453,6 @@ bool setVirtualDisplay(int width, int height, bool hiDPI, std::string& error) {
 
     const auto savedPhysical = snapshotPhysicalModes();
 
-    // Fast path: avoid MttVDD RELOAD_DRIVER (which terminates WUDFHost and hits Windows' 5-crash Code 43 limit).
     // 1) If already attached and supports the requested mode, switch directly.
     std::wstring devName = findVirtualDisplayDeviceName(true);
     if (!devName.empty()) {
@@ -636,8 +635,6 @@ int runInstallVdd(const std::vector<std::wstring>& args) {
     if (!installRootMttVddDevice(infPath)) return 5;
 
     // 5. If initialCount > 0, wait for the virtual display to attach and apply the requested mode.
-    //    On a fresh install, MttVDD already boots with the vdd_settings.xml written in step 2;
-    //    only send RELOAD_DRIVER if the device was already installed before this call (or if initial wait didn't apply).
     if (initialCount > 0) {
         const bool hadAttached = !findVirtualDisplayDeviceName(true).empty();
         bool reloaded = wasInstalled && sendPipeCommand(L"RELOAD_DRIVER");

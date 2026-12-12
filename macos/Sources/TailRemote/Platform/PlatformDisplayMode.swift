@@ -1,7 +1,5 @@
 import CoreGraphics
 
-// The mode ID can change after a reboot. Keep its geometry and refresh rate to
-// identify the same original mode when macOS assigns it another ID.
 struct PlatformDisplayMode {
     let id: Int32
     let width: Int

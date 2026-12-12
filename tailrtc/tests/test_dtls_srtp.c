@@ -687,9 +687,7 @@ static int test_prng(void *ctx, unsigned char *buf, size_t len)
     return 0;
 }
 
-/* Regression test: a long-lived P-256 keypair must remain usable for ECDSA,
- * ECDH, check_pub_priv, and ecdsa_from_keypair after >32 other keypairs are
- * generated (no fixed-size global cache eviction). */
+/* Verify a long-lived P-256 keypair remains usable after >32 other keypairs are generated. */
 static void test_p256_keypair_lifetime_beyond_32(void)
 {
     uint64_t rng_state = 0x9E3779B97F4A7C15ULL;

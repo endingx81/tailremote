@@ -312,7 +312,7 @@ void runWgcTrayBridgeServer(const std::atomic_bool& quitting) {
             DWORD mode = PIPE_READMODE_MESSAGE | PIPE_NOWAIT;
             if (SetNamedPipeHandleState(p.get(), &mode, nullptr, nullptr)) {
                 servePipe(p.get(), security, quitting);
-                // DisconnectNamedPipe discards unread replies. Give the client time to read and close.
+                // Wait briefly for the client to read and close the pipe.
                 auto end = GetTickCount64() + 1000;
                 while (!quitting && GetTickCount64() < end &&
                     PeekNamedPipe(p.get(), nullptr, 0, nullptr, nullptr, nullptr)) Sleep(2);
@@ -362,7 +362,7 @@ std::unique_ptr<WgcBridgeClient> WgcBridgeClient::connect(ID3D11Device* device, 
         if (status == IO::Received) {
             if (reply.status != Status::Starting || starting) break;
             starting = true;
-            // The peer is available. A cold D3D device and WGC session may need longer.
+            // Extend deadline once startup is acknowledged.
             deadline = GetTickCount64() + 2000;
         }
         if (status == IO::Closed || GetTickCount64() >= deadline) return {};

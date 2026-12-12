@@ -454,7 +454,7 @@ void testLiveSendInput() {
 
         CHECK(cap.chars == L"\u00F1\u00D1<>-\u00E1\u00E0");
 
-        // Empirical check: standalone AltRight (E0 38) + Digit2 -> @, AltRight + KeyE -> €
+        // Standalone AltRight (E0 38) + Digit2 -> @, AltRight + KeyE -> €
         cap.chars.clear();
         auto altDown = makeBinaryKey(true, "AltRight");
         auto altUp = makeBinaryKey(false, "AltRight");

@@ -106,7 +106,7 @@ inline bool isWindowsReservedDeviceName(std::string_view seg) {
 inline bool isValidWindowsSegment(std::string_view seg) {
     if (seg.empty() || seg.size() > kMaxSegmentBytes) return false;
     if (seg == "." || seg == "..") return false;
-    // Reject trailing space or dot because NTFS strips them silently.
+    // Reject trailing space or dot.
     if (seg.back() == ' ' || seg.back() == '.') return false;
     for (unsigned char c : seg) {
         if (c < 0x20 || c == 0x7F) return false;

@@ -321,7 +321,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     clearTimeout(pinchTimer);
   }
 
-  // Safari reports the scale since the start; macOS expects each step.
+  // Convert cumulative gesture scale to incremental delta.
   let scale = 1;
   stage.addEventListener('gesturestart', (event) => {
     event.preventDefault();
@@ -500,7 +500,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     cancelGesture();
   }
   setReliableChannelCloseHandler(resetOnChannelClose);
-  // Release device state on deactivation; modifier-up can go to another window.
+  // Release device state on deactivation.
   window.addEventListener('blur', () => releaseAll({ cancelPaste: true }));
   stage.addEventListener('blur', () => releaseAll({ cancelPaste: true }));
   document.addEventListener('visibilitychange', () => {

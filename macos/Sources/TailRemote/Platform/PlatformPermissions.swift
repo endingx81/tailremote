@@ -14,9 +14,6 @@ enum PlatformPermissions {
         switch name {
         case "screen":
             if CGPreflightScreenCaptureAccess() { return true }
-            // ScreenCaptureKit's non-preflight query reliably registers the app in
-            // System Settings -> Screen & System Audio Recording on macOS 15+,
-            // whereas CGRequestScreenCaptureAccess() alone can silently no-op.
             SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { _, _ in }
             if !UserDefaults.standard.bool(forKey: screenPromptedKey) {
                 UserDefaults.standard.set(true, forKey: screenPromptedKey)
