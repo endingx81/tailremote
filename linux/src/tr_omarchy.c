@@ -223,30 +223,82 @@ bool tr_omarchy_read_theme_file(const char *toml_path, const char *theme_name,
     return true;
 }
 
+static bool path_exists_under(const char *base_dir, const char *suffix) {
+    if (!base_dir || base_dir[0] == '\0') {
+        return false;
+    }
+    char path[PATH_MAX];
+    int n = snprintf(path, sizeof(path), "%s/%s", base_dir, suffix);
+    if (n <= 0 || (size_t)n >= sizeof(path)) {
+        return false;
+    }
+    return access(path, F_OK) == 0;
+}
+
+bool tr_omarchy_resolve_base(char *out, size_t cap) {
+    if (!out || cap == 0) {
+        return false;
+    }
+    out[0] = '\0';
+
+    const char *home = getenv("HOME");
+    char candidates[2][PATH_MAX];
+    int count = 0;
+
+    const char *xdg_state = getenv("XDG_STATE_HOME");
+    if (xdg_state && xdg_state[0] != '\0') {
+        snprintf(candidates[count++], PATH_MAX, "%s", xdg_state);
+    } else if (home && home[0] != '\0') {
+        snprintf(candidates[count++], PATH_MAX, "%s/.local/state", home);
+    }
+
+    const char *xdg_cfg = getenv("XDG_CONFIG_HOME");
+    if (xdg_cfg && xdg_cfg[0] != '\0') {
+        snprintf(candidates[count++], PATH_MAX, "%s", xdg_cfg);
+    } else if (home && home[0] != '\0') {
+        snprintf(candidates[count++], PATH_MAX, "%s/.config", home);
+    }
+
+    for (int i = 0; i < count; ++i) {
+        if (path_exists_under(candidates[i], "omarchy/current/theme/colors.toml")) {
+            snprintf(out, cap, "%s", candidates[i]);
+            return true;
+        }
+    }
+    for (int i = 0; i < count; ++i) {
+        if (path_exists_under(candidates[i], "omarchy/current")) {
+            snprintf(out, cap, "%s", candidates[i]);
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool try_read_theme_base(const char *base_dir, tr_omarchy_theme_t *out) {
+    if (!base_dir || base_dir[0] == '\0') {
+        return false;
+    }
+    char toml_path[PATH_MAX];
+    int n = snprintf(toml_path, sizeof(toml_path), "%s/omarchy/current/theme/colors.toml", base_dir);
+    if (n <= 0 || (size_t)n >= sizeof(toml_path)) {
+        return false;
+    }
+    char detected_name[64] = { 0 };
+    detect_theme_name(base_dir, detected_name, sizeof(detected_name));
+    return tr_omarchy_read_theme_file(toml_path, detected_name, out);
+}
+
 bool tr_omarchy_read_theme(tr_omarchy_theme_t *out) {
     if (!out) {
         return false;
     }
     memset(out, 0, sizeof(*out));
 
-    char config_base[PATH_MAX];
-    const char *xdg = getenv("XDG_CONFIG_HOME");
-    if (xdg && xdg[0] != '\0') {
-        snprintf(config_base, sizeof(config_base), "%s", xdg);
-    } else {
-        const char *home = getenv("HOME");
-        if (!home || home[0] == '\0') {
-            return false;
-        }
-        snprintf(config_base, sizeof(config_base), "%s/.config", home);
+    char base[PATH_MAX];
+    if (!tr_omarchy_resolve_base(base, sizeof(base))) {
+        return false;
     }
-
-    char toml_path[PATH_MAX];
-    snprintf(toml_path, sizeof(toml_path), "%s/omarchy/current/theme/colors.toml", config_base);
-
-    char detected_name[64] = { 0 };
-    detect_theme_name(config_base, detected_name, sizeof(detected_name));
-    return tr_omarchy_read_theme_file(toml_path, detected_name, out);
+    return try_read_theme_base(base, out);
 }
 
 int tr_omarchy_notify(const char *title, const char *body) {
