@@ -79,7 +79,14 @@ set(TAILRTC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(TAILRTC_DTLS_SERVER_ONLY ON CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc" "${CMAKE_CURRENT_BINARY_DIR}/tailrtc")
 
-add_library(rtc STATIC host/Input.cpp host/RtcMedia.cpp host/Session.cpp host/Loopback.cpp host/TailOpus.c)
+add_library(rtc STATIC
+  host/Input.cpp
+  host/RtcMedia.cpp
+  host/Session.cpp
+  host/Loopback.cpp
+  ../shared/TailOpus.c
+)
+target_include_directories(rtc PRIVATE ../shared)
 set_target_properties(rtc PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_compile_definitions(rtc PUBLIC _WIN32_WINNT=0x0A00)
 target_compile_options(rtc PUBLIC /utf-8)
@@ -155,14 +162,14 @@ add_executable(TailRemote WIN32
   panel/PanelDialogs.cpp
   panel/PanelPopupMenu.cpp
   panel/PanelUia.cpp
-  panel/MiniQr.c
+  ../shared/MiniQr.c
   panel/app.manifest
   installer/Installer.cpp
   installer/InstallerCore.cpp
   installer/LzmaBcj.c
 )
 tv_add_version_rc(TailRemote "TailRemote" "TailRemote" "TailRemote.exe")
-target_include_directories(TailRemote PRIVATE host panel installer)
+target_include_directories(TailRemote PRIVATE host panel installer ../shared)
 target_link_libraries(TailRemote PRIVATE host comctl32 d2d1 dwrite uiautomationcore)
 
 add_executable(tailremote-cli host/CliMain.c)
@@ -222,14 +229,12 @@ if(TAILREMOTE_BUILD_TESTS)
   target_include_directories(test_transfer_path PRIVATE host)
   add_test(NAME test_transfer_path COMMAND test_transfer_path)
 
-  add_executable(test_miniqr tests/test_miniqr.cpp panel/MiniQr.c)
+  add_executable(test_miniqr tests/test_miniqr.cpp ../shared/MiniQr.c)
   set_target_properties(test_miniqr PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
-  target_include_directories(test_miniqr PRIVATE panel)
   add_test(NAME test_miniqr COMMAND test_miniqr)
 
-  add_executable(test_tailopus tests/test_tailopus.cpp host/TailOpus.c)
+  add_executable(test_tailopus tests/test_tailopus.cpp ../shared/TailOpus.c)
   set_target_properties(test_tailopus PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
-  target_include_directories(test_tailopus PRIVATE host)
   add_test(NAME test_tailopus COMMAND test_tailopus)
 
   add_executable(test_wake_on_lan tests/test_wake_on_lan.cpp)

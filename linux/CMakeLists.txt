@@ -50,11 +50,13 @@ tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/virtual-keyboard-
 tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml" "idle-inhibit-unstable-v1")
 tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml" "xdg-shell")
 
+set(TR_SHARED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../shared")
+
 add_library(tailopus STATIC
-  "${CMAKE_CURRENT_SOURCE_DIR}/../windows/host/TailOpus.c"
+  "${TR_SHARED_DIR}/TailOpus.c"
 )
 target_include_directories(tailopus PUBLIC
-  "${CMAKE_CURRENT_SOURCE_DIR}/../windows/host"
+  "${TR_SHARED_DIR}"
 )
 target_compile_options(tailopus PRIVATE
   $<$<CONFIG:Release>:-Os>
@@ -128,7 +130,7 @@ set(TR_LINUX_SOURCES
   src/tr_panel_actions.c
   src/tr_panel_events.c
   src/tr_panel_wayland.c
-  "${CMAKE_CURRENT_SOURCE_DIR}/../windows/panel/MiniQr.c"
+  "${TR_SHARED_DIR}/MiniQr.c"
   src/main.c
   ${TR_WL_GENERATED_SRCS}
   ${TR_WL_GENERATED_HDRS}
@@ -138,7 +140,7 @@ add_executable(tailremote ${TR_LINUX_SOURCES})
 target_include_directories(tailremote PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../windows/panel"
+  "${TR_SHARED_DIR}"
   "${CMAKE_CURRENT_BINARY_DIR}"
 )
 if(NOT DEFINED TAILREMOTE_VERSION)
