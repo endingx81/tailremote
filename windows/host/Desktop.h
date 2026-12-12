@@ -64,6 +64,12 @@ public:
 
 private:
     Desktop() = default;
+    static bool findOutputOnAnyHardwareAdapter(IDXGIFactory1* factory, const wchar_t* deviceName, LUID skipLuid,
+                                              ComPtr<IDXGIAdapter1>& adapterOut, ComPtr<IDXGIOutput1>& outputOut);
+    static float querySdrWhiteScale(const std::wstring& gdiDeviceName);
+    static bool queryLiveOutputHdr(LUID adapterLuid, const std::wstring& deviceName,
+                                   IDXGIOutput1* fallbackOutput, bool currentHdr);
+    static bool isSecureDesktopActive();
     bool init(const Display& display, std::string* err);
     bool openBridge(bool showCursor);
     ULONGLONG firstWgcFrameBy_{};
