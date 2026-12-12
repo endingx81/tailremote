@@ -2,14 +2,18 @@
 #include "cli/Cli.h"
 #include "Host.h"
 #include "I18n.h"
+#include "Json.h"
 #include "Service.h"
 #include "Tailnet.h"
 #include "updater/Updater.h"
 #include "VirtualDisplay.h"
 #include "WinFs.h"
 #include <windows.h>
+#include <winhttp.h>
 #include <shellapi.h>
 #include <roapi.h>
+#include <memory>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -22,9 +26,119 @@ int runInstaller(HINSTANCE instance, int show);
 
 namespace {
 std::atomic_bool quitting = false;
+HANDLE stopEvent = nullptr;
 NOTIFYICONDATAW icon{sizeof(icon)};
 constexpr UINT tray = WM_APP + 1;
 UINT taskbarCreatedMsg = 0;
+
+struct TrayUpdateState {
+    std::string state;
+    std::string available;
+};
+
+std::mutex trayUpdateMutex;
+TrayUpdateState trayUpdateState;
+
+INTERNET_PORT trayApiPort() {
+    static const INTERNET_PORT cached = []() -> INTERNET_PORT {
+        wchar_t buf[16]{};
+        DWORD n = GetEnvironmentVariableW(L"TAILREMOTE_PANEL_PORT", buf, ARRAYSIZE(buf));
+        if (n > 0 && n < ARRAYSIZE(buf)) {
+            wchar_t* end = nullptr;
+            unsigned long v = wcstoul(buf, &end, 10);
+            if (end && *end == L'\0' && v >= 1024 && v <= 65535) {
+                return static_cast<INTERNET_PORT>(v);
+            }
+        }
+        return 17581;
+    }();
+    return cached;
+}
+
+bool fetchTrayUpdateState(TrayUpdateState& out) {
+    using HttpHandle = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
+    HttpHandle http(WinHttpOpen(L"TailRemote", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
+                    WinHttpCloseHandle);
+    if (!http) return false;
+    WinHttpSetTimeouts(http.get(), 500, 500, 500, 1000);
+    const INTERNET_PORT port = trayApiPort();
+    HttpHandle conn(WinHttpConnect(http.get(), L"127.0.0.1", port, 0), WinHttpCloseHandle);
+    if (!conn) return false;
+    HttpHandle req(WinHttpOpenRequest(conn.get(), L"GET", L"/api/status", nullptr,
+                                      WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0),
+                   WinHttpCloseHandle);
+    if (!req) return false;
+    DWORD redirects = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+    const std::wstring headers = L"Origin: http://127.0.0.1:" + std::to_wstring(port) + L"\r\n";
+    if (!WinHttpSetOption(req.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirects, sizeof(redirects)) ||
+        !WinHttpSendRequest(req.get(), headers.c_str(), DWORD(-1), nullptr, 0, 0, 0) ||
+        !WinHttpReceiveResponse(req.get(), nullptr)) {
+        return false;
+    }
+    DWORD status = 0, sz = sizeof(status);
+    if (!WinHttpQueryHeaders(req.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                             nullptr, &status, &sz, nullptr) ||
+        status != 200) {
+        return false;
+    }
+    std::string body;
+    char buf[4096];
+    DWORD count = 0;
+    do {
+        if (quitting || !WinHttpReadData(req.get(), buf, sizeof(buf), &count) ||
+            body.size() + count > 256 * 1024) {
+            return false;
+        }
+        body.append(buf, count);
+    } while (count);
+    auto doc = tv::JsonDoc::parse(body);
+    if (!doc) return false;
+    auto u = doc.root()["update"];
+    if (!u.isObject()) return false;
+    out.state = u.str("state", "idle");
+    out.available = u.str("available");
+    return true;
+}
+
+void sleepInterruptible(DWORD ms) {
+    if (stopEvent) {
+        WaitForSingleObject(stopEvent, ms);
+        return;
+    }
+    const ULONGLONG deadline = GetTickCount64() + ms;
+    while (!quitting && GetTickCount64() < deadline) {
+        Sleep(100);
+    }
+}
+
+void pollUpdateStateLoop() {
+    sleepInterruptible(2000);
+    while (!quitting) {
+        TrayUpdateState next;
+        bool inFlight = false;
+        if (fetchTrayUpdateState(next)) {
+            inFlight = (next.state == "downloading" ||
+                        next.state == "verifying" ||
+                        next.state == "installing");
+            std::lock_guard lock(trayUpdateMutex);
+            trayUpdateState = std::move(next);
+        }
+        sleepInterruptible(inFlight ? 2000 : 15000);
+    }
+}
+
+std::wstring trayUpdateLabel(std::string_view lang, const TrayUpdateState& u) {
+    if (u.state == "downloading") return tv::i18n::tr(lang, tv::i18n::Key::UpdateDownloading);
+    if (u.state == "verifying") return tv::i18n::tr(lang, tv::i18n::Key::UpdateVerifying);
+    if (u.state == "installing") return tv::i18n::tr(lang, tv::i18n::Key::UpdateInstalling);
+    if (!u.available.empty()) {
+        return tv::i18n::format(
+            tv::i18n::tr(lang, tv::i18n::Key::TrayUpdateAvailableFmt),
+            L"{version}",
+            tv::i18n::toWide(u.available));
+    }
+    return {};
+}
 
 bool isServiceHostRunning() {
     HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, L"Global\\TailRemote.Host");
@@ -113,9 +227,17 @@ LRESULT CALLBACK messages(HWND window, UINT msg, WPARAM w, LPARAM l) {
     if (msg == tray && l == WM_LBUTTONUP) { panel(); return 0; }
     if (msg == tray && l == WM_RBUTTONUP) {
         auto lang = tv::resolvedLanguage();
+        TrayUpdateState cachedUpdate;
+        {
+            std::lock_guard lock(trayUpdateMutex);
+            cachedUpdate = trayUpdateState;
+        }
+        std::wstring updateLabel = trayUpdateLabel(lang, cachedUpdate);
         HMENU menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING, 1, tv::i18n::tr(lang, tv::i18n::Key::TrayOpen).c_str());
-        AppendMenuW(menu, MF_STRING, 3, tv::i18n::tr(lang, tv::i18n::Key::TrayCheckUpdates).c_str());
+        if (!updateLabel.empty()) {
+            AppendMenuW(menu, MF_STRING, 3, updateLabel.c_str());
+        }
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, 2, tv::i18n::tr(lang, tv::i18n::Key::TrayQuit).c_str());
         POINT pt{}; GetCursorPos(&pt); SetForegroundWindow(window);
@@ -126,7 +248,13 @@ LRESULT CALLBACK messages(HWND window, UINT msg, WPARAM w, LPARAM l) {
         if (choice == 2 && IsWindow(window)) DestroyWindow(window);
         return 0;
     }
-    if (msg == WM_DESTROY) { quitting = true; Shell_NotifyIconW(NIM_DELETE, &icon); PostQuitMessage(0); return 0; }
+    if (msg == WM_DESTROY) {
+        quitting = true;
+        if (stopEvent) SetEvent(stopEvent);
+        Shell_NotifyIconW(NIM_DELETE, &icon);
+        PostQuitMessage(0);
+        return 0;
+    }
     return DefWindowProcW(window,msg,w,l);
 }
 }
@@ -221,9 +349,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
     icon.uCallbackMessage = tray; icon.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(101));
     wcscpy_s(icon.szTip,L"TailRemote");
     Shell_NotifyIconW(NIM_ADD, &icon);
+    stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     int result = 0;
     std::thread host;
     std::thread bridge;
+    std::thread updatePoller(pollUpdateStateLoop);
     if (serviceMode) bridge = std::thread(tv::runWgcTrayBridgeServer, std::cref(quitting));
     if (!serviceMode) {
         host = std::thread([&]{
@@ -245,8 +375,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
     }
     MSG msg{}; while (GetMessageW(&msg,nullptr,0,0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     quitting = true;
+    if (stopEvent) SetEvent(stopEvent);
+    if (updatePoller.joinable()) updatePoller.join();
     if (bridge.joinable()) bridge.join();
     if (host.joinable()) host.join();
+    if (stopEvent) {
+        CloseHandle(stopEvent);
+        stopEvent = nullptr;
+    }
     CloseHandle(traySingle);
     if (hostSingle) CloseHandle(hostSingle);
     return result;
