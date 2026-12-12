@@ -78,6 +78,8 @@ set(TAILRTC_SOURCES
     src/sctp.c
     src/sctp_data.c
     src/tailrtc.c
+    src/tailrtc_crypto.c
+    src/tailrtc_send.c
     src/tailrtc_transport.c
     src/tailrtc_media.c
 )
