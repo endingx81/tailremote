@@ -1,4 +1,5 @@
 #include "tr_wayland_dnd_internal.h"
+#include "tr_proc.h"
 static pthread_mutex_t g_dnd_mu = PTHREAD_MUTEX_INITIALIZER;
 
 uint64_t tr_dnd_monotonic_ms(void) {
@@ -18,129 +19,15 @@ typedef struct {
 } hypr_mon_geom_t;
 
 static char *run_hyprctl_monitors(void) {
-    int pipefd[2];
-    if (pipe(pipefd) != 0) {
-        return NULL;
-    }
-    (void)fcntl(pipefd[0], F_SETFD, FD_CLOEXEC);
-    (void)fcntl(pipefd[1], F_SETFD, FD_CLOEXEC);
-
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(pipefd[0]);
-        close(pipefd[1]);
-        return NULL;
-    }
-    if (pid == 0) {
-        int devnull = open("/dev/null", O_RDWR);
-        if (devnull >= 0) {
-            (void)dup2(devnull, STDIN_FILENO);
-            (void)dup2(devnull, STDERR_FILENO);
-            if (devnull > 2) close(devnull);
-        }
-        (void)dup2(pipefd[1], STDOUT_FILENO);
-        close(pipefd[0]);
-        close(pipefd[1]);
-        char *argv[] = { "hyprctl", "-j", "monitors", NULL };
-        execvp(argv[0], argv);
-        _exit(127);
-    }
-
-    close(pipefd[1]);
-    int fl = fcntl(pipefd[0], F_GETFL, 0);
-    if (fl >= 0) (void)fcntl(pipefd[0], F_SETFL, fl | O_NONBLOCK);
-
-    size_t cap = 4096;
-    size_t len = 0;
-    char *buf = (char *)malloc(cap);
-    if (!buf) {
-        close(pipefd[0]);
-        (void)kill(pid, SIGKILL);
-        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
-        return NULL;
-    }
-
-    const uint64_t deadline = tr_dnd_monotonic_ms() + TR_DND_HYPR_TIMEOUT_MS;
-    bool ok = true;
-    for (;;) {
-        uint64_t now = tr_dnd_monotonic_ms();
-        if (now >= deadline) {
-            ok = false;
-            break;
-        }
-        struct pollfd pfd = { .fd = pipefd[0], .events = POLLIN, .revents = 0 };
-        int pr = poll(&pfd, 1, (int)(deadline - now));
-        if (pr < 0) {
-            if (errno == EINTR) continue;
-            ok = false;
-            break;
-        }
-        if (pr == 0) {
-            ok = false;
-            break;
-        }
-        if (pfd.revents & (POLLIN | POLLHUP)) {
-            char tmp[2048];
-            ssize_t n = read(pipefd[0], tmp, sizeof(tmp));
-            if (n > 0) {
-                if (len + (size_t)n >= TR_DND_HYPR_MAX_JSON) {
-                    ok = false;
-                    break;
-                }
-                if (len + (size_t)n + 1 > cap) {
-                    size_t ncap = (len + (size_t)n + 1) * 2;
-                    char *nb = (char *)realloc(buf, ncap);
-                    if (!nb) {
-                        ok = false;
-                        break;
-                    }
-                    buf = nb;
-                    cap = ncap;
-                }
-                memcpy(buf + len, tmp, (size_t)n);
-                len += (size_t)n;
-            } else if (n == 0) {
-                break;
-            } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-                ok = false;
-                break;
-            }
-        } else if (pfd.revents & (POLLERR | POLLNVAL)) {
-            ok = false;
-            break;
-        }
-    }
-    close(pipefd[0]);
-
-    int status = 0;
-    if (!ok) {
-        (void)kill(pid, SIGKILL);
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    const char *argv[] = { "hyprctl", "-j", "monitors", NULL };
+    char *buf = NULL;
+    int exit_code = -1;
+    if (tr_proc_capture(argv, TR_DND_HYPR_TIMEOUT_MS, TR_DND_HYPR_MAX_JSON,
+                        false, &buf, NULL, &exit_code) != 0 ||
+        exit_code != 0) {
         free(buf);
         return NULL;
     }
-    for (;;) {
-        pid_t r = waitpid(pid, &status, WNOHANG);
-        if (r == pid) break;
-        if (r < 0 && errno != EINTR) {
-            ok = false;
-            break;
-        }
-        if (tr_dnd_monotonic_ms() >= deadline) {
-            (void)kill(pid, SIGKILL);
-            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-            ok = false;
-            break;
-        }
-        struct timespec nap = { .tv_sec = 0, .tv_nsec = 5 * 1000 * 1000 };
-        nanosleep(&nap, NULL);
-    }
-
-    if (!ok || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-        free(buf);
-        return NULL;
-    }
-    buf[len] = '\0';
     return buf;
 }
 

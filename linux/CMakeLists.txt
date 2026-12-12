@@ -95,6 +95,7 @@ set(TR_WOL_SOURCES
 
 set(TR_LINUX_SOURCES
   src/tr_json.c
+  src/tr_proc.c
   src/tr_settings.c
   src/tr_tailscale.c
   src/transfer/tr_transfer.c
@@ -193,6 +194,17 @@ if(BUILD_TESTING)
   target_compile_definitions(test_capture_fit PRIVATE _GNU_SOURCE)
   target_compile_options(test_capture_fit PRIVATE -Wall -Wextra -Werror)
   add_test(NAME test_capture_fit COMMAND test_capture_fit)
+
+  add_executable(test_proc
+    tests/test_proc.c
+    src/tr_proc.c
+  )
+  target_include_directories(test_proc PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  )
+  target_compile_definitions(test_proc PRIVATE _GNU_SOURCE)
+  target_compile_options(test_proc PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME test_proc COMMAND test_proc)
 
   add_executable(test_wol
     tests/test_wol.c

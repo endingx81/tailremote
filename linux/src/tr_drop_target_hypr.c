@@ -1,165 +1,26 @@
 #include "tr_drop_target_internal.h"
+#include "tr_proc.h"
 
 enum {
     TR_HYPR_TIMEOUT_MS = 1000,
     TR_HYPR_MAX_JSON   = 2 * 1024 * 1024, /* 2 MiB */
 };
 
-static int64_t monotonic_ms(void) {
-    struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
-        return 0;
+static tr_jv_t *run_hyprctl_json(const char *subcmd) {
+    const char *argv[] = { "hyprctl", "-j", subcmd, NULL };
+    char *raw = NULL;
+    size_t raw_len = 0;
+    int exit_code = -1;
+    if (tr_proc_capture(argv, TR_HYPR_TIMEOUT_MS, TR_HYPR_MAX_JSON,
+                        false, &raw, &raw_len, &exit_code) != 0 ||
+        exit_code != 0 || !raw) {
+        free(raw);
+        return NULL;
     }
-    return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);
+    tr_jv_t *root = tr_json_parse(raw, raw_len);
+    free(raw);
+    return root;
 }
-
-static void set_fd_flags(int fd, bool nonblock, bool cloexec) {
-    if (nonblock) {
-        int fl = fcntl(fd, F_GETFL, 0);
-        if (fl >= 0) (void)fcntl(fd, F_SETFL, fl | O_NONBLOCK);
-    }
-    if (cloexec) {
-        int fdfl = fcntl(fd, F_GETFD, 0);
-        if (fdfl >= 0) (void)fcntl(fd, F_SETFD, fdfl | FD_CLOEXEC);
-    }
-}
-
-static char *run_hyprctl_json(const char *subcmd) {
-    int pipefd[2];
-    if (pipe(pipefd) != 0) {
-        return NULL;
-    }
-    set_fd_flags(pipefd[0], false, true);
-    set_fd_flags(pipefd[1], false, true);
-
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(pipefd[0]);
-        close(pipefd[1]);
-        return NULL;
-    }
-
-    if (pid == 0) {
-        int devnull = open("/dev/null", O_RDWR);
-        if (devnull >= 0) {
-            (void)dup2(devnull, STDIN_FILENO);
-            (void)dup2(devnull, STDERR_FILENO);
-            if (devnull > 2) close(devnull);
-        }
-        (void)dup2(pipefd[1], STDOUT_FILENO);
-        close(pipefd[0]);
-        close(pipefd[1]);
-
-        char sub_copy[64];
-        snprintf(sub_copy, sizeof(sub_copy), "%s", subcmd);
-        char *argv[] = { "hyprctl", "-j", sub_copy, NULL };
-        execvp(argv[0], argv);
-        _exit(127);
-    }
-
-    close(pipefd[1]);
-    set_fd_flags(pipefd[0], true, false);
-
-    size_t cap = 8192;
-    size_t len = 0;
-    char *buf = (char *)malloc(cap);
-    if (!buf) {
-        close(pipefd[0]);
-        (void)kill(pid, SIGKILL);
-        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
-        return NULL;
-    }
-
-    const int64_t deadline = monotonic_ms() + TR_HYPR_TIMEOUT_MS;
-    bool ok = true;
-    for (;;) {
-        int64_t rem = deadline - monotonic_ms();
-        if (rem <= 0) {
-            ok = false;
-            break;
-        }
-        struct pollfd pfd = { .fd = pipefd[0], .events = POLLIN, .revents = 0 };
-        int pr = poll(&pfd, 1, (int)rem);
-        if (pr < 0) {
-            if (errno == EINTR) continue;
-            ok = false;
-            break;
-        }
-        if (pr == 0) {
-            ok = false;
-            break;
-        }
-        if (pfd.revents & (POLLIN | POLLHUP)) {
-            char chunk[4096];
-            ssize_t n = read(pipefd[0], chunk, sizeof(chunk));
-            if (n > 0) {
-                if (len + (size_t)n >= TR_HYPR_MAX_JSON) {
-                    ok = false;
-                    break;
-                }
-                if (len + (size_t)n + 1 > cap) {
-                    size_t ncap = cap * 2;
-                    while (ncap < len + (size_t)n + 1) ncap *= 2;
-                    char *nb = (char *)realloc(buf, ncap);
-                    if (!nb) {
-                        ok = false;
-                        break;
-                    }
-                    buf = nb;
-                    cap = ncap;
-                }
-                memcpy(buf + len, chunk, (size_t)n);
-                len += (size_t)n;
-            } else if (n == 0) {
-                break;
-            } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-                ok = false;
-                break;
-            }
-        } else if (pfd.revents & (POLLERR | POLLNVAL)) {
-            ok = false;
-            break;
-        }
-    }
-
-    close(pipefd[0]);
-
-    int status = 0;
-    if (!ok) {
-        (void)kill(pid, SIGKILL);
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-        free(buf);
-        return NULL;
-    }
-
-    /* Reap with bounded wait */
-    for (;;) {
-        pid_t r = waitpid(pid, &status, WNOHANG);
-        if (r == pid) break;
-        if (r < 0 && errno != EINTR) {
-            ok = false;
-            break;
-        }
-        if (monotonic_ms() >= deadline) {
-            (void)kill(pid, SIGKILL);
-            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-            ok = false;
-            break;
-        }
-        struct timespec nap = { .tv_sec = 0, .tv_nsec = 5 * 1000 * 1000 };
-        nanosleep(&nap, NULL);
-    }
-
-    if (!ok || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-        free(buf);
-        return NULL;
-    }
-
-    buf[len] = '\0';
-    return buf;
-}
-
-/* ---------- Minimal Zero-Dependency JSON Scanner ---------- */
 
 /* ---------- Monitor & Client Parsing ---------- */
 static bool eq_case_insensitive(const char *a, const char *b) {
@@ -332,22 +193,22 @@ int tr_drop_target_probe(double norm_x, double norm_y, const char *display_id,
     if (norm_y < 0.0) norm_y = 0.0;
     if (norm_y > 1.0) norm_y = 1.0;
 
-    char *monitors_json = run_hyprctl_json("monitors");
-    if (!monitors_json) {
+    tr_jv_t *monitors_arr = run_hyprctl_json("monitors");
+    if (!monitors_arr) {
         return -1;
     }
 
     hypr_monitor_t mon = {0};
     hypr_visible_ws_t vis;
-    tr_hypr_collect_visible_workspaces(monitors_json, &vis);
-    const bool have_mon = tr_hypr_select_monitor(monitors_json, display_id, &mon);
-    free(monitors_json);
+    tr_hypr_collect_visible_workspaces(monitors_arr, &vis);
+    const bool have_mon = tr_hypr_select_monitor(monitors_arr, display_id, &mon);
+    tr_json_free(monitors_arr);
     if (!have_mon) {
         return 0;
     }
 
-    char *clients_json = run_hyprctl_json("clients");
-    if (!clients_json) {
+    tr_jv_t *clients_arr = run_hyprctl_json("clients");
+    if (!clients_arr) {
         return -1;
     }
 
@@ -357,9 +218,9 @@ int tr_drop_target_probe(double norm_x, double norm_y, const char *display_id,
     const double py = (double)mon.y + norm_y * logical_h;
 
     hypr_client_t hit;
-    const bool matched = tr_hypr_hit_test_clients(clients_json, &mon, &vis, px, py, &hit);
-    const bool ambiguous = matched && tr_hypr_has_ambiguous_occluder(clients_json, &mon, &vis, &hit, px, py);
-    free(clients_json);
+    const bool matched = tr_hypr_hit_test_clients(clients_arr, &mon, &vis, px, py, &hit);
+    const bool ambiguous = matched && tr_hypr_has_ambiguous_occluder(clients_arr, &mon, &vis, &hit, px, py);
+    tr_json_free(clients_arr);
 
     if (!matched) {
         return 0;
@@ -421,25 +282,25 @@ int tr_drop_target_resolve_tracked_window(const char *window_id,
         return -1;
     }
 
-    char *monitors_json = run_hyprctl_json("monitors");
-    if (!monitors_json) {
+    tr_jv_t *monitors_arr = run_hyprctl_json("monitors");
+    if (!monitors_arr) {
         return -1;
     }
-    char *clients_json = run_hyprctl_json("clients");
-    if (!clients_json) {
-        free(monitors_json);
+    tr_jv_t *clients_arr = run_hyprctl_json("clients");
+    if (!clients_arr) {
+        tr_json_free(monitors_arr);
         return -1;
     }
 
     int rc = -1;
     hypr_visible_ws_t vis;
-    tr_hypr_collect_visible_workspaces(monitors_json, &vis);
+    tr_hypr_collect_visible_workspaces(monitors_arr, &vis);
     hypr_client_t target;
-    if (tr_hypr_find_client_by_address(clients_json, window_id, &target)) {
+    if (tr_hypr_find_client_by_address(clients_arr, window_id, &target)) {
         const int raw_x = target.x + rel_x;
         const int raw_y = target.y + rel_y;
         hypr_monitor_t mon;
-        if (tr_hypr_find_monitor_containing_point(monitors_json, raw_x, raw_y, &mon) &&
+        if (tr_hypr_find_monitor_containing_point(monitors_arr, raw_x, raw_y, &mon) &&
             tr_hypr_client_visible_on_monitor(&target, &mon, &vis) &&
             (mon.special_workspace_id == 0 || target.pinned ||
              target.workspace_id == mon.special_workspace_id) &&
@@ -462,7 +323,7 @@ int tr_drop_target_resolve_tracked_window(const char *window_id,
                 const int deliv_y = mon.y + ly;
                 if (deliv_x >= target.x && deliv_x < target.x + target.w &&
                     deliv_y >= target.y && deliv_y < target.y + target.h &&
-                    !tr_hypr_has_ambiguous_occluder(clients_json, &mon, &vis, &target,
+                    !tr_hypr_has_ambiguous_occluder(clients_arr, &mon, &vis, &target,
                                             (double)deliv_x, (double)deliv_y)) {
                     double nx = (double)lx / (double)mon_lw;
                     double ny = (double)ly / (double)mon_lh;
@@ -481,7 +342,7 @@ int tr_drop_target_resolve_tracked_window(const char *window_id,
         }
     }
 
-    free(clients_json);
-    free(monitors_json);
+    tr_json_free(clients_arr);
+    tr_json_free(monitors_arr);
     return rc;
 }
