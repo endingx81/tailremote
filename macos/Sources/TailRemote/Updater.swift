@@ -8,6 +8,9 @@ struct UpdateManifest: Sendable {
         let urls: [String]?
         let url: String?
         let sha256: String
+        let xzUrls: [String]?
+        let xzUrl: String?
+        let xzSha256: String?
 
         init?(dictionary dict: [String: Any]) {
             guard let sha256 = dict["sha256"] as? String else { return nil }
@@ -16,10 +19,19 @@ struct UpdateManifest: Sendable {
             self.urls = dict["urls"] as? [String]
             self.url = dict["url"] as? String
             self.sha256 = sha256
+            self.xzUrls = dict["xzUrls"] as? [String]
+            self.xzUrl = (dict["xzUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawXzSha = (dict["xzSha256"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.xzSha256 = rawXzSha?.isEmpty == false ? rawXzSha : nil
         }
 
         var resolvedURLs: [URL] {
             let raw = (urls?.isEmpty == false ? urls! : (url.map { [$0] } ?? []))
+            return raw.compactMap { URL(string: $0) }
+        }
+
+        var resolvedXzURLs: [URL] {
+            let raw = (xzUrls?.isEmpty == false ? xzUrls! : (xzUrl.flatMap { $0.isEmpty ? nil : [$0] } ?? []))
             return raw.compactMap { URL(string: $0) }
         }
     }
@@ -294,15 +306,25 @@ final class AppUpdater {
     private func release(from manifest: UpdateManifest) -> UpdateRelease? {
         guard let asset = manifest.assetForCurrentMac(),
               let version = asset.version ?? manifest.version,
-              SemVer.isNewer(version, than: currentVersion),
-              !asset.resolvedURLs.isEmpty else {
+              SemVer.isNewer(version, than: currentVersion) else {
             return nil
         }
+        let xzURLs = asset.resolvedXzURLs
+        let selectedURLs: [URL]
+        let selectedSha256: String
+        if !xzURLs.isEmpty, let xzSha = asset.xzSha256 {
+            selectedURLs = xzURLs
+            selectedSha256 = xzSha.lowercased()
+        } else {
+            selectedURLs = asset.resolvedURLs
+            selectedSha256 = asset.sha256.lowercased()
+        }
+        guard !selectedURLs.isEmpty else { return nil }
         return UpdateRelease(
             version: version,
             notes: manifest.localizedNotes(for: AppLanguage.shared.resolvedCode),
-            urls: asset.resolvedURLs,
-            sha256: asset.sha256.lowercased()
+            urls: selectedURLs,
+            sha256: selectedSha256
         )
     }
 
@@ -563,8 +585,9 @@ extension AppUpdater {
                     ]))
                     return
                 }
+                let ext = url.lastPathComponent.hasSuffix(".tar.xz") ? "tar.xz" : "zip"
                 let dest = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("TailRemote-download-\(UUID().uuidString).zip")
+                    .appendingPathComponent("TailRemote-download-\(UUID().uuidString).\(ext)")
                 do {
                     try FileManager.default.moveItem(at: location, to: dest)
                     onProgress(1.0)
@@ -635,8 +658,13 @@ extension AppUpdater {
 
     private nonisolated static func extractAndVerifyApp(zipURL: URL, into stageDir: URL) throws -> URL {
         let unzip = Process()
-        unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        unzip.arguments = ["-xk", zipURL.path, stageDir.path]
+        if zipURL.lastPathComponent.hasSuffix(".tar.xz") {
+            unzip.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+            unzip.arguments = ["-xJf", zipURL.path, "-C", stageDir.path]
+        } else {
+            unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+            unzip.arguments = ["-xk", zipURL.path, stageDir.path]
+        }
         try unzip.run()
         unzip.waitUntilExit()
         guard unzip.terminationStatus == 0 else {
