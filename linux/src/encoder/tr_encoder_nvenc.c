@@ -1,195 +1,8 @@
-#ifndef _GNU_SOURCE
-#define _GNU_SOURCE
-#endif
-
-#include "tr_encoder.h"
-#include "tr_nvenc_abi.h"
-
-#include <dlfcn.h>
-#include <pthread.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
-
-/* DRM FourCC helpers */
-#define TR_FOURCC(a, b, c, d) \
-    ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
-#define TR_DRM_FORMAT_ABGR8888 TR_FOURCC('A', 'B', '2', '4')
-#define TR_DRM_FORMAT_XBGR8888 TR_FOURCC('X', 'B', '2', '4')
-
-typedef struct {
-    void *cuda_so;
-    void *nvenc_so;
-
-    PFN_cuInit             cuInit;
-    PFN_cuDeviceGetCount   cuDeviceGetCount;
-    PFN_cuDeviceGet        cuDeviceGet;
-    PFN_cuCtxCreate_v2     cuCtxCreate;
-    PFN_cuCtxDestroy_v2    cuCtxDestroy;
-    PFN_cuCtxPushCurrent_v2 cuCtxPushCurrent;
-    PFN_cuCtxPopCurrent_v2 cuCtxPopCurrent;
-    PFN_cuMemAllocPitch_v2 cuMemAllocPitch;
-    PFN_cuMemFree_v2       cuMemFree;
-    PFN_cuMemcpy2DAsync_v2 cuMemcpy2DAsync;
-    PFN_cuMemcpy2D_v2      cuMemcpy2D;
-
-    PFN_NvEncodeAPIGetMaxSupportedVersion getMaxSupportedVersion;
-    PFN_NvEncodeAPICreateInstance         createInstance;
-    NV_ENCODE_API_FUNCTION_LIST           fn;
-} nvenc_libs_t;
-
-typedef struct tr_nvenc_ctx {
-    pthread_mutex_t lock;
-    nvenc_libs_t    libs;
-    CUcontext       cu_ctx;
-    void           *nv_enc;
-
-    tr_codec_t      codec;
-    uint32_t        width;
-    uint32_t        height;
-    uint32_t        fps;
-    uint32_t        bitrate_bps;
-    char            backend_tag[24];
-
-    NV_ENC_CONFIG            enc_cfg;
-    NV_ENC_INITIALIZE_PARAMS init_params;
-
-    CUdeviceptr           cu_buf;
-    size_t                cu_pitch;
-    NV_ENC_BUFFER_FORMAT  buf_fmt;
-    NV_ENC_REGISTERED_PTR reg_res;
-    NV_ENC_OUTPUT_PTR     bitstream_buf;
-    uint8_t              *scale_buf;
-    size_t                scale_buf_size;
-
-    uint32_t     frame_idx;
-    bool         first_frame;
-    tr_packet_cb on_pkt;
-    void        *userdata;
-} tr_nvenc_ctx_t;
-
+#include "tr_encoder_nvenc_internal.h"
 static double mono_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
-}
-
-static bool guid_eq(const NV_ENC_GUID *a, const NV_ENC_GUID *b) {
-    return memcmp(a, b, sizeof(NV_ENC_GUID)) == 0;
-}
-
-static void unload_libs(nvenc_libs_t *l) {
-    if (l->nvenc_so) {
-        dlclose(l->nvenc_so);
-        l->nvenc_so = NULL;
-    }
-    if (l->cuda_so) {
-        dlclose(l->cuda_so);
-        l->cuda_so = NULL;
-    }
-}
-
-static bool load_libs(nvenc_libs_t *l) {
-    memset(l, 0, sizeof(*l));
-
-    l->cuda_so = dlopen("libcuda.so.1", RTLD_LAZY | RTLD_LOCAL);
-    if (!l->cuda_so) {
-        return false;
-    }
-
-    l->nvenc_so = dlopen("libnvidia-encode.so.1", RTLD_LAZY | RTLD_LOCAL);
-    if (!l->nvenc_so) {
-        unload_libs(l);
-        return false;
-    }
-
-    /* Resolve CUDA Driver API symbols */
-    l->cuInit           = (PFN_cuInit)dlsym(l->cuda_so, "cuInit");
-    l->cuDeviceGetCount = (PFN_cuDeviceGetCount)dlsym(l->cuda_so, "cuDeviceGetCount");
-    l->cuDeviceGet      = (PFN_cuDeviceGet)dlsym(l->cuda_so, "cuDeviceGet");
-    l->cuCtxCreate      = (PFN_cuCtxCreate_v2)dlsym(l->cuda_so, "cuCtxCreate_v2");
-    l->cuCtxDestroy     = (PFN_cuCtxDestroy_v2)dlsym(l->cuda_so, "cuCtxDestroy_v2");
-    l->cuCtxPushCurrent = (PFN_cuCtxPushCurrent_v2)dlsym(l->cuda_so, "cuCtxPushCurrent_v2");
-    l->cuCtxPopCurrent  = (PFN_cuCtxPopCurrent_v2)dlsym(l->cuda_so, "cuCtxPopCurrent_v2");
-    l->cuMemAllocPitch  = (PFN_cuMemAllocPitch_v2)dlsym(l->cuda_so, "cuMemAllocPitch_v2");
-    l->cuMemFree        = (PFN_cuMemFree_v2)dlsym(l->cuda_so, "cuMemFree_v2");
-    l->cuMemcpy2DAsync  = (PFN_cuMemcpy2DAsync_v2)dlsym(l->cuda_so, "cuMemcpy2DAsync_v2");
-    l->cuMemcpy2D       = (PFN_cuMemcpy2D_v2)dlsym(l->cuda_so, "cuMemcpy2D_v2");
-
-    if (!l->cuInit || !l->cuDeviceGetCount || !l->cuDeviceGet ||
-        !l->cuCtxCreate || !l->cuCtxDestroy || !l->cuCtxPushCurrent ||
-        !l->cuCtxPopCurrent || !l->cuMemAllocPitch || !l->cuMemFree ||
-        (!l->cuMemcpy2DAsync && !l->cuMemcpy2D)) {
-        unload_libs(l);
-        return false;
-    }
-
-    /* Resolve NVENC entrypoints */
-    l->getMaxSupportedVersion = (PFN_NvEncodeAPIGetMaxSupportedVersion)
-        dlsym(l->nvenc_so, "NvEncodeAPIGetMaxSupportedVersion");
-    l->createInstance = (PFN_NvEncodeAPICreateInstance)
-        dlsym(l->nvenc_so, "NvEncodeAPICreateInstance");
-
-    if (!l->getMaxSupportedVersion || !l->createInstance) {
-        unload_libs(l);
-        return false;
-    }
-
-    uint32_t max_ver = 0;
-    if (l->getMaxSupportedVersion(&max_ver) != NV_ENC_SUCCESS) {
-        unload_libs(l);
-        return false;
-    }
-    uint32_t max_major = max_ver >> 4;
-    if (max_major < NVENCAPI_MAJOR_VERSION) {
-        fprintf(stderr, "[nvenc] driver NVENC API %u.%u < required %u.%u\n",
-                max_major, max_ver & 0xFU, NVENCAPI_MAJOR_VERSION, NVENCAPI_MINOR_VERSION);
-        unload_libs(l);
-        return false;
-    }
-
-    memset(&l->fn, 0, sizeof(l->fn));
-    l->fn.version = NV_ENCODE_API_FUNCTION_LIST_VER;
-    if (l->createInstance(&l->fn) != NV_ENC_SUCCESS) {
-        unload_libs(l);
-        return false;
-    }
-
-    if (!l->fn.nvEncOpenEncodeSessionEx || !l->fn.nvEncGetEncodeGUIDCount ||
-        !l->fn.nvEncGetEncodeGUIDs || !l->fn.nvEncGetEncodePresetConfigEx ||
-        !l->fn.nvEncInitializeEncoder || !l->fn.nvEncCreateBitstreamBuffer ||
-        !l->fn.nvEncDestroyBitstreamBuffer || !l->fn.nvEncRegisterResource ||
-        !l->fn.nvEncUnregisterResource || !l->fn.nvEncMapInputResource ||
-        !l->fn.nvEncUnmapInputResource || !l->fn.nvEncEncodePicture ||
-        !l->fn.nvEncLockBitstream || !l->fn.nvEncUnlockBitstream ||
-        !l->fn.nvEncReconfigureEncoder || !l->fn.nvEncDestroyEncoder) {
-        unload_libs(l);
-        return false;
-    }
-
-    return true;
-}
-
-static bool codec_guid_supported(const nvenc_libs_t *l, void *nv_enc, const NV_ENC_GUID *target) {
-    uint32_t count = 0;
-    if (l->fn.nvEncGetEncodeGUIDCount(nv_enc, &count) != NV_ENC_SUCCESS || count == 0) {
-        return false;
-    }
-    if (count > 32) {
-        count = 32;
-    }
-    NV_ENC_GUID guids[32];
-    uint32_t actual = 0;
-    if (l->fn.nvEncGetEncodeGUIDs(nv_enc, guids, count, &actual) != NV_ENC_SUCCESS) {
-        return false;
-    }
-    for (uint32_t i = 0; i < actual; i++) {
-        if (guid_eq(&guids[i], target)) {
-            return true;
-        }
-    }
-    return false;
 }
 
 static int register_cuda_input(tr_nvenc_ctx_t *enc, NV_ENC_BUFFER_FORMAT fmt) {
@@ -267,7 +80,7 @@ void tr_nvenc_destroy(void *ctx_ptr) {
     enc->scale_buf = NULL;
     enc->scale_buf_size = 0;
 
-    unload_libs(&enc->libs);
+    tr_nvenc_unload_libs(&enc->libs);
     pthread_mutex_unlock(&enc->lock);
     pthread_mutex_destroy(&enc->lock);
     free(enc);
@@ -295,7 +108,7 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     snprintf(enc->backend_tag, sizeof(enc->backend_tag), "%s",
              cfg->codec == TR_CODEC_HEVC ? "nvenc_hevc" : "nvenc_h264");
 
-    if (!load_libs(&enc->libs)) {
+    if (!tr_nvenc_load_libs(&enc->libs)) {
         tr_nvenc_destroy(enc);
         return NULL;
     }
@@ -345,7 +158,7 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         ? NV_ENC_CODEC_HEVC_GUID
         : NV_ENC_CODEC_H264_GUID;
 
-    if (!codec_guid_supported(&enc->libs, enc->nv_enc, &codec_guid)) {
+    if (!tr_nvenc_codec_guid_supported(&enc->libs, enc->nv_enc, &codec_guid)) {
         fprintf(stderr, "[nvenc] requested codec (%s) not supported by GPU\n", enc->backend_tag);
         tr_nvenc_destroy(enc);
         return NULL;
@@ -741,90 +554,4 @@ int tr_nvenc_set_bitrate(void *ctx_ptr, uint32_t bitrate_bps) {
 const char *tr_nvenc_backend_name(const void *ctx_ptr) {
     const tr_nvenc_ctx_t *enc = (const tr_nvenc_ctx_t *)ctx_ptr;
     return enc ? enc->backend_tag : "nvenc";
-}
-
-bool tr_nvenc_supports_hevc(void) {
-    static pthread_mutex_t probe_lock = PTHREAD_MUTEX_INITIALIZER;
-    static int cached = -1;
-
-    pthread_mutex_lock(&probe_lock);
-    if (cached >= 0) {
-        bool res = (cached == 1);
-        pthread_mutex_unlock(&probe_lock);
-        return res;
-    }
-
-    bool supported = false;
-    nvenc_libs_t libs;
-    if (load_libs(&libs)) {
-        int dev_count = 0;
-        CUdevice dev = 0;
-        CUcontext cu_ctx = NULL;
-        void *nv_enc = NULL;
-
-        if (libs.cuInit(0) == CUDA_SUCCESS &&
-            libs.cuDeviceGetCount(&dev_count) == CUDA_SUCCESS && dev_count > 0 &&
-            libs.cuDeviceGet(&dev, 0) == CUDA_SUCCESS &&
-            libs.cuCtxCreate(&cu_ctx, 0, dev) == CUDA_SUCCESS) {
-            NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS sess;
-            memset(&sess, 0, sizeof(sess));
-            sess.version    = NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER;
-            sess.deviceType = NV_ENC_DEVICE_TYPE_CUDA;
-            sess.device     = cu_ctx;
-            sess.apiVersion = NVENCAPI_VERSION;
-
-            if (libs.fn.nvEncOpenEncodeSessionEx(&sess, &nv_enc) == NV_ENC_SUCCESS && nv_enc) {
-                supported = codec_guid_supported(&libs, nv_enc, &NV_ENC_CODEC_HEVC_GUID);
-                libs.fn.nvEncDestroyEncoder(nv_enc);
-            }
-            CUcontext popped = NULL;
-            libs.cuCtxPopCurrent(&popped);
-            libs.cuCtxDestroy(cu_ctx);
-        }
-        unload_libs(&libs);
-    }
-
-    cached = supported ? 1 : 0;
-    pthread_mutex_unlock(&probe_lock);
-    return supported;
-}
-
-bool tr_nvenc_probe(bool *has_h264, bool *has_hevc) {
-    if (has_h264) *has_h264 = false;
-    if (has_hevc) *has_hevc = false;
-
-    bool h264 = false, hevc = false;
-    nvenc_libs_t libs;
-    if (load_libs(&libs)) {
-        int dev_count = 0;
-        CUdevice dev = 0;
-        CUcontext cu_ctx = NULL;
-        void *nv_enc = NULL;
-
-        if (libs.cuInit(0) == CUDA_SUCCESS &&
-            libs.cuDeviceGetCount(&dev_count) == CUDA_SUCCESS && dev_count > 0 &&
-            libs.cuDeviceGet(&dev, 0) == CUDA_SUCCESS &&
-            libs.cuCtxCreate(&cu_ctx, 0, dev) == CUDA_SUCCESS) {
-            NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS sess;
-            memset(&sess, 0, sizeof(sess));
-            sess.version    = NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER;
-            sess.deviceType = NV_ENC_DEVICE_TYPE_CUDA;
-            sess.device     = cu_ctx;
-            sess.apiVersion = NVENCAPI_VERSION;
-
-            if (libs.fn.nvEncOpenEncodeSessionEx(&sess, &nv_enc) == NV_ENC_SUCCESS && nv_enc) {
-                h264 = codec_guid_supported(&libs, nv_enc, &NV_ENC_CODEC_H264_GUID);
-                hevc = codec_guid_supported(&libs, nv_enc, &NV_ENC_CODEC_HEVC_GUID);
-                libs.fn.nvEncDestroyEncoder(nv_enc);
-            }
-            CUcontext popped = NULL;
-            libs.cuCtxPopCurrent(&popped);
-            libs.cuCtxDestroy(cu_ctx);
-        }
-        unload_libs(&libs);
-    }
-
-    if (has_h264) *has_h264 = h264;
-    if (has_hevc) *has_hevc = hevc;
-    return h264 || hevc;
 }

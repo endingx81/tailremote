@@ -68,6 +68,7 @@ target_compile_options(tailopus PRIVATE
 
 add_library(tailhttp STATIC
   src/tailhttp/tailhttp.c
+  src/tailhttp/tailhttp_request.c
   src/tailhttp/tailhttp_response.c
 )
 target_include_directories(tailhttp
@@ -110,6 +111,7 @@ set(TR_LINUX_SOURCES
   src/capture/tr_capture_displays.c
   src/capture/tr_capture_wayland.c
   src/encoder/tr_encoder_nvenc.c
+  src/encoder/tr_encoder_nvenc_probe.c
   src/encoder/tr_encoder_vaapi.c
   src/encoder/tr_vaapi_device.c
   src/encoder/tr_vaapi_upload.c
@@ -117,9 +119,12 @@ set(TR_LINUX_SOURCES
   src/encoder/tr_vaapi_buffers.c
   src/encoder/tr_encoder.c
   src/tr_input_wayland.c
+  src/tr_input_keyboard.c
   src/tr_clipboard_wayland.c
   src/tr_wayland_dnd.c
+  src/tr_wayland_dnd_protocol.c
   src/tr_drop_target_hypr.c
+  src/tr_drop_target_geometry.c
   src/tr_audio_pipewire.c
   src/tr_omarchy.c
   src/panel/tr_panel_state.c
@@ -129,6 +134,7 @@ set(TR_LINUX_SOURCES
   src/panel/tr_panel_draw.c
   src/panel/tr_panel_render.c
   src/panel/tr_panel_actions.c
+  src/panel/tr_panel_peer_actions.c
   src/panel/tr_panel_events.c
   src/panel/tr_panel_wayland.c
   "${TR_SHARED_DIR}/MiniQr.c"
