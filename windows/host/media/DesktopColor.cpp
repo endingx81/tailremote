@@ -7,8 +7,8 @@ namespace {
 struct ColorParams {
     UINT mode;
     float sdrWhiteScale;
-    float pad0;
-    float pad1;
+    float dstWidth;
+    float dstHeight;
 };
 static_assert(sizeof(ColorParams) == 16);
 
@@ -19,8 +19,8 @@ SamplerState srcSampler : register(s0);
 cbuffer ColorParams : register(b0) {
     uint mode;
     float sdrWhiteScale;
-    float pad0;
-    float pad1;
+    float dstWidth;
+    float dstHeight;
 };
 
 struct VSOut {
@@ -75,7 +75,15 @@ float3 toSrgb(float3 rgb) {
 }
 
 float psY(VSOut i) : SV_Target {
-    float3 rgb = toSrgb(srcTex.Load(int3(int2(i.pos.xy), 0)).rgb);
+    uint texW, texH;
+    srcTex.GetDimensions(texW, texH);
+    float3 rgb;
+    if (texW == uint(dstWidth) && texH == uint(dstHeight)) {
+        rgb = toSrgb(srcTex.Load(int3(int2(i.pos.xy), 0)).rgb);
+    } else {
+        float2 uv = i.pos.xy / float2(dstWidth, dstHeight);
+        rgb = toSrgb(srcTex.SampleLevel(srcSampler, uv, 0).rgb);
+    }
     return saturate((16.0 + 219.0 * dot(rgb, float3(0.2126, 0.7152, 0.0722))) / 255.0);
 }
 
@@ -83,7 +91,13 @@ float2 psUV(VSOut i) : SV_Target {
     uint texW, texH;
     srcTex.GetDimensions(texW, texH);
     float3 rgb;
-    if (mode == 0u) {
+    if (texW != uint(dstWidth) || texH != uint(dstHeight)) {
+        float2 invDst = 1.0 / float2(dstWidth, dstHeight);
+        float2 base = float2(2.0, 2.0) * floor(i.pos.xy);
+        float3 rgbL = toSrgb(srcTex.SampleLevel(srcSampler, (base + float2(0.0, 1.0)) * invDst, 0).rgb);
+        float3 rgbR = toSrgb(srcTex.SampleLevel(srcSampler, (base + float2(1.0, 1.0)) * invDst, 0).rgb);
+        rgb = 0.5 * (rgbL + rgbR);
+    } else if (mode == 0u) {
         // BT.709 4:2:0 left-sited [1,2,1]/4 horizontal + [1,1]/2 vertical chroma prefilter.
         float2 inv = 1.0 / float2(texW, texH);
         float2 base = float2(2.0, 2.0) * floor(i.pos.xy);
@@ -283,7 +297,8 @@ ID3D11Texture2D* Desktop::tonemapToBgra(ID3D11Texture2D* texture, const D3D11_TE
     ID3D11ShaderResourceView* srv = resolveSourceSrv(texture, srcDesc, directSrv, nullptr);
     if (!srv) return nullptr;
     const DXGI_FORMAT viewFormat = resolveSrvFormat(srcDesc.Format);
-    const ColorParams params{resolveColorMode(viewFormat, hdr_), sdrWhiteScale_, 0.0f, 0.0f};
+    const ColorParams params{resolveColorMode(viewFormat, hdr_), sdrWhiteScale_,
+                             static_cast<float>(srcDesc.Width), static_cast<float>(srcDesc.Height)};
     context_->UpdateSubresource(colorParamsCb_.Get(), 0, nullptr, &params, 0, 0);
 
     ID3D11Buffer* cb = colorParamsCb_.Get();
@@ -361,7 +376,8 @@ bool Desktop::convertWithShader(ID3D11Texture2D* texture, std::string* err) {
     if (!srv) return false;
 
     const DXGI_FORMAT viewFormat = resolveSrvFormat(srcDesc.Format);
-    const ColorParams params{resolveColorMode(viewFormat, hdr_), sdrWhiteScale_, 0.0f, 0.0f};
+    const ColorParams params{resolveColorMode(viewFormat, hdr_), sdrWhiteScale_,
+                             static_cast<float>(width_), static_cast<float>(height_)};
     context_->UpdateSubresource(colorParamsCb_.Get(), 0, nullptr, &params, 0, 0);
 
     ID3D11Buffer* cb = colorParamsCb_.Get();

@@ -368,7 +368,8 @@ int tr_vaapi_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
     if (!enc || !frame) {
         return -1;
     }
-    if (frame->width != enc->width || frame->height != enc->height) {
+    if (frame->width == 0 || frame->height == 0 ||
+        frame->width > 16384u || frame->height > 16384u) {
         return -1;
     }
     if (frame->is_dmabuf) {

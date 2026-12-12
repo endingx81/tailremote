@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tr_host.h"
+#include "tr_capture_fit.h"
 #include "tr_audio.h"
 #include "tr_capture.h"
 #include "tr_encoder.h"
@@ -45,6 +46,10 @@ typedef struct tr_session {
     bool show_cursor;
     bool audio_enabled;
     tr_codec_t codec;
+    tr_capture_limits_t capture_limits;
+    uint32_t max_capture_width;
+    uint32_t max_capture_height;
+    int enc_fps;
 
     struct tr_host *host;
     tailrtc_t *rtc;

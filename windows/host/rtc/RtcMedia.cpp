@@ -10,6 +10,7 @@ VideoPipeline::VideoPipeline(Display display,
                              std::shared_ptr<StreamStats> stats,
                              VideoCodec codec,
                              H264Profile h264Profile,
+                             CaptureFitPolicy fitPolicy,
                              int initialBitrate,
                              PacketCallback onPacket,
                              std::function<void(RECT)> onBoundsChanged,
@@ -17,7 +18,7 @@ VideoPipeline::VideoPipeline(Display display,
                              std::function<void(bool)> onCursorEmbedded,
                              std::function<void(const char*)> onCursorShape)
     : targetBitrate_(std::max(300000, initialBitrate)) {
-    worker_ = std::jthread([this, display, stats = std::move(stats), codec, h264Profile,
+    worker_ = std::jthread([this, display, stats = std::move(stats), codec, h264Profile, fitPolicy,
                             onPacket = std::move(onPacket),
                             onBoundsChanged = std::move(onBoundsChanged),
                             onFatalStop = std::move(onFatalStop),
@@ -31,6 +32,12 @@ VideoPipeline::VideoPipeline(Display display,
         const char* lastCursorShape = "default";
         constexpr int kMaxConsecutiveErrors = 15;
         const auto epoch = std::chrono::steady_clock::now();
+
+        auto targetSizeFor = [&](const Display& d, int fps) -> PixelSize {
+            const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, d.bounds.right - d.bounds.left)));
+            const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, d.bounds.bottom - d.bounds.top)));
+            return fittedPixelSize(nativeW, nativeH, fps, fitPolicy.limits, fitPolicy.maxWidth, fitPolicy.maxHeight);
+        };
 
         auto refreshDisplay = [&]() -> bool {
             if (currentDisplay.window) return true;
@@ -86,8 +93,9 @@ VideoPipeline::VideoPipeline(Display display,
                 if (pendingSwitch) {
                     const int initFps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
                     const int initRate = std::max(300000, targetBitrate_.load(std::memory_order_relaxed));
+                    const auto targetSize = targetSizeFor(*pendingSwitch, initFps);
                     std::string switchErr;
-                    desktop = Desktop::create(*pendingSwitch, &switchErr);
+                    desktop = Desktop::create(*pendingSwitch, &switchErr, targetSize.width, targetSize.height);
                     if (desktop) {
                         encoder = desktop->texture()
                             ? selectEncoder(desktop->texture(), pendingSwitch->vendor, codec,
@@ -135,7 +143,9 @@ VideoPipeline::VideoPipeline(Display display,
                     if (onBoundsChanged) onBoundsChanged(currentDisplay.bounds);
                     switchCv_.notify_all();
                 } else {
-                    desktop = Desktop::create(currentDisplay, &iterErr);
+                    const int initFps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
+                    const auto targetSize = targetSizeFor(currentDisplay, initFps);
+                    desktop = Desktop::create(currentDisplay, &iterErr, targetSize.width, targetSize.height);
                     if (!desktop) {
                         iterFailed = true;
                     }
@@ -171,6 +181,11 @@ VideoPipeline::VideoPipeline(Display display,
                             }
                         }
                         const int fps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
+                        const auto desiredSize = targetSizeFor(currentDisplay, fps);
+                        if (desiredSize.width != desktop->width() || desiredSize.height != desktop->height()) {
+                            recreateRequested = true;
+                            break;
+                        }
                         const bool kfPending = stats->forceKeyFrame.load(std::memory_order_relaxed);
                         const auto beforeCapture = std::chrono::steady_clock::now();
                         const auto frameInterval = std::chrono::microseconds(1000000 / fps);

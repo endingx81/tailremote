@@ -50,7 +50,14 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
     if (!atomic_load(&s->connected) || atomic_load(&s->tearing_down)) return;
 
     pthread_mutex_lock(&s->media_mu);
-    if (!s->enc || s->frame_width != frame->width || s->frame_height != frame->height) {
+    int cur_fps = s->fps > 0 ? s->fps : 60;
+    uint32_t enc_w = frame->width;
+    uint32_t enc_h = frame->height;
+    tr_capture_fit_size(frame->width, frame->height, cur_fps,
+                        &s->capture_limits, s->max_capture_width, s->max_capture_height,
+                        &enc_w, &enc_h);
+
+    if (!s->enc || s->frame_width != enc_w || s->frame_height != enc_h || s->enc_fps != cur_fps) {
         if (s->enc) {
             tr_encoder_destroy(s->enc);
             s->enc = NULL;
@@ -58,9 +65,9 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         tr_encoder_cfg_t ecfg;
         memset(&ecfg, 0, sizeof(ecfg));
         ecfg.codec = s->codec;
-        ecfg.width = frame->width;
-        ecfg.height = frame->height;
-        ecfg.fps = (uint32_t)(s->fps > 0 ? s->fps : 60);
+        ecfg.width = enc_w;
+        ecfg.height = enc_h;
+        ecfg.fps = (uint32_t)cur_fps;
         ecfg.bitrate_bps = s->target_bitrate_bps > 0 ? s->target_bitrate_bps : s->max_bitrate_bps;
         ecfg.h264_profile_idc = 100; /* High profile */
         ecfg.h264_profile_iop = 0;
@@ -71,8 +78,9 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
             pthread_mutex_unlock(&s->media_mu);
             return;
         }
-        s->frame_width = frame->width;
-        s->frame_height = frame->height;
+        s->frame_width = enc_w;
+        s->frame_height = enc_h;
+        s->enc_fps = cur_fps;
         const char *bname = tr_encoder_backend_name(s->enc);
         snprintf(s->backend, sizeof(s->backend), "%s", bname ? bname : "hw");
         atomic_store(&s->force_idr, true);

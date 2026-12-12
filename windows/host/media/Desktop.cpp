@@ -353,13 +353,14 @@ bool Desktop::queryLiveOutputHdr(LUID adapterLuid, const std::wstring& deviceNam
     return currentHdr;
 }
 
-std::unique_ptr<Desktop> Desktop::create(const Display& display, std::string* err) {
+std::unique_ptr<Desktop> Desktop::create(const Display& display, std::string* err,
+                                         int targetWidth, int targetHeight) {
     std::unique_ptr<Desktop> d(new Desktop());
-    if (!d->init(display, err)) return nullptr;
+    if (!d->init(display, err, targetWidth, targetHeight)) return nullptr;
     return d;
 }
 
-bool Desktop::init(const Display& display, std::string* err) {
+bool Desktop::init(const Display& display, std::string* err, int targetWidth, int targetHeight) {
     bounds_ = display.bounds;
     displayName_ = display.name;
     monitorCapture_ = !display.window;
@@ -371,8 +372,10 @@ bool Desktop::init(const Display& display, std::string* err) {
     }
     const UINT w = static_cast<UINT>(std::max<LONG>(0, display.bounds.right - display.bounds.left));
     const UINT h = static_cast<UINT>(std::max<LONG>(0, display.bounds.bottom - display.bounds.top));
-    width_ = std::max(2, int(w) & ~1);
-    height_ = std::max(2, int(h) & ~1);
+    const int nativeW = std::max(2, int(w) & ~1);
+    const int nativeH = std::max(2, int(h) & ~1);
+    width_ = targetWidth >= 2 ? std::max(2, targetWidth & ~1) : nativeW;
+    height_ = targetHeight >= 2 ? std::max(2, targetHeight & ~1) : nativeH;
 
     ComPtr<IDXGIAdapter1> captureAdapter = display.adapter;
     DXGI_ADAPTER_DESC1 adapter{};

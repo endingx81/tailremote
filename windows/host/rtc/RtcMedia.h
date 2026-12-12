@@ -1,4 +1,5 @@
 #pragma once
+#include "media/CaptureFit.h"
 #include "media/Encoder.h"
 #include <atomic>
 #include <condition_variable>
@@ -34,6 +35,7 @@ public:
                   std::shared_ptr<StreamStats> stats,
                   VideoCodec codec,
                   H264Profile h264Profile,
+                  CaptureFitPolicy fitPolicy,
                   int initialBitrate,
                   PacketCallback onPacket,
                   std::function<void(RECT)> onBoundsChanged = {},
