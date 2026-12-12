@@ -10,17 +10,12 @@ fails on any app console error, uncaught exception, or HTTP >= 400 response.
 
 from __future__ import annotations
 
-import base64
 import functools
-import hashlib
 import http.server
 import json
 import os
 import platform
-import queue
 import shutil
-import socket
-import struct
 import subprocess
 import sys
 import tempfile
@@ -29,7 +24,12 @@ import time
 import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+
+if __package__:
+    from .e2e.smoke.cdp import CDPClient
+else:
+    from e2e.smoke.cdp import CDPClient
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -49,246 +49,6 @@ MOCK_STATUS = {
     "language": "en",
     "update": None,
 }
-
-
-# ---------------------------------------------------------------------------
-# Minimal RFC 6455 WebSocket + CDP client (stdlib, matching release_smoke.py)
-# ---------------------------------------------------------------------------
-
-class SimpleWebSocket:
-    def __init__(self, url: str, timeout: float = 15.0) -> None:
-        parsed = urllib.parse.urlparse(url)
-        if parsed.scheme != "ws":
-            raise RuntimeError(f"Unsupported WebSocket scheme: {parsed.scheme}")
-        host = parsed.hostname or "127.0.0.1"
-        port = parsed.port or 80
-        path = parsed.path or "/"
-        if parsed.query:
-            path += "?" + parsed.query
-
-        self._sock = socket.create_connection((host, port), timeout=timeout)
-        self._send_lock = threading.Lock()
-        self._closed = False
-        self._buf = bytearray()
-
-        key = base64.b64encode(os.urandom(16)).decode("ascii")
-        req = (
-            f"GET {path} HTTP/1.1\r\n"
-            f"Host: {host}:{port}\r\n"
-            f"Upgrade: websocket\r\n"
-            f"Connection: Upgrade\r\n"
-            f"Sec-WebSocket-Key: {key}\r\n"
-            f"Sec-WebSocket-Version: 13\r\n"
-            f"\r\n"
-        ).encode("ascii")
-        self._sock.sendall(req)
-
-        while b"\r\n\r\n" not in self._buf:
-            chunk = self._sock.recv(4096)
-            if not chunk:
-                raise RuntimeError("Connection closed during WebSocket handshake")
-            self._buf.extend(chunk)
-
-        header_end = self._buf.index(b"\r\n\r\n")
-        header_bytes = bytes(self._buf[:header_end])
-        del self._buf[: header_end + 4]
-
-        lines = header_bytes.decode("iso-8859-1").split("\r\n")
-        if not lines or "101" not in lines[0]:
-            raise RuntimeError(f"WebSocket handshake failed: {lines[0] if lines else 'empty'}")
-
-        expected = base64.b64encode(
-            hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
-        ).decode("ascii")
-        headers = {}
-        for line in lines[1:]:
-            if ":" in line:
-                k, v = line.split(":", 1)
-                headers[k.strip().lower()] = v.strip()
-        if headers.get("sec-websocket-accept") != expected:
-            raise RuntimeError("Invalid Sec-WebSocket-Accept in WebSocket handshake")
-        self._sock.settimeout(None)
-
-    def _recv_exact(self, n: int) -> bytes:
-        while len(self._buf) < n:
-            chunk = self._sock.recv(max(4096, n - len(self._buf)))
-            if not chunk:
-                raise EOFError("WebSocket closed")
-            self._buf.extend(chunk)
-        out = bytes(self._buf[:n])
-        del self._buf[:n]
-        return out
-
-    def _send_frame(self, opcode: int, payload: bytes) -> None:
-        mask = os.urandom(4)
-        length = len(payload)
-        header = bytearray([0x80 | (opcode & 0x0F)])
-        if length < 126:
-            header.append(0x80 | length)
-        elif length < 65536:
-            header.append(0x80 | 126)
-            header.extend(struct.pack("!H", length))
-        else:
-            header.append(0x80 | 127)
-            header.extend(struct.pack("!Q", length))
-        header.extend(mask)
-        masked = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
-        with self._send_lock:
-            if self._closed:
-                raise RuntimeError("WebSocket is closed")
-            self._sock.sendall(bytes(header) + masked)
-
-    def send_text(self, text: str) -> None:
-        self._send_frame(0x1, text.encode("utf-8"))
-
-    def recv_text(self) -> str:
-        fragments: list[bytes] = []
-        while True:
-            b1, b2 = self._recv_exact(2)
-            fin = (b1 & 0x80) != 0
-            opcode = b1 & 0x0F
-            masked = (b2 & 0x80) != 0
-            length = b2 & 0x7F
-            if length == 126:
-                (length,) = struct.unpack("!H", self._recv_exact(2))
-            elif length == 127:
-                (length,) = struct.unpack("!Q", self._recv_exact(8))
-            mask = self._recv_exact(4) if masked else b""
-            payload = self._recv_exact(length)
-            if masked:
-                payload = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
-
-            if opcode == 0x8:
-                raise EOFError("WebSocket close frame received")
-            if opcode == 0x9:
-                try:
-                    self._send_frame(0xA, payload)
-                except Exception:
-                    pass
-                continue
-            if opcode == 0xA:
-                continue
-            if opcode in (0x0, 0x1, 0x2):
-                fragments.append(payload)
-                if fin:
-                    return b"".join(fragments).decode("utf-8")
-
-    def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        try:
-            self._sock.shutdown(socket.SHUT_RDWR)
-        except Exception:
-            pass
-        try:
-            self._sock.close()
-        except Exception:
-            pass
-
-
-class CDPClient:
-    def __init__(self, ws_url: str) -> None:
-        self._ws = SimpleWebSocket(ws_url)
-        self._lock = threading.Lock()
-        self._next_id = 0
-        self._pending: dict[int, queue.Queue[dict[str, Any]]] = {}
-        self._listeners: list[Callable[[str, dict[str, Any]], None]] = []
-        self._closed = False
-        self._reader = threading.Thread(target=self._read_loop, daemon=True)
-        self._reader.start()
-
-    def on_event(self, callback: Callable[[str, dict[str, Any]], None]) -> None:
-        with self._lock:
-            self._listeners.append(callback)
-
-    def _read_loop(self) -> None:
-        try:
-            while not self._closed:
-                msg = json.loads(self._ws.recv_text())
-                if "id" in msg:
-                    with self._lock:
-                        q = self._pending.pop(msg["id"], None)
-                    if q is not None:
-                        q.put(msg)
-                elif "method" in msg:
-                    method = msg["method"]
-                    params = msg.get("params") or {}
-                    with self._lock:
-                        listeners = list(self._listeners)
-                    for cb in listeners:
-                        try:
-                            cb(method, params)
-                        except Exception:
-                            pass
-        except Exception:
-            pass
-        finally:
-            self._closed = True
-            with self._lock:
-                pending = list(self._pending.values())
-                self._pending.clear()
-            for q in pending:
-                q.put({"error": {"message": "CDP connection closed"}})
-
-    def call(
-        self,
-        method: str,
-        params: dict[str, Any] | None = None,
-        session_id: str | None = None,
-        timeout: float = 15.0,
-    ) -> dict[str, Any]:
-        with self._lock:
-            if self._closed:
-                raise RuntimeError("CDP connection closed")
-            self._next_id += 1
-            req_id = self._next_id
-            q: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=1)
-            self._pending[req_id] = q
-
-        payload: dict[str, Any] = {"id": req_id, "method": method, "params": params or {}}
-        if session_id:
-            payload["sessionId"] = session_id
-        self._ws.send_text(json.dumps(payload))
-
-        try:
-            resp = q.get(timeout=timeout)
-        except queue.Empty as exc:
-            with self._lock:
-                self._pending.pop(req_id, None)
-            raise TimeoutError(f"CDP call timed out: {method}") from exc
-
-        if "error" in resp:
-            raise RuntimeError(f"CDP {method} failed: {resp['error'].get('message', resp['error'])}")
-        return resp.get("result") or {}
-
-    def evaluate(
-        self,
-        expression: str,
-        session_id: str,
-        *,
-        await_promise: bool = True,
-        timeout: float = 15.0,
-    ) -> Any:
-        res = self.call(
-            "Runtime.evaluate",
-            {
-                "expression": expression,
-                "returnByValue": True,
-                "awaitPromise": await_promise,
-            },
-            session_id=session_id,
-            timeout=timeout,
-        )
-        if "exceptionDetails" in res:
-            details = res["exceptionDetails"]
-            desc = (details.get("exception") or {}).get("description") or details.get("text") or str(details)
-            raise RuntimeError(f"JS evaluation error: {desc}")
-        return (res.get("result") or {}).get("value")
-
-    def close(self) -> None:
-        self._closed = True
-        self._ws.close()
 
 
 # ---------------------------------------------------------------------------
@@ -513,7 +273,7 @@ def main() -> int:
         cdp: CDPClient | None = None
         try:
             proc, ws_url = launch_chrome(chrome_path, profile_dir)
-            cdp = CDPClient(ws_url)
+            cdp = CDPClient(ws_url, timeout=15.0, handshake_timeout=15.0)
             diag = Diagnostics()
             cdp.on_event(diag.handle_event)
 
