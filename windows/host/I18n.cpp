@@ -31,7 +31,7 @@ using Table = std::array<const char*, static_cast<size_t>(Key::Count)>;
 constexpr Table kEn = {
     "TailRemote",
     "Open TailRemote",
-    "Check for Updates…",
+    "Update Available (v{version})…",
     "Quit",
     "Starting…",
     "Offline",
@@ -135,7 +135,7 @@ constexpr Table kEn = {
 constexpr Table kZhHans = {
     "TailRemote",
     "打开 TailRemote",
-    "检查更新…",
+    "发现新版本 (v{version})…",
     "退出",
     "正在启动…",
     "离线",
@@ -224,7 +224,7 @@ constexpr Table kZhHans = {
 constexpr Table kZhHant = {
     "TailRemote",
     "開啟 TailRemote",
-    "檢查更新…",
+    "有新版本可用 (v{version})…",
     "結束",
     "正在啟動…",
     "離線",
@@ -313,7 +313,7 @@ constexpr Table kZhHant = {
 constexpr Table kJa = {
     "TailRemote",
     "TailRemote を開く",
-    "アップデートを確認…",
+    "アップデートあり (v{version})…",
     "終了",
     "起動中…",
     "オフライン",
@@ -402,7 +402,7 @@ constexpr Table kJa = {
 constexpr Table kKo = {
     "TailRemote",
     "TailRemote 열기",
-    "업데이트 확인…",
+    "업데이트 가능 (v{version})…",
     "종료",
     "시작 중…",
     "오프라인",
@@ -491,7 +491,7 @@ constexpr Table kKo = {
 constexpr Table kDe = {
     "TailRemote",
     "TailRemote öffnen",
-    "Nach Updates suchen…",
+    "Update verfügbar (v{version})…",
     "Beenden",
     "Startet…",
     "Offline",
@@ -580,7 +580,7 @@ constexpr Table kDe = {
 constexpr Table kFr = {
     "TailRemote",
     "Ouvrir TailRemote",
-    "Rechercher des mises à jour…",
+    "Mise à jour disponible (v{version})…",
     "Quitter",
     "Démarrage…",
     "Hors ligne",
@@ -669,7 +669,7 @@ constexpr Table kFr = {
 constexpr Table kEs = {
     "TailRemote",
     "Abrir TailRemote",
-    "Buscar actualizaciones…",
+    "Actualización disponible (v{version})…",
     "Salir",
     "Iniciando…",
     "Sin conexión",
@@ -758,7 +758,7 @@ constexpr Table kEs = {
 constexpr Table kPt = {
     "TailRemote",
     "Abrir TailRemote",
-    "Verificar atualizações…",
+    "Atualização disponível (v{version})…",
     "Sair",
     "Iniciando…",
     "Offline",
