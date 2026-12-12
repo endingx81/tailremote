@@ -66,6 +66,7 @@ target_compile_options(tailopus PRIVATE
 
 add_library(tailhttp STATIC
   src/tailhttp.c
+  src/tailhttp_response.c
 )
 target_include_directories(tailhttp PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
