@@ -14,10 +14,11 @@ function createStageHarness(extraOpts = {}) {
     for (const fn of map.get(type) ?? []) fn(event);
   };
 
+  const windowListeners = new Map();
   globalThis.window = {
     innerWidth: 1280,
     innerHeight: 720,
-    addEventListener() {},
+    addEventListener: (type, fn) => add(windowListeners, type, fn),
     removeEventListener() {},
   };
   globalThis.document = {
@@ -83,7 +84,15 @@ function createStageHarness(extraOpts = {}) {
     return { prevented };
   }
 
-  return { sent, input, dispatchKey };
+  function dispatchPaste() {
+    globalThis.document.activeElement = stage;
+    emit(windowListeners, 'paste', {
+      preventDefault() {},
+      clipboardData: { files: [], items: [], getData: () => '' },
+    });
+  }
+
+  return { sent, input, dispatchKey, dispatchPaste };
 }
 
 test('hardwareKey forwards Chromium dead keys (keyCode 229, key === "Dead")', () => {
@@ -287,12 +296,13 @@ test('mouse dock button hold-and-slide enforces 3px deadzone and drags smoothly'
 test('hardwareKey triggers clipboard sync for Ctrl+Shift+C/V and ignores Meta+Shift+C/V', async () => {
   let pasteCount = 0;
   let copyCount = 0;
-  const { dispatchKey } = createStageHarness({
+  const { dispatchKey, dispatchPaste } = createStageHarness({
     onBeforePaste: async () => { pasteCount++; },
     onRemoteClipboardAction: async () => { copyCount++; },
   });
 
   dispatchKey('keydown', { code: 'KeyV', ctrlKey: true, shiftKey: true });
+  dispatchPaste();
   dispatchKey('keydown', { code: 'KeyC', ctrlKey: true, shiftKey: true });
   dispatchKey('keydown', { code: 'KeyX', ctrlKey: true, shiftKey: true });
   dispatchKey('keydown', { code: 'KeyV', metaKey: true, shiftKey: true });
@@ -300,9 +310,10 @@ test('hardwareKey triggers clipboard sync for Ctrl+Shift+C/V and ignores Meta+Sh
   dispatchKey('keydown', { code: 'KeyV', ctrlKey: true, altKey: true });
   dispatchKey('keydown', { code: 'KeyC', ctrlKey: true, altKey: true });
   dispatchKey('keydown', { code: 'KeyV', metaKey: true });
+  dispatchPaste();
   dispatchKey('keydown', { code: 'KeyC', metaKey: true });
 
-  await new Promise((resolve) => setTimeout(resolve, 120));
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(pasteCount, 2);
   assert.equal(copyCount, 3);
 });
@@ -339,7 +350,7 @@ test('releaseAll cancels pending paced moves, wheels, and settle timers on input
   channel.bufferedAmount = 0;
   channel.onbufferedamountlow?.();
   mouseChannel.onbufferedamountlow?.();
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  await new Promise((resolve) => setTimeout(resolve, 20));
 
   assert.equal(unrelFrames.length, 1);
   assert.equal(relFrames.length, 1);
@@ -380,7 +391,7 @@ test('releaseAll cancels pending sender timers through production wrapper callba
   channel.bufferedAmount = 0;
   channel.onbufferedamountlow?.();
   mouseChannel.onbufferedamountlow?.();
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  await new Promise((resolve) => setTimeout(resolve, 20));
 
   assert.equal(unrelFrames.length, 1);
   assert.equal(relFrames.length, 1);
