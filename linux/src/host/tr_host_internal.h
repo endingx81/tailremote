@@ -4,12 +4,12 @@
 #include "tr_audio.h"
 #include "tr_capture.h"
 #include "tr_encoder.h"
-#include "tailhttp.h"
+#include "tailhttp/tailhttp.h"
 #include "tr_input.h"
 #include "tr_json.h"
 #include "tr_omarchy.h"
 #include "tr_tailscale.h"
-#include "tr_transfer.h"
+#include "transfer/tr_transfer.h"
 #include "tailrtc.h"
 
 #include <limits.h>

@@ -1,4 +1,4 @@
-#include "tr_wol.h"
+#include "wol/tr_wol.h"
 #include "tr_settings.h"
 
 #include <stdio.h>

@@ -4,7 +4,7 @@
 #include "tr_panel.h"
 #include "tr_settings.h"
 #include "tr_tailscale.h"
-#include "tr_wol.h"
+#include "wol/tr_wol.h"
 
 #ifndef TAILREMOTE_VERSION
 #define TAILREMOTE_VERSION "2.0.0"

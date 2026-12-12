@@ -1,6 +1,6 @@
 #include "tr_host_internal.h"
 #include "tr_settings.h"
-#include "tr_wol.h"
+#include "wol/tr_wol.h"
 
 #include <fcntl.h>
 #include <math.h>

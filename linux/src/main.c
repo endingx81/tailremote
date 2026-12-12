@@ -1,9 +1,9 @@
 #include "tr_capture.h"
 #include "tr_encoder.h"
-#include "tr_host.h"
+#include "host/tr_host.h"
 #include "tr_json.h"
 #include "tr_omarchy.h"
-#include "tr_panel.h"
+#include "panel/tr_panel.h"
 #include "tr_tailscale.h"
 
 #include <arpa/inet.h>
