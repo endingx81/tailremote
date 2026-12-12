@@ -129,6 +129,8 @@ add_library(host STATIC
   host/Peer.cpp
   host/Service.cpp
   host/Cli.cpp
+  host/CliStatus.cpp
+  host/CliService.cpp
   host/Transfer.cpp
   host/TransferClipboard.cpp
   host/DirectNetwork.cpp
