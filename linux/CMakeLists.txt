@@ -104,6 +104,14 @@ set(TR_LINUX_SOURCES
   src/tr_drop_target_hypr.c
   src/tr_audio_pipewire.c
   src/tr_omarchy.c
+  src/tr_panel_state.c
+  src/tr_panel_peers.c
+  src/tr_panel_runtime.c
+  src/tr_panel_layout.c
+  src/tr_panel_draw.c
+  src/tr_panel_render.c
+  src/tr_panel_actions.c
+  src/tr_panel_events.c
   src/tr_panel_wayland.c
   "${CMAKE_CURRENT_SOURCE_DIR}/../windows/panel/MiniQr.c"
   src/main.c
