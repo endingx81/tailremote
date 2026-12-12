@@ -223,6 +223,25 @@ if(BUILD_TESTING)
     pthread
   )
 
+  add_executable(test_tailhttp_guards
+    tests/test_tailhttp_guards.c
+    src/tr_json.c
+  )
+  target_include_directories(test_tailhttp_guards PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${TR_SHARED_DIR}"
+  )
+  target_compile_definitions(test_tailhttp_guards PRIVATE _GNU_SOURCE)
+  target_compile_options(test_tailhttp_guards PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_tailhttp_guards PRIVATE
+    tailhttp
+    pthread
+  )
+  add_test(NAME test_tailhttp_guards COMMAND test_tailhttp_guards)
+
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
     add_test(
