@@ -114,7 +114,30 @@ if(MSVC)
   endforeach()
 endif()
 
-add_library(host STATIC host/DisplayModes.cpp host/DropTargetProbe.cpp host/Host.cpp host/HostRoutes.cpp host/HostSessionRoutes.cpp host/TailHTTP.cpp host/Tailnet.cpp host/SettingsStore.cpp host/HttpClient.cpp host/Preferences.cpp host/Peer.cpp host/Service.cpp host/Cli.cpp host/Transfer.cpp host/DirectNetwork.cpp host/Firewall.cpp host/WakeOnLAN.cpp host/I18n.cpp host/Updater.cpp host/UpdaterApply.cpp host/VirtualDisplay.cpp)
+add_library(host STATIC
+  host/DisplayModes.cpp
+  host/DropTargetProbe.cpp
+  host/Host.cpp
+  host/HostAuth.cpp
+  host/HostRoutes.cpp
+  host/HostSessionRoutes.cpp
+  host/TailHTTP.cpp
+  host/Tailnet.cpp
+  host/SettingsStore.cpp
+  host/HttpClient.cpp
+  host/Preferences.cpp
+  host/Peer.cpp
+  host/Service.cpp
+  host/Cli.cpp
+  host/Transfer.cpp
+  host/DirectNetwork.cpp
+  host/Firewall.cpp
+  host/WakeOnLAN.cpp
+  host/I18n.cpp
+  host/Updater.cpp
+  host/UpdaterApply.cpp
+  host/VirtualDisplay.cpp
+)
 target_link_libraries(host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi newdev windowscodecs powrprof)
 
 add_executable(TailRemote WIN32 host/Main.cpp Packaging/Icon.rc panel/Panel.cpp panel/PanelLayout.cpp panel/PanelDraw.cpp panel/PanelActions.cpp panel/PanelRender.cpp panel/PanelDialogs.cpp panel/PanelPopupMenu.cpp panel/PanelUia.cpp panel/MiniQr.c panel/app.manifest installer/Installer.cpp installer/InstallerCore.cpp installer/LzmaBcj.c)
