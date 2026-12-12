@@ -117,7 +117,7 @@ void Session::onTargetBitrateCb(void* ud, uint32_t bps) {
     const int clamped = std::clamp(static_cast<int>(bps), 300000, cap);
     const int prev = self->lastTargetBitrate_.exchange(clamped, std::memory_order_relaxed);
     const int effectivePrev = std::min(prev, cap);
-    if (effectivePrev > 0 && static_cast<int64_t>(clamped) * 100 <= static_cast<int64_t>(effectivePrev) * 95) {
+    if (tr_pacer_bitrate_dropped(effectivePrev, clamped)) {
         http::globalTransferPacer().noteCongestion();
     }
     std::lock_guard lock(self->videoMutex_);

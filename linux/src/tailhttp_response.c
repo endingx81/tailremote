@@ -1,5 +1,6 @@
 #include "tailhttp_internal.h"
 #include "tr_json.h"
+#include "../../shared/transfer_pacer.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -14,32 +15,15 @@
 #include <time.h>
 #include <unistd.h>
 
-#define TAILHTTP_PACER_INITIAL_YIELD_CAP_BPS (2ULL * 1024ULL * 1024ULL)
-#define TAILHTTP_PACER_MIN_YIELD_CAP_BPS     (512ULL * 1024ULL)
-#define TAILHTTP_PACER_MAX_YIELD_CAP_BPS     (32ULL * 1024ULL * 1024ULL)
-#define TAILHTTP_PACER_DECREASE_COOLDOWN_NS  500000000ULL
-#define TAILHTTP_PACER_RECOVERY_DELAY_NS     2000000000ULL
-#define TAILHTTP_PACER_RECOVERY_STEP_NS      1000000000ULL
-#define TAILHTTP_PACER_MAX_BURST_NS          20000000ULL
-#define TAILHTTP_PACER_MAX_SINGLE_WAIT_NS    250000000ULL
-#define TAILHTTP_PACER_ABORT_SLICE_NS        50000000ULL
-
 typedef struct {
     pthread_mutex_t mu;
     _Atomic uint64_t cap_bps;
     int active_sessions;
-    uint64_t last_congestion_ns;
-    uint64_t last_adjust_ns;
-    uint64_t next_allowed_ns;
+    tr_pacer_clock_t clock;
 } tailhttp_pacer_t;
 
 static tailhttp_pacer_t g_pacer = {
     .mu = PTHREAD_MUTEX_INITIALIZER,
-    .cap_bps = 0,
-    .active_sessions = 0,
-    .last_congestion_ns = 0,
-    .last_adjust_ns = 0,
-    .next_allowed_ns = 0,
 };
 
 static uint64_t pacer_monotonic_ns(void) {
@@ -65,9 +49,7 @@ void tailhttp_pacer_session_ended(void) {
     }
     if (g_pacer.active_sessions == 0) {
         atomic_store_explicit(&g_pacer.cap_bps, 0, memory_order_release);
-        g_pacer.last_congestion_ns = 0;
-        g_pacer.last_adjust_ns = 0;
-        g_pacer.next_allowed_ns = 0;
+        g_pacer.clock = (tr_pacer_clock_t){0};
     }
     pthread_mutex_unlock(&g_pacer.mu);
 }
@@ -79,20 +61,9 @@ void tailhttp_pacer_note_congestion(void) {
         pthread_mutex_unlock(&g_pacer.mu);
         return;
     }
-    g_pacer.last_congestion_ns = now;
-    uint64_t cap = atomic_load_explicit(&g_pacer.cap_bps, memory_order_relaxed);
-    if (cap == 0) {
-        atomic_store_explicit(&g_pacer.cap_bps, TAILHTTP_PACER_INITIAL_YIELD_CAP_BPS, memory_order_release);
-        g_pacer.last_adjust_ns = now;
-    } else if (now >= g_pacer.last_adjust_ns &&
-               (now - g_pacer.last_adjust_ns) >= TAILHTTP_PACER_DECREASE_COOLDOWN_NS) {
-        uint64_t next_cap = cap / 2ULL;
-        if (next_cap < TAILHTTP_PACER_MIN_YIELD_CAP_BPS) {
-            next_cap = TAILHTTP_PACER_MIN_YIELD_CAP_BPS;
-        }
-        atomic_store_explicit(&g_pacer.cap_bps, next_cap, memory_order_release);
-        g_pacer.last_adjust_ns = now;
-    }
+    const uint64_t cap = atomic_load_explicit(&g_pacer.cap_bps, memory_order_relaxed);
+    const uint64_t next = tr_pacer_congest(&g_pacer.clock, cap, now);
+    if (next != cap) atomic_store_explicit(&g_pacer.cap_bps, next, memory_order_release);
     pthread_mutex_unlock(&g_pacer.mu);
 }
 
@@ -102,41 +73,12 @@ static uint64_t pacer_reserve_deadline_ns(size_t bytes) {
     }
     uint64_t now = pacer_monotonic_ns();
     pthread_mutex_lock(&g_pacer.mu);
-    uint64_t cap = atomic_load_explicit(&g_pacer.cap_bps, memory_order_relaxed);
-    if (cap == 0 || g_pacer.active_sessions <= 0) {
-        pthread_mutex_unlock(&g_pacer.mu);
-        return 0;
-    }
-    uint64_t recovery_start = g_pacer.last_congestion_ns + TAILHTTP_PACER_RECOVERY_DELAY_NS;
-    if (now >= recovery_start) {
-        uint64_t rbase = recovery_start - TAILHTTP_PACER_RECOVERY_STEP_NS;
-        uint64_t base = g_pacer.last_adjust_ns > rbase ? g_pacer.last_adjust_ns : rbase;
-        if (now >= base) {
-            uint64_t steps = (now - base) / TAILHTTP_PACER_RECOVERY_STEP_NS;
-            if (steps > 0) {
-                for (uint64_t i = 0; i < steps; ++i) {
-                    cap += cap / 2ULL;
-                    if (cap >= TAILHTTP_PACER_MAX_YIELD_CAP_BPS) {
-                        atomic_store_explicit(&g_pacer.cap_bps, 0, memory_order_release);
-                        g_pacer.next_allowed_ns = 0;
-                        pthread_mutex_unlock(&g_pacer.mu);
-                        return 0;
-                    }
-                }
-                atomic_store_explicit(&g_pacer.cap_bps, cap, memory_order_release);
-                g_pacer.last_adjust_ns = base + steps * TAILHTTP_PACER_RECOVERY_STEP_NS;
-            }
-        }
-    }
-    uint64_t slot_ns = ((uint64_t)bytes > (UINT64_MAX / 1000000000ULL))
-                           ? TAILHTTP_PACER_MAX_SINGLE_WAIT_NS
-                           : (((uint64_t)bytes * 1000000000ULL) / cap);
-    uint64_t floor_ns = now > TAILHTTP_PACER_MAX_BURST_NS ? (now - TAILHTTP_PACER_MAX_BURST_NS) : 0;
-    uint64_t base_ns = floor_ns > g_pacer.next_allowed_ns ? floor_ns : g_pacer.next_allowed_ns;
-    uint64_t next_ns = base_ns + slot_ns;
-    g_pacer.next_allowed_ns = next_ns;
+    const uint64_t cap = atomic_load_explicit(&g_pacer.cap_bps, memory_order_relaxed);
+    uint64_t next = cap;
+    const uint64_t deadline = tr_pacer_reserve(&g_pacer.clock, &next, now, bytes);
+    if (next != cap) atomic_store_explicit(&g_pacer.cap_bps, next, memory_order_release);
     pthread_mutex_unlock(&g_pacer.mu);
-    return next_ns > now ? next_ns : 0ULL;
+    return deadline;
 }
 
 void tailhttp_pacer_pace(tailhttp_conn_t *conn, size_t bytes, bool check_rdhup) {
@@ -144,7 +86,7 @@ void tailhttp_pacer_pace(tailhttp_conn_t *conn, size_t bytes, bool check_rdhup) 
     if (target == 0) return;
     tailhttp_server_t *srv = conn ? conn->srv : NULL;
     int fd = conn ? conn->fd : -1;
-    uint64_t slice_ns = (srv || fd >= 0) ? TAILHTTP_PACER_ABORT_SLICE_NS : TAILHTTP_PACER_MAX_SINGLE_WAIT_NS;
+    uint64_t slice_ns = (srv || fd >= 0) ? TR_PACER_ABORT_SLICE_NS : TR_PACER_MAX_WAIT_NS;
     for (;;) {
         if (srv && !atomic_load_explicit(&srv->running, memory_order_relaxed)) {
             return;
@@ -155,7 +97,7 @@ void tailhttp_pacer_pace(tailhttp_conn_t *conn, size_t bytes, bool check_rdhup) 
         }
         uint64_t rem = target - now;
         uint64_t wait_ns = rem < slice_ns ? rem : slice_ns;
-        if (wait_ns < 1000000ULL) {
+        if (wait_ns < TR_PACER_MIN_WAIT_NS) {
             return;
         }
         if (fd >= 0) {

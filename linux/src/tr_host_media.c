@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "../../shared/transfer_pacer.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -158,7 +159,6 @@ static void on_rtc_request_keyframe(void *userdata) {
 static void on_rtc_target_bitrate(void *userdata, uint32_t bitrate_bps) {
     tr_session_t *s = (tr_session_t *)userdata;
     if (!s) return;
-    bool congested = false;
     pthread_mutex_lock(&s->media_mu);
     uint32_t cap = s->max_bitrate_bps > 0 ? s->max_bitrate_bps : bitrate_bps;
     uint32_t clamped = bitrate_bps < 300000u ? 300000u : bitrate_bps;
@@ -166,9 +166,7 @@ static void on_rtc_target_bitrate(void *userdata, uint32_t bitrate_bps) {
         clamped = cap;
     }
     uint32_t effective_prev = (cap > 0 && s->target_bitrate_bps > cap) ? cap : s->target_bitrate_bps;
-    if (effective_prev > 0 && (uint64_t)clamped * 100ULL <= (uint64_t)effective_prev * 95ULL) {
-        congested = true;
-    }
+    const bool congested = tr_pacer_bitrate_dropped(effective_prev, clamped);
     s->target_bitrate_bps = clamped;
     if (s->enc) {
         tr_encoder_set_bitrate(s->enc, clamped);
