@@ -513,7 +513,9 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     isSoftKeyboardOpen,
     getAnchorClientY() {
       const { frame } = zoom;
-      return frame ? frame.top + state.pos.y * frame.height : null;
+      if (!frame) return null;
+      const anchorY = lastClick.button >= 0 ? lastClick.y : state.pos.y;
+      return frame.top + anchorY * frame.height;
     },
     keyTap,
     keyCombo(modCode, keyCode) {

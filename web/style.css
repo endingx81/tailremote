@@ -611,8 +611,7 @@ body.view-mode {
   transform: rotate(0deg);
 }
 #toolbar #pinBarButton[aria-pressed='true'],
-#toolbar #mouseButton[aria-pressed='true'],
-#toolbar #keyboardButton[aria-pressed='true'] {
+#toolbar #mouseButton[aria-pressed='true'] {
   background: rgba(59, 130, 246, 0.28);
   color: #93c5fd;
 }
@@ -1053,7 +1052,8 @@ body.view-mode {
   left: 50%;
   bottom: 0;
   transform-origin: center bottom;
-  transform: translateX(-50%) scale(var(--dock-scale));
+  transform: translate3d(-50%, 0, 0) scale(var(--dock-scale));
+  opacity: 1;
   width: 178px;
   height: calc(100px + env(safe-area-inset-bottom));
   display: grid;
@@ -1066,6 +1066,21 @@ body.view-mode {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  will-change: transform, opacity;
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+#mouseDock.dock-hidden {
+  opacity: 0;
+  transform: translate3d(-50%, 26px, 0) scale(calc(var(--dock-scale) * 0.9));
+  pointer-events: none;
+  transition:
+    transform 0.22s cubic-bezier(0.32, 0, 0.2, 1),
+    opacity 0.16s ease;
+}
+#mouseDock.dock-hidden * {
+  pointer-events: none;
 }
 #mouseDock::before {
   content: '';
@@ -1089,9 +1104,10 @@ body.view-mode {
 }
 #dockKeyboard {
   --dock-kb-offset: 101px;
+  --dock-kb-x: var(--dock-kb-offset);
   position: absolute;
   z-index: 2;
-  left: calc(50% + var(--dock-kb-offset));
+  left: 50%;
   bottom: calc(max(12px, env(safe-area-inset-bottom)) + 16px);
   width: 46px;
   height: 46px;
@@ -1110,13 +1126,24 @@ body.view-mode {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  opacity: 1;
+  transform: translate3d(var(--dock-kb-x), 0, 0) scale(1);
+  will-change: transform, opacity;
   transition:
-    opacity 0.16s ease,
-    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 0.18s ease,
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+#dockKeyboard.dock-solo {
+  --dock-kb-x: -23px;
+}
+#dockKeyboard.dock-hidden {
+  opacity: 0;
+  transform: translate3d(var(--dock-kb-x), 18px, 0) scale(0.86);
+  pointer-events: none;
 }
 #viewer:has(#mouseDock.dragging) #dockKeyboard {
   opacity: 0;
-  transform: scale(0.86);
+  transform: translate3d(var(--dock-kb-x), 0, 0) scale(0.86);
   pointer-events: none;
 }
 @media (min-width: 390px) {
@@ -1143,7 +1170,7 @@ body.view-mode {
   height: 20px;
 }
 #dockKeyboard:active {
-  transform: scale(0.94);
+  transform: translate3d(var(--dock-kb-x), 0, 0) scale(0.94);
   background: rgba(59, 130, 246, 0.36);
   border-color: rgba(96, 165, 250, 0.65);
 }
@@ -1930,7 +1957,7 @@ body.touch-mode #toolbar .divider {
 body.touch-mode #toolbar .touch-only:not([hidden]) {
   display: inline-flex;
 }
-body.touch-mode #viewer:has(#mouseDock:not([hidden])) #transferStack {
+body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transferStack {
   left: 50%;
   right: auto;
   align-items: center;
