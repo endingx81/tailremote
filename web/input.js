@@ -383,10 +383,11 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   );
 
   function hardwareKey(event) {
+    // #stage is a non-editable physical scan-code surface; forward valid event.code
+    // even when a local OS IME marks keydown as Process/229/isComposing (local IME
+    // text composition belongs to the separate #softKeyboard textarea).
     if (!event.code || event.code === 'Unidentified') return;
     const down = event.type === 'keydown';
-    const imeBlocked = event.isComposing || (event.keyCode === 229 && event.key !== 'Dead');
-    if (imeBlocked && (down || (!held.has(event.code) && !wireHeld.has(event.code)))) return;
     if (down && !event.repeat && onBeforePaste && event.code === 'KeyV' &&
         ((event.metaKey && !event.shiftKey) || event.ctrlKey) && !event.altKey) {
       const mods = eventModifiers(event);
