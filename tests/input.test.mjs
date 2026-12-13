@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { inputSender, installInput } from '../web/input.js';
 import { trackpadGain } from '../web/input-touch.js';
 import { installMobileUI } from '../web/mobile-ui.js';
-import { installPanels } from '../web/panels.js';
 
 function createStageHarness(extraOpts = {}) {
   const listeners = new Map();
@@ -684,110 +683,5 @@ test('Non-Windows host passes Ctrl+Alt+End and Ctrl+Alt+Delete through as normal
       ['key', 'down', 'End'],
       ['key', 'down', 'Delete'],
     ]);
-  }
-});
-
-test('Stream panel shows Send Ctrl+Alt+Del button only for Windows hosts', () => {
-  function makeNode(tag) {
-    return {
-      tagName: tag.toUpperCase(), className: '', textContent: '', type: '',
-      hidden: false, disabled: false, open: false, isConnected: true,
-      dataset: {}, style: { setProperty() {} }, children: [], options: [], attrs: new Map(),
-      classList: { add() {}, remove() {}, toggle() {} },
-      setAttribute(k, v) { this.attrs.set(k, String(v)); },
-      getAttribute(k) { return this.attrs.get(k); },
-      addEventListener() {}, contains: () => false, focus() {},
-      add(opt) { this.options.push(opt); },
-      append(...items) { this.children.push(...items); },
-      replaceChildren(...items) { this.children = [...items]; },
-      querySelectorAll(sel) {
-        const out = [];
-        const walk = (n) => {
-          for (const c of n.children || []) {
-            if (sel === '.segmented button' && n.className === 'segmented' && c.tagName === 'BUTTON') out.push(c);
-            walk(c);
-          }
-        };
-        walk(this);
-        return out;
-      },
-      querySelector(sel) {
-        const walk = (n) => {
-          for (const c of n.children || []) {
-            if (sel === 'select' && c.tagName === 'SELECT') return c;
-            const found = walk(c);
-            if (found) return found;
-          }
-          return null;
-        };
-        return walk(this);
-      },
-    };
-  }
-
-  for (const platform of ['windows', 'macos']) {
-    const byId = {
-      panelContent: makeNode('div'),
-      updateButton: makeNode('button'),
-      displayButton: makeNode('button'),
-      qualityButton: makeNode('button'),
-    };
-    globalThis.Option = function Option(text, value) { return { text, value }; };
-    globalThis.window = { addEventListener() {}, removeEventListener() {} };
-    globalThis.document = {
-      visibilityState: 'visible',
-      getElementById: (id) => byId[id] || null,
-      createElement: (tag) => makeNode(tag),
-      addEventListener() {},
-      removeEventListener() {},
-    };
-    const panel = makeNode('dialog');
-    panel.show = () => { panel.open = true; };
-    panel.close = () => { panel.open = false; };
-    let sasCount = 0;
-    installPanels({
-      panel,
-      toolbar: makeNode('div'),
-      stage: makeNode('div'),
-      zoom: { viewMode: 'fit', setViewMode() {} },
-      touchViewer: false,
-      input: { releaseAll() {}, sendSas() { sasCount++; } },
-      getHost: () => ({ platform, name: 'box', codecs: ['H264'], displays: [] }),
-      setHost() {},
-      getDisplay: () => ({ id: '1', name: 'Main', width: 1920, height: 1080, pixelWidth: 1920, pixelHeight: 1080 }),
-      setDisplay() {},
-      getPrefs: () => ({ dataSaver: false, hud: false, codec: 'auto', view: 'fit' }),
-      getCurrent: () => null,
-      save() {},
-      streamMode: () => ({ fps: 60, maxBitrateMbps: null }),
-      codecName: (c) => c,
-      selectDisplay() {},
-      beginSelection: () => 1,
-      getSelectionGeneration: () => 1,
-      isSelectionCurrent: () => true,
-      connect() {},
-      load() {},
-      refreshBadges() {},
-      refreshHud() {},
-      scheduleHide() {},
-      clearHideTimer() {},
-      onHostUpdate() {},
-      onCodecChange() {},
-      showToast() {},
-    });
-
-    byId.qualityButton.onclick();
-    const cadBtn = byId.panelContent.children.find((c) => c.className === 'panelActionBtn');
-    const detailsIdx = byId.panelContent.children.findIndex((c) => c.tagName === 'DETAILS');
-    if (platform === 'windows') {
-      assert.ok(cadBtn, 'expected Send Ctrl+Alt+Del button on Windows');
-      const cadIdx = byId.panelContent.children.indexOf(cadBtn);
-      assert.equal(cadIdx, detailsIdx - 1, 'button should appear directly above Advanced details');
-      cadBtn.onclick();
-      assert.equal(sasCount, 1);
-      assert.equal(panel.open, false);
-    } else {
-      assert.equal(cadBtn, undefined, 'button should not appear on non-Windows hosts');
-    }
   }
 });

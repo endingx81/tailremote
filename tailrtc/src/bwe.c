@@ -870,9 +870,7 @@ int tailrtc_bwe_on_twcc_feedback(tailrtc_bwe_t *bwe,
         }
     }
 
-    if (has_fb_owd) {
-        owd_update(bwe, now_us, fb_last_owd_us);
-    }
+    if (has_fb_owd) owd_update(bwe, now_us, fb_last_owd_us);
     if (has_fb_max_send) {
         bwe->fb_max_send_us = fb_max_send_us;
         bwe->has_fb_max_send = 1;
@@ -881,9 +879,7 @@ int tailrtc_bwe_on_twcc_feedback(tailrtc_bwe_t *bwe,
     aimd_update(bwe, now_us);
     loss_controller_update(bwe, now_us, recv_cnt, lost_cnt);
 
-    uint32_t combined = bwe->delay_target_bps < bwe->loss_target_bps
-        ? bwe->delay_target_bps
-        : bwe->loss_target_bps;
+    uint32_t combined = (bwe->delay_target_bps < bwe->loss_target_bps) ? bwe->delay_target_bps : bwe->loss_target_bps;
     int sustained_qdelay = (bwe->has_owd && (now_us - bwe->last_owd_change_us) < 500000LL &&
                             bwe->qdelay_high_since_us > 0 &&
                             (now_us - bwe->qdelay_high_since_us) >= 1000000LL);
@@ -912,9 +908,7 @@ int tailrtc_bwe_on_twcc_feedback(tailrtc_bwe_t *bwe,
     if (significant || periodic) {
         bwe->last_notified_bps = bwe->target_bps;
         bwe->last_notify_us = now_us;
-        if (out_new_target_bps) {
-            *out_new_target_bps = bwe->target_bps;
-        }
+        if (out_new_target_bps) *out_new_target_bps = bwe->target_bps;
         return 1;
     }
     return 0;
