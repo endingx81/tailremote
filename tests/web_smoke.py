@@ -335,10 +335,23 @@ def main() -> int:
             if not ui_ok or not ui_ok.get("pinToggled") or not ui_ok.get("toolbarVisible"):
                 raise RuntimeError(f"UI interaction check failed: {ui_ok!r}")
 
-            # Focus stage and exercise keyboard + pointer + wheel handlers
+            # Focus stage and exercise keyboard + IME Process/229 key + pointer + wheel handlers
             cdp.evaluate("document.getElementById('stage').focus()", session_id)
             cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "a", "code": "KeyA", "windowsVirtualKeyCode": 65}, session_id=session_id)
             cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "a", "code": "KeyA", "windowsVirtualKeyCode": 65}, session_id=session_id)
+            ime_prevented = cdp.evaluate(
+                """(() => {
+                  const stage = document.getElementById('stage');
+                  const ev = new KeyboardEvent('keydown', { key: 'Process', code: 'KeyA', keyCode: 229, bubbles: true, cancelable: true });
+                  stage.dispatchEvent(ev);
+                  const up = new KeyboardEvent('keyup', { key: 'Process', code: 'KeyA', keyCode: 229, bubbles: true, cancelable: true });
+                  stage.dispatchEvent(up);
+                  return { downPrevented: ev.defaultPrevented, upPrevented: up.defaultPrevented };
+                })()""",
+                session_id,
+            )
+            if ime_prevented != {"downPrevented": True, "upPrevented": True}:
+                raise RuntimeError(f"Stage IME Process/229 key forwarding check failed: {ime_prevented!r}")
             cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}, session_id=session_id)
             cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}, session_id=session_id)
             cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 400, "y": 300}, session_id=session_id)

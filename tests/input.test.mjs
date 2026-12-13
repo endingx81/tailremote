@@ -149,23 +149,125 @@ test('hardwareKey forwards Chromium dead keys (keyCode 229, key === "Dead")', ()
   ]);
 });
 
-test('hardwareKey drops CJK IME Process/isComposing keydowns but never drops held keyup', () => {
-  const { sent, dispatchKey } = createStageHarness();
+test('hardwareKey forwards IME Process/229 and isComposing physical keys on #stage', async () => {
+  const clipboardActions = [];
+  let pasteSynced = 0;
+  const { sent, dispatchKey, dispatchWindow } = createStageHarness({
+    onBeforePaste: async () => { pasteSynced++; return true; },
+    onRemoteClipboardAction: () => { clipboardActions.push('copy-or-cut'); },
+  });
 
-  // IME Process keydown is ignored
-  dispatchKey('keydown', { code: 'KeyA', key: 'Process', keyCode: 229, isComposing: false });
-  // isComposing keydown is ignored
-  dispatchKey('keydown', { code: 'KeyB', key: 'b', keyCode: 66, isComposing: true });
+  // Process/229 down, repeat, and up emit matching frames and preventDefault
+  const pDown = dispatchKey('keydown', { code: 'KeyA', key: 'Process', keyCode: 229, isComposing: false });
+  const pRepeat = dispatchKey('keydown', { code: 'KeyA', key: 'Process', keyCode: 229, isComposing: false, repeat: true });
+  const pUp = dispatchKey('keyup', { code: 'KeyA', key: 'Process', keyCode: 229, isComposing: false });
+  assert.equal(pDown.prevented, true);
+  assert.equal(pRepeat.prevented, true);
+  assert.equal(pUp.prevented, true);
+
+  // isComposing down/up and cross-IME-switch transitions
+  const cDown = dispatchKey('keydown', { code: 'KeyB', key: 'b', keyCode: 66, isComposing: true });
+  const cUp = dispatchKey('keyup', { code: 'KeyB', key: 'b', keyCode: 66, isComposing: false });
+  const nDown = dispatchKey('keydown', { code: 'KeyC', key: 'c', keyCode: 67, isComposing: false });
+  const nUp = dispatchKey('keyup', { code: 'KeyC', key: 'Process', keyCode: 229, isComposing: true });
+  assert.equal(cDown.prevented, true);
+  assert.equal(cUp.prevented, true);
+  assert.equal(nDown.prevented, true);
+  assert.equal(nUp.prevented, true);
+
+  assert.deepEqual(sent.map((e) => [e.action, e.code, e.repeat]), [
+    ['down', 'KeyA', false],
+    ['down', 'KeyA', true],
+    ['up', 'KeyA', false],
+    ['down', 'KeyB', false],
+    ['up', 'KeyB', false],
+    ['down', 'KeyC', false],
+    ['up', 'KeyC', false],
+  ]);
+
+  // Empty / Unidentified code is ignored and not prevented; stray IME keyup emits no up
+  sent.length = 0;
+  assert.equal(dispatchKey('keydown', { code: '', key: 'Process', keyCode: 229, isComposing: true }).prevented, false);
+  assert.equal(dispatchKey('keydown', { code: 'Unidentified', key: 'Process', keyCode: 229, isComposing: false }).prevented, false);
+  dispatchKey('keyup', { code: 'KeyZ', key: 'Process', keyCode: 229, isComposing: true });
   assert.equal(sent.length, 0);
 
-  // Press normally, then release while keyCode===229 / isComposing===true -> must still send keyup
-  dispatchKey('keydown', { code: 'Quote', key: 'Dead', keyCode: 229, isComposing: false });
-  dispatchKey('keyup', { code: 'Quote', key: 'Process', keyCode: 229, isComposing: true });
-
-  assert.deepEqual(sent.map((e) => [e.type, e.action, e.code]), [
-    ['key', 'down', 'Quote'],
-    ['key', 'up', 'Quote'],
+  // blur / releaseAll releases IME-held keys; late keyup emits no duplicate up
+  dispatchKey('keydown', { code: 'KeyD', key: 'Process', keyCode: 229, isComposing: false });
+  dispatchWindow('blur');
+  dispatchKey('keyup', { code: 'KeyD', key: 'Process', keyCode: 229, isComposing: false });
+  assert.deepEqual(sent.map((e) => [e.action, e.code]), [
+    ['down', 'KeyD'],
+    ['up', 'KeyD'],
   ]);
+
+  // Shortcuts marked Process/229 still invoke clipboard hooks
+  sent.length = 0;
+  dispatchKey('keydown', { code: 'KeyC', key: 'Process', keyCode: 229, ctrlKey: true });
+  dispatchKey('keyup', { code: 'KeyC', key: 'Process', keyCode: 229, ctrlKey: true });
+  dispatchKey('keydown', { code: 'KeyV', key: 'Process', keyCode: 229, ctrlKey: true });
+  dispatchKey('keyup', { code: 'KeyV', key: 'Process', keyCode: 229, ctrlKey: true });
+  await new Promise((r) => setTimeout(r, 110));
+  assert.equal(clipboardActions.length, 1);
+  assert.equal(pasteSynced, 1);
+  assert.deepEqual(sent.map((e) => [e.action, e.code]), [
+    ['down', 'KeyC'],
+    ['up', 'KeyC'],
+    ['down', 'KeyV'],
+    ['up', 'KeyV'],
+  ]);
+});
+
+test('softKeyboard composition defers text until compositionend and cancels cleanly on blur', async () => {
+  const skListeners = new Map();
+  const softKeyboard = {
+    value: '\u200b',
+    selectionStart: 1,
+    selectionEnd: 1,
+    addEventListener(type, fn) {
+      if (!skListeners.has(type)) skListeners.set(type, new Set());
+      skListeners.get(type).add(fn);
+    },
+    setSelectionRange(start, end) {
+      this.selectionStart = start;
+      this.selectionEnd = end;
+    },
+    focus() {},
+    blur() {},
+  };
+  const emitSK = (type, event = {}) => {
+    for (const fn of skListeners.get(type) ?? []) fn(event);
+  };
+  const { sent } = createStageHarness({ softKeyboard });
+
+  emitSK('compositionstart');
+  let beforePrevented = false;
+  emitSK('beforeinput', {
+    isComposing: true,
+    inputType: 'deleteContentBackward',
+    cancelable: true,
+    preventDefault() { beforePrevented = true; },
+  });
+  softKeyboard.value = '\u200bㄅ';
+  emitSK('input', { isComposing: true, inputType: 'insertCompositionText' });
+  assert.equal(beforePrevented, false);
+  assert.equal(sent.length, 0);
+
+  softKeyboard.value = '\u200b測試';
+  emitSK('compositionend');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(sent, [{ type: 'text', text: '測試' }]);
+  assert.equal(softKeyboard.value, '\u200b');
+
+  // Blur during composition cancels pending commit
+  sent.length = 0;
+  emitSK('compositionstart');
+  softKeyboard.value = '\u200bㄅ';
+  emitSK('blur');
+  emitSK('compositionend');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(sent.length, 0);
+  assert.equal(softKeyboard.value, '\u200b');
 });
 
 test('trackpadGain scales smoothly by frame width while preserving micro-move precision', () => {
