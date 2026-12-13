@@ -92,7 +92,47 @@ function createStageHarness(extraOpts = {}) {
     });
   }
 
-  return { sent, input, dispatchKey, dispatchPaste };
+  function dispatchStage(type, props = {}) {
+    let prevented = false;
+    const event = {
+      type,
+      target: stage,
+      clientX: 640,
+      clientY: 360,
+      button: 0,
+      detail: 1,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      preventDefault() { prevented = true; },
+      ...props,
+    };
+    emit(listeners, type, event);
+    return { prevented };
+  }
+
+  function dispatchWindow(type, props = {}) {
+    let prevented = false;
+    const event = {
+      type,
+      target: stage,
+      clientX: 640,
+      clientY: 360,
+      button: 0,
+      detail: 1,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      preventDefault() { prevented = true; },
+      ...props,
+    };
+    emit(windowListeners, type, event);
+    return { prevented };
+  }
+
+  return { sent, input, stage, dispatchKey, dispatchPaste, dispatchStage, dispatchWindow };
 }
 
 test('hardwareKey forwards Chromium dead keys (keyCode 229, key === "Dead")', () => {
@@ -412,4 +452,85 @@ test('only the active reliable channel releases latched modifiers on close', () 
   current.readyState = 'closed';
   current.dispatchEvent(new Event('close'));
   assert.equal(input.hasModifier('ShiftLeft'), false);
+});
+
+test('mouse side buttons (3/4) cancel browser navigation and emit paired down/up events', () => {
+  const { sent, dispatchStage, dispatchWindow } = createStageHarness();
+
+  for (const [button, bit] of [[3, 8], [4, 16]]) {
+    sent.length = 0;
+    const down = dispatchStage('mousedown', { button, clientX: 640, clientY: 360 });
+    const up = dispatchWindow('mouseup', { button, clientX: 640, clientY: 360 });
+    const aux = dispatchStage('auxclick', { button });
+
+    assert.equal(down.prevented, true);
+    assert.equal(up.prevented, true);
+    assert.equal(aux.prevented, true);
+    assert.deepEqual(sent.map((e) => [e.type, e.action, e.button, e.buttons]), [
+      ['pointer', 'down', button, bit],
+      ['pointer', 'up', button, 0],
+    ]);
+  }
+});
+
+test('mouse side buttons handle outside-viewport release, letterbox, blur/close, and out-of-range', () => {
+  const { sent, input, dispatchStage, dispatchWindow } = createStageHarness({
+    zoom: {
+      frame: { left: 100, top: 0, width: 1080, height: 720 },
+      viewport: { left: 0, top: 0, right: 1280, bottom: 720, width: 1280, height: 720 },
+      scale: 1,
+      isZoomed: false,
+      view: { scale: 1, frame: { left: 100, top: 0, width: 1080, height: 720 } },
+      clientToRemote: () => ({ x: 0.5, y: 0.5 }),
+      clientToFrame: () => ({ x: 0.5, y: 0.5 }),
+    },
+  });
+
+  // Letterbox press inside stage cancels navigation without emitting remote event
+  const letterbox = dispatchStage('mousedown', { button: 3, clientX: 10, clientY: 360 });
+  assert.equal(letterbox.prevented, true);
+  assert.equal(sent.length, 0);
+
+  // Outside-viewport release still cancels navigation and releases held side button
+  const down = dispatchStage('mousedown', { button: 3, clientX: 640, clientY: 360 });
+  const outsideUp = dispatchWindow('mouseup', { button: 3, clientX: 2000, clientY: 360, target: {} });
+  assert.equal(down.prevented, true);
+  assert.equal(outsideUp.prevented, true);
+  assert.deepEqual(sent.map((e) => [e.action, e.button, e.buttons]), [
+    ['down', 3, 8],
+    ['up', 3, 0],
+  ]);
+
+  // Blur releases held button 4; stray mouseup on stage cancels navigation without duplicate up
+  sent.length = 0;
+  dispatchStage('mousedown', { button: 4, clientX: 640, clientY: 360 });
+  dispatchWindow('blur');
+  const strayUp = dispatchWindow('mouseup', { button: 4, clientX: 640, clientY: 360 });
+  assert.equal(strayUp.prevented, true);
+  assert.deepEqual(sent.map((e) => [e.action, e.button, e.buttons]), [
+    ['down', 4, 16],
+    ['up', 4, 0],
+  ]);
+
+  // Out-of-range buttons are ignored
+  sent.length = 0;
+  assert.equal(dispatchStage('mousedown', { button: -1 }).prevented, false);
+  assert.equal(dispatchStage('mousedown', { button: 5 }).prevented, false);
+  input.mouseButtonDown(-1);
+  input.mouseButtonDown(5);
+  assert.equal(sent.length, 0);
+
+  // Channel close clears held side-button state; stray mouseup cancels navigation cleanly
+  const channel = new EventTarget();
+  channel.readyState = 'open';
+  const closeSent = [];
+  channel.send = (d) => closeSent.push(d);
+  const closedHarness = createStageHarness({ send: inputSender(channel) });
+  closedHarness.dispatchStage('mousedown', { button: 3, clientX: 640, clientY: 360 });
+  const countBeforeClose = closeSent.length;
+  channel.readyState = 'closed';
+  channel.dispatchEvent(new Event('close'));
+  const postCloseUp = closedHarness.dispatchWindow('mouseup', { button: 3, clientX: 640, clientY: 360 });
+  assert.equal(postCloseUp.prevented, true);
+  assert.equal(closeSent.length, countBeforeClose);
 });

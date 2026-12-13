@@ -78,8 +78,14 @@ uint8_t scanCode(std::string_view code) {
     }
     return 0;
 }
-constexpr DWORD downFlags[] = {MOUSEEVENTF_LEFTDOWN,MOUSEEVENTF_MIDDLEDOWN,MOUSEEVENTF_RIGHTDOWN};
-constexpr DWORD upFlags[] = {MOUSEEVENTF_LEFTUP,MOUSEEVENTF_MIDDLEUP,MOUSEEVENTF_RIGHTUP};
+constexpr unsigned kMouseButtonCount = 5;
+constexpr DWORD downFlags[kMouseButtonCount] = {
+    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XDOWN,
+};
+constexpr DWORD upFlags[kMouseButtonCount] = {
+    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_XUP, MOUSEEVENTF_XUP,
+};
+constexpr DWORD buttonData[kMouseButtonCount] = {0, 0, 0, XBUTTON1, XBUTTON2};
 uint16_t readLE16(const uint8_t* p) {
     return static_cast<uint16_t>(p[0]) | static_cast<uint16_t>(static_cast<uint16_t>(p[1]) << 8);
 }
@@ -110,11 +116,21 @@ void Input::sendInputs(UINT count, INPUT* events) {
         SendInput(count, events, sizeof(INPUT));
     }
 }
-void Input::mouse(DWORD flags, LONG x, LONG y, DWORD wheel) {
+void Input::mouse(DWORD flags, LONG x, LONG y, DWORD data) {
     INPUT e{};
     e.type = INPUT_MOUSE;
-    e.mi = {x, y, wheel, flags, 0, 0};
+    e.mi = {x, y, data, flags, 0, 0};
     sendInputs(1, &e);
+}
+void Input::mouseButton(uint8_t button, bool down) {
+    const uint8_t mask = static_cast<uint8_t>(1u << button);
+    if (down && !(buttons_ & mask)) {
+        buttons_ |= mask;
+        mouse(downFlags[button], 0, 0, buttonData[button]);
+    } else if (!down && (buttons_ & mask)) {
+        buttons_ &= static_cast<uint8_t>(~mask);
+        mouse(upFlags[button], 0, 0, buttonData[button]);
+    }
 }
 void Input::sendKey(uint8_t encoded, bool up) {
     INPUT e{};
@@ -168,7 +184,7 @@ void Input::receiveBinary(const uint8_t* data, size_t len) {
     case 0x03: { // mouseup:   type(u8=3), mods(u8), button(u8), x(u16), y(u16), seq(u32)
         if (len != 11) return;
         const uint8_t button = data[2];
-        if (button > 2) return;
+        if (button >= kMouseButtonCount) return;
         const uint16_t xRaw = readLE16(data + 3);
         const uint16_t yRaw = readLE16(data + 5);
         const uint32_t seq = readLE32(data + 7);
@@ -181,9 +197,7 @@ void Input::receiveBinary(const uint8_t* data, size_t len) {
         mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
             normCoord(static_cast<double>(xRaw) / 65535.0, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
             normCoord(static_cast<double>(yRaw) / 65535.0, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
-        const uint8_t mask = static_cast<uint8_t>(1u << button);
-        if (tag == 0x02 && !(buttons_ & mask)) { buttons_ |= mask; mouse(downFlags[button]); }
-        if (tag == 0x03 && (buttons_ & mask)) { buttons_ &= static_cast<uint8_t>(~mask); mouse(upFlags[button]); }
+        mouseButton(button, tag == 0x02);
         break;
     }
     case 0x04: { // wheel: type(u8=4), mods(u8), flags(u8: bit0=pixel, bit1=hasCoords), x(u16), y(u16), dx(f32), dy(f32)
@@ -245,7 +259,12 @@ void Input::receive(std::string_view message) {
     } else if (type == "pointer" || type == "wheel") {
         auto xv = e["x"], yv = e["y"];
         if (!xv.isNum() || !yv.isNum()) return;
+        int64_t button = 0;
         if (type == "pointer") {
+            if (action == "down" || action == "up") {
+                button = e.i64("button", 0);
+                if (button < 0 || button >= static_cast<int64_t>(kMouseButtonCount)) return;
+            }
             const int64_t rawSeq = e.i64("seq", 0);
             const uint32_t seq = rawSeq > 0 ? static_cast<uint32_t>(rawSeq) : 0;
             if (seq != 0) {
@@ -268,13 +287,8 @@ void Input::receive(std::string_view message) {
             auto dx = LONG(std::clamp(e.num("dx", 0.), -2000., 2000.));
             if (dy) mouse(MOUSEEVENTF_WHEEL, 0, 0, dy);
             if (dx) mouse(MOUSEEVENTF_HWHEEL, 0, 0, dx);
-        } else {
-            int64_t button = e.i64("button", 0);
-            if (button < 0 || button > 2) return;
-            unsigned btn = static_cast<unsigned>(button);
-            const uint8_t mask = static_cast<uint8_t>(1u << btn);
-            if (action == "down" && !(buttons_ & mask)) { buttons_ |= mask; mouse(downFlags[btn]); }
-            if (action == "up" && (buttons_ & mask)) { buttons_ &= static_cast<uint8_t>(~mask); mouse(upFlags[btn]); }
+        } else if (action == "down" || action == "up") {
+            mouseButton(static_cast<uint8_t>(button), action == "down");
         }
     }
 }
@@ -287,8 +301,8 @@ void Input::release() {
             if (bits & 1ULL) sendKey(static_cast<uint8_t>(w * 64u + b), true);
         }
     }
-    for (unsigned btn = 0; btn < 3; ++btn) {
-        if (buttons_ & (1u << btn)) mouse(upFlags[btn]);
+    for (unsigned btn = 0; btn < kMouseButtonCount; ++btn) {
+        if (buttons_ & (1u << btn)) mouse(upFlags[btn], 0, 0, buttonData[btn]);
     }
     buttons_ = 0;
 }
