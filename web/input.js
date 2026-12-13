@@ -383,9 +383,6 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   );
 
   function hardwareKey(event) {
-    // #stage is a non-editable physical scan-code surface; forward valid event.code
-    // even when a local OS IME marks keydown as Process/229/isComposing (local IME
-    // text composition belongs to the separate #softKeyboard textarea).
     if (!event.code || event.code === 'Unidentified') return;
     const down = event.type === 'keydown';
     if (down && getHost?.()?.platform === 'windows' &&
