@@ -147,8 +147,10 @@ extension TailRTCSession {
             value: NSNumber(value: clamped)
         )
         if !lowLatency {
-            let bytesPerSecLimit = max(45_000, Int(Double(clamped) / 8.0 * 1.20))
-            let dataRateLimits: [NSNumber] = [NSNumber(value: bytesPerSecLimit), NSNumber(value: 1.0)]
+            let windowSec = 0.5
+            let burstMultiplier = isSettle ? 2.0 : 1.50
+            let bytesLimit = max(30_000, Int(Double(clamped) / 8.0 * burstMultiplier * windowSec))
+            let dataRateLimits: [NSNumber] = [NSNumber(value: bytesLimit), NSNumber(value: windowSec)]
             _ = VTSessionSetProperty(
                 vtSession,
                 key: kVTCompressionPropertyKey_DataRateLimits,
