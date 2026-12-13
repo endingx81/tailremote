@@ -126,10 +126,18 @@ typedef struct tailrtc_bwe_s {
     int64_t loss_win_start_us;
     int64_t last_loss_decrease_us;
     double last_loss_rate;
+
+    /* Propagation RTT tracking (2-bucket windowed min-RTT in ms; 0 if unmeasured) */
+    double rtt_ms;
+    double min_rtt_ms;
+    double rtt_win_cur_ms;
+    double rtt_win_prev_ms;
+    int64_t rtt_win_start_us;
 } tailrtc_bwe_t;
 
 void tailrtc_bwe_init(tailrtc_bwe_t *bwe, uint32_t min_bps, uint32_t max_bps);
 void tailrtc_bwe_set_limits(tailrtc_bwe_t *bwe, uint32_t min_bps, uint32_t max_bps);
+void tailrtc_bwe_on_rtt(tailrtc_bwe_t *bwe, double rtt_ms, int64_t now_us);
 int tailrtc_bwe_on_initial_rtt(tailrtc_bwe_t *bwe, double rtt_ms, uint32_t *out_new_target_bps);
 void tailrtc_bwe_on_packet_sent(tailrtc_bwe_t *bwe,
                                 uint16_t twcc_seq,

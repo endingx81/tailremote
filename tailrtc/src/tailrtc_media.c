@@ -280,6 +280,9 @@ void tailrtc_handle_rtcp_packet(tailrtc_t *rtc, uint8_t *rx_buf, size_t len)
             if (ev.got_fir) rtc->fir_count++;
             if (ev.got_nack) rtc->nack_count++;
             tailrtc_mutex_unlock(&rtc->stats_lock);
+            if (ev.got_rr && ev.rtt_ms > 0.0) {
+                tailrtc_bwe_on_rtt(&rtc->bwe, ev.rtt_ms, (int64_t)tailrtc_now_us());
+            }
         }
         if (ev.got_nack && ev.nack_seq_count > 0) {
             handle_nack_retransmissions(rtc, ev.nack_seqs, ev.nack_seq_count);
