@@ -263,6 +263,7 @@ typedef struct tailrtc_rtp_sender_s {
     uint8_t playout_delay_ext_id; /* 1..14 to emit RFC 8285 playout-delay ext, 0 = disabled */
     uint8_t twcc_ext_id;          /* 1..14 to emit RFC 8285 transport-wide-cc ext, 0 = disabled */
     uint16_t max_payload;         /* e.g. 1180 */
+    atomic_uint playout_delay_packed; /* (min_10ms << 12) | max_10ms */
     uint32_t packets_sent;
     uint32_t octets_sent;
     uint32_t last_rtp_ts;
@@ -276,6 +277,9 @@ void tailrtc_rtp_sender_init(tailrtc_rtp_sender_t *sender,
 
 void tailrtc_rtp_sender_set_playout_delay(tailrtc_rtp_sender_t *sender,
                                           uint8_t ext_id);
+
+void tailrtc_rtp_sender_update_playout_delay(tailrtc_rtp_sender_t *sender,
+                                             double rtt_ms);
 
 void tailrtc_rtp_sender_set_twcc(tailrtc_rtp_sender_t *sender,
                                  uint8_t ext_id);

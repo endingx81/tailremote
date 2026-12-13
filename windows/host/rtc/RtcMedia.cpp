@@ -25,6 +25,7 @@ VideoPipeline::VideoPipeline(Display display,
                             onCursorEmbedded = std::move(onCursorEmbedded),
                             onCursorShape = std::move(onCursorShape)](std::stop_token stop) {
         SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
         auto init = RoInitialize(RO_INIT_MULTITHREADED);
         Display currentDisplay = display;
         int consecutiveErrors = 0;
@@ -161,6 +162,8 @@ VideoPipeline::VideoPipeline(Display display,
 
                     bool valid = false;
                     int settleRemaining = 0;
+                    int lastPacedFps = 0;
+                    double pacedTsUs = -1.0;
                     auto lastSent = std::chrono::steady_clock::time_point{};
                     auto next = std::chrono::steady_clock::now();
                     auto stillInterval = [&]() -> std::chrono::milliseconds {
@@ -189,14 +192,18 @@ VideoPipeline::VideoPipeline(Display display,
                         const bool kfPending = stats->forceKeyFrame.load(std::memory_order_relaxed);
                         const auto beforeCapture = std::chrono::steady_clock::now();
                         const auto frameInterval = std::chrono::microseconds(1000000 / fps);
+                        const int displayHz = currentDisplay.refreshRate > 0 ? currentDisplay.refreshRate : 60;
+                        const bool nativeRate = (fps >= displayHz - 1);
                         unsigned waitMs = 100;
                         if (valid) {
-                            if (kfPending || beforeCapture - lastSent >= stillInterval()) {
+                            const auto sinceLast = beforeCapture - lastSent;
+                            const auto still = stillInterval();
+                            if (kfPending || sinceLast >= still) {
                                 waitMs = 0;
                             } else {
-                                const auto remMs = std::chrono::duration_cast<std::chrono::milliseconds>(next - beforeCapture).count();
+                                const auto stillRemMs = std::chrono::duration_cast<std::chrono::milliseconds>(still - sinceLast).count();
                                 const auto capMs = std::clamp<long long>(frameInterval.count() / 1000, 1, 16);
-                                waitMs = static_cast<unsigned>(std::clamp<long long>(remMs > 0 ? remMs : capMs, 1, 16));
+                                waitMs = static_cast<unsigned>(std::clamp<long long>(stillRemMs, 1, capMs));
                             }
                         }
                         auto res = desktop->captureFrame(waitMs, stats->showCursor.load(std::memory_order_relaxed), &iterErr);
@@ -238,7 +245,7 @@ VideoPipeline::VideoPipeline(Display display,
                         if (valid && (changed || kfPending || now - lastSent >= stillInterval())) {
                             const int rate = std::max(300000, targetBitrate_.load(std::memory_order_relaxed));
                             bool key = stats->forceKeyFrame.exchange(false, std::memory_order_acq_rel);
-                            if (encoder && (openedFps != fps || encoderIsSoftware != desktop->isSoftwareCapture())) {
+                            if (encoder && (fps > openedFps || fps * 2 < openedFps || encoderIsSoftware != desktop->isSoftwareCapture())) {
                                 encoder.reset();
                                 failed.clear();
                             }
@@ -273,8 +280,21 @@ VideoPipeline::VideoPipeline(Display display,
                             }
 
                             if (encOk) {
-                                const auto elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(now - epoch).count();
-                                const uint32_t rtpTs90k = static_cast<uint32_t>((static_cast<uint64_t>(elapsedUs) * 90ULL) / 1000ULL);
+                                const double rawUs = static_cast<double>(
+                                    std::chrono::duration_cast<std::chrono::microseconds>(now - epoch).count());
+                                const double stepUs = 1000000.0 / static_cast<double>(fps);
+                                if (pacedTsUs < 0.0 || !changed || lastPacedFps != fps) {
+                                    pacedTsUs = (pacedTsUs < 0.0) ? rawUs : std::max(rawUs, pacedTsUs + 1000.0);
+                                } else {
+                                    const double cand = pacedTsUs + stepUs;
+                                    const double err = rawUs - cand;
+                                    if (err >= -stepUs * 0.45 && err <= stepUs * 0.45) {
+                                        pacedTsUs = cand + err * 0.05;
+                                    } else {
+                                        pacedTsUs = std::max(rawUs, pacedTsUs + 1000.0);
+                                    }
+                                }
+                                const uint32_t rtpTs90k = static_cast<uint32_t>((static_cast<uint64_t>(pacedTsUs) * 90ULL) / 1000ULL);
                                 const bool isStaticSettle = !changed && !key;
                                 auto onEncoded = [&](const EncodedPacket& p) {
                                     if (onPacket) onPacket(p, static_cast<uint32_t>(p.pts));
@@ -311,10 +331,19 @@ VideoPipeline::VideoPipeline(Display display,
 
                         if (encoded) {
                             const auto afterEncode = std::chrono::steady_clock::now();
-                            const auto targetNext = changed
-                                ? (now + frameInterval)
-                                : (next + frameInterval);
-                            next = std::max(targetNext, afterEncode);
+                            if (nativeRate && changed) {
+                                const auto guardInterval = (frameInterval * 3) / 4;
+                                next = std::max(now + guardInterval, afterEncode);
+                            } else {
+                                const bool resync = (lastPacedFps != fps) ||
+                                    (afterEncode - next > frameInterval * 2) ||
+                                    (next - afterEncode > frameInterval * 2);
+                                const auto targetNext = resync
+                                    ? (now + frameInterval)
+                                    : (next + frameInterval);
+                                next = std::max(targetNext, afterEncode);
+                            }
+                            lastPacedFps = fps;
                             if (next > afterEncode) {
                                 std::unique_lock lk(switchMutex_);
                                 switchCv_.wait_until(lk, next, [&] {

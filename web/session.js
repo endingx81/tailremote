@@ -1,4 +1,4 @@
-import { setViewerOffer, supportsEfficientHEVC } from './codec.js';
+import { createJitterBufferController, setViewerOffer, supportsEfficientHEVC } from './codec.js';
 import { api } from './api.js';
 import { t } from './i18n.js';
 import { inputSender } from './input.js';
@@ -274,6 +274,7 @@ export function initSession({
 
   function retire(session, pageExit = false) {
     if (!session) return;
+    session.stopJb?.();
     clearFirstFrameWatchdog(session, false);
     session.sendInput?.cancelPending?.();
     if (session === current) getInput().releaseAll({ cancelPaste: true });
@@ -557,14 +558,13 @@ export function initSession({
           }
         });
       };
+      const jb = createJitterBufferController(pc, () => current === session);
+      session.stopJb = jb.stop;
       pc.ontrack = ({ track, receiver }) => {
         if (current !== session) return;
         stream.addTrack(track);
         if (track.kind === 'video') {
-          if (receiver) {
-            if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0;
-            if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0;
-          }
+          jb.setReceiver(receiver);
           video.srcObject = stream;
           ensureVideoPlaying();
           track.onunmute = () => {
@@ -587,7 +587,9 @@ export function initSession({
           ensureVideoPlaying();
           scheduleFirstFrameWatchdog();
           scheduleHide();
+          jb.start();
         } else if (pc.connectionState === 'disconnected') {
+          jb.stop();
           snapshotRtcStats(pc);
           if (hostUpdating) return;
           clearTimeout(disconnectTimer);
@@ -596,6 +598,7 @@ export function initSession({
             scheduleAutoReconnect(t('conn.lost'));
           }, 1500);
         } else if (pc.connectionState === 'failed') {
+          jb.stop();
           snapshotRtcStats(pc);
           if (hostUpdating) return;
           if (!scheduleAutoReconnect(t('conn.lost'))) {
