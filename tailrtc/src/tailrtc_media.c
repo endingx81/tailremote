@@ -87,13 +87,13 @@ static void compute_pacer_params(const tailrtc_t *rtc,
             max_burst_bytes = floor_bytes;
         }
     } else if (!rtc->bwe.had_overuse) {
-        double clean_floor = (rtc->io_rtt_ms < 15.0) ? 262144.0 : 24576.0;
+        double clean_floor = (rtc->io_rtt_ms < 15.0) ? 262144.0 : 8192.0;
         max_burst_bytes = (pacing_bps / 8.0) * 0.040;
         if (max_burst_bytes < clean_floor) {
             max_burst_bytes = clean_floor;
         }
-        if (rtc->io_rtt_ms >= 15.0 && max_burst_bytes > 32768.0) {
-            max_burst_bytes = 32768.0;
+        if (rtc->io_rtt_ms >= 15.0 && max_burst_bytes > 12288.0) {
+            max_burst_bytes = 12288.0;
         }
     } else {
         double floor_bytes = (target_bps / 8.0) * 0.060;
@@ -102,6 +102,9 @@ static void compute_pacer_params(const tailrtc_t *rtc,
         max_burst_bytes = (pacing_bps / 8.0) * 0.040;
         if (max_burst_bytes < floor_bytes) {
             max_burst_bytes = floor_bytes;
+        }
+        if (rtc->io_rtt_ms >= 15.0 && max_burst_bytes > 12288.0) {
+            max_burst_bytes = 12288.0;
         }
     }
     if (out_pacing_bps) {
@@ -169,7 +172,9 @@ static void handle_nack_retransmissions(tailrtc_t *rtc,
     } else if (rtx_cooldown_ms > 120ULL) {
         rtx_cooldown_ms = 120ULL;
     }
-    double rtx_min_tokens = congested ? (-max_burst_bytes * 0.25) : (-max_burst_bytes * 0.5);
+    double rtx_burst = congested ? 16384.0 : 49152.0;
+    double rtx_min_tokens = -rtx_burst;
+    uint64_t rtx_max_pkts = congested ? 24u : 48u;
 
     uint64_t now_ms = tailrtc_now_ms();
     uint64_t rtx_pkts = 0;
@@ -178,7 +183,7 @@ static void handle_nack_retransmissions(tailrtc_t *rtc,
     _Alignas(4) uint8_t rtx_buf[TAILRTC_SLAB_SLOT_SIZE];
 
     for (size_t i = 0; i < seq_count; i++) {
-        if (rtc->pacer_tokens_bytes < rtx_min_tokens) {
+        if (rtc->pacer_tokens_bytes <= rtx_min_tokens) {
             break;
         }
         uint16_t orig_seq = seqs[i];
@@ -232,13 +237,10 @@ static void handle_nack_retransmissions(tailrtc_t *rtc,
                 tailrtc_bwe_on_packet_sent(&rtc->bwe, cand_twcc_seq, (int64_t)tailrtc_now_us(), (uint16_t)sent, 1);
             }
             rtc->pacer_tokens_bytes -= (double)sent;
-            if (rtc->pacer_tokens_bytes < -max_burst_bytes) {
-                rtc->pacer_tokens_bytes = -max_burst_bytes;
-            }
             entry->last_rtx_ms = now_ms;
             rtx_pkts++;
             rtx_bytes += (uint64_t)sent;
-            if (rtx_pkts >= 24u) {
+            if (rtx_pkts >= rtx_max_pkts) {
                 break;
             }
         }

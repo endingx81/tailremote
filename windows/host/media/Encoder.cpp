@@ -98,6 +98,7 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
 
     software_ = (backend == "h264_mf_software");
     vbrRateControl_ = false;
+    nvencVbr_ = false;
     const bool hevc = backend.starts_with("hevc_");
     if (!encodeDevice) encodeDevice = device;
     encodeDevice_ = encodeDevice;
@@ -150,6 +151,7 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
         UINT vendorId = 0;
         if (!adapterInfo(encodeDevice, luid, vendorId, err)) return false;
         vbrRateControl_ = (vendorId == 0x8086);
+        nvencVbr_ = (vendorId == 0x10DE);
         if (!requireHr(enumAttrs->SetBlob(MFT_ENUM_ADAPTER_LUID, reinterpret_cast<const UINT8*>(&luid), sizeof(luid)),
                        "Set adapter LUID", err))
             return false;
@@ -239,12 +241,15 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     }
 
     mft_.As(&codecApi_);
-    const UINT32 rcMode = vbrRateControl_
+    const UINT32 rcMode = (vbrRateControl_ || nvencVbr_)
         ? eAVEncCommonRateControlMode_PeakConstrainedVBR
         : eAVEncCommonRateControlMode_CBR;
     setU32(codecApi_.Get(), CODECAPI_AVEncCommonRateControlMode, rcMode);
     if (vbrRateControl_) {
         setU32(codecApi_.Get(), CODECAPI_AVEncCommonMaxBitRate, 100000000u);
+    } else if (nvencVbr_) {
+        setU32(codecApi_.Get(), CODECAPI_AVEncVideoMinQP, 20u);
+        setU32(codecApi_.Get(), CODECAPI_AVEncCommonBufferSize, static_cast<UINT32>(std::max(1, bitrate / 2)));
     } else {
         setU32(codecApi_.Get(), CODECAPI_AVEncCommonBufferSize, static_cast<UINT32>(std::max(1, bitrate / 2)));
     }
@@ -311,6 +316,9 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     setU32(codecApi_.Get(), CODECAPI_AVEncCommonRateControlMode, rcMode);
     if (vbrRateControl_) {
         setU32(codecApi_.Get(), CODECAPI_AVEncCommonMaxBitRate, 100000000u);
+    } else if (nvencVbr_) {
+        setU32(codecApi_.Get(), CODECAPI_AVEncVideoMinQP, 20u);
+        setU32(codecApi_.Get(), CODECAPI_AVEncCommonBufferSize, static_cast<UINT32>(std::max(1, bitrate / 2)));
     }
     setBool(codecApi_.Get(), CODECAPI_AVLowLatencyMode, true);
     applyBitrate(targetBitrate_);
