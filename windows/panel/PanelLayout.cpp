@@ -444,6 +444,7 @@ void render(bool forceLayout) {
         set(DirAddrCombo, L"");
     }
 
+    auto share = model.directEnabled ? currentDirectShareUrl() : L"";
     auto qrUrl = model.directEnabled ? currentDirectQrUrl() : L"";
     if (directQrText != qrUrl) {
         directQrText = qrUrl;
