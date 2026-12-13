@@ -255,8 +255,22 @@ export function installMobileUI({
     } else {
       if (currentWidth !== kbOpenWidth) {
         const prevWidth = kbOpenWidth;
+        const prevBaseline = kbBaselineHeight;
         kbOpenWidth = currentWidth;
-        kbBaselineHeight = unobstructedHeightByWidth.get(currentWidth) ?? Math.max(prevWidth, currentHeight);
+        const known = unobstructedHeightByWidth.get(currentWidth);
+        if (known != null) {
+          kbBaselineHeight = known;
+        } else {
+          const sw = window.screen?.width || 0;
+          const sh = window.screen?.height || 0;
+          const prevScreenH = prevWidth > 0 && sw > 0 && sh > 0
+            ? (Math.abs(prevWidth - sw) <= Math.abs(prevWidth - sh) ? sh : sw)
+            : 0;
+          const chromeInset = prevScreenH > prevBaseline && prevBaseline > 0
+            ? Math.min(120, prevScreenH - prevBaseline)
+            : 0;
+          kbBaselineHeight = Math.max(currentHeight, prevWidth - chromeInset);
+        }
       }
       const layoutShrink = Math.max(0, kbBaselineHeight - currentHeight);
       const effectiveKbHeight = Math.max(kbOffset, layoutShrink);
