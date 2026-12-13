@@ -80,6 +80,8 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private var lastPixelBuffer: CVPixelBuffer?
     private var lastSubmissionNs: Int64 = 0
     private var lastContentFrameNs: Int64 = 0
+    private var lastContentHostNs: Int64 = 0
+    private var lastFrameWasMotion = false
     private var queueFps: Int = 60
     private var recentMotionIntervalMs: Int = 0
     private var settleFramesRemaining = 0
@@ -105,6 +107,9 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         queue.async {
             self.cancelSettleTimerLocked()
             self.cancelDropRetryTimerLocked()
+            self.inPostStopPhase = false
+            self.lastFrameWasMotion = false
+            self.lastContentHostNs = 0
             self.firstPictureBuffer = nil
             self.lastPixelBuffer = nil
         }
@@ -125,6 +130,9 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         queue.sync {
             self.cancelSettleTimerLocked()
             self.cancelDropRetryTimerLocked()
+            self.inPostStopPhase = false
+            self.lastFrameWasMotion = false
+            self.lastContentHostNs = 0
             self.firstPictureBuffer = nil
             self.lastPixelBuffer = nil
             self.forceNextKeyframe = true
@@ -150,10 +158,17 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         return max(configuredMs, recentMotionIntervalMs)
     }
 
+    private func postStopQuietDelayMsLocked() -> Int {
+        let frameMs = activeFrameIntervalMsLocked()
+        return lastFrameWasMotion
+            ? max(Self.initialDropRetryDelayMs, frameMs * 2 + 12)
+            : Self.initialDropRetryDelayMs
+    }
+
     func noteFrameDropped() {
         queue.async { [weak self] in
             guard let self, self.lastPixelBuffer != nil, self.dropRetriesRemaining > 0 else { return }
-            let initialDelayMs = max(Self.initialDropRetryDelayMs, self.activeFrameIntervalMsLocked() + 14)
+            let initialDelayMs = self.postStopQuietDelayMsLocked()
             let delayMs = self.inPostStopPhase ? Self.postStopDropRetryDelayMs : initialDelayMs
             self.dropRetriesRemaining -= 1
             self.settleTimer?.cancel()
@@ -164,10 +179,17 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             timer.setEventHandler { [weak self] in
                 guard let self else { return }
                 self.dropRetryTimer = nil
-                self.inPostStopPhase = true
                 guard let image = self.lastPixelBuffer else { return }
-                self.transport.setPostStopSettle(true)
-                self.pushFrameLocked(image, timestampNs: Self.monotonicHostNs(), forceKeyFrame: false)
+                let nowNs = Self.monotonicHostNs()
+                let quietMs = self.postStopQuietDelayMsLocked()
+                let isQuiet = self.inPostStopPhase
+                    || !self.lastFrameWasMotion
+                    || (nowNs - self.lastContentHostNs) >= Int64(quietMs) * 1_000_000
+                if isQuiet {
+                    self.inPostStopPhase = true
+                    self.transport.setPostStopSettle(true)
+                }
+                self.pushFrameLocked(image, timestampNs: nowNs, forceKeyFrame: false)
                 self.scheduleNextSettleLocked()
             }
             self.dropRetryTimer = timer
@@ -205,7 +227,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         let step = Self.settleIntervalsMs.count - settleFramesRemaining
         let delayMs = step == 0
-            ? max(Self.settleIntervalsMs[0], activeFrameIntervalMsLocked() + 14)
+            ? max(Self.settleIntervalsMs[0], postStopQuietDelayMsLocked())
             : Self.settleIntervalsMs[step]
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + .milliseconds(delayMs), leeway: .milliseconds(5))
@@ -445,6 +467,8 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             recentMotionIntervalMs = Int((deltaNs + 999_999) / 1_000_000)
         }
         lastContentFrameNs = timestampNs
+        lastContentHostNs = Self.monotonicHostNs()
+        lastFrameWasMotion = isMotion
         lastPixelBuffer = image
         cancelDropRetryTimerLocked()
         inPostStopPhase = false
