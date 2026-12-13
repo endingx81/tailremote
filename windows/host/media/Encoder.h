@@ -78,6 +78,7 @@ private:
     bool async_ = false;
     bool software_ = false;
     bool vbrRateControl_ = false;
+    bool nvencVbr_ = false;
     bool providesSamples_ = false;
     bool pendingNeedInput_ = false;
     bool mfStarted_ = false;
