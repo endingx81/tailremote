@@ -94,6 +94,7 @@ private:
     std::atomic_bool dcOpen_{false};
     std::atomic<uint64_t> connectedAtMs_{0};
     std::atomic<uint64_t> lastKeyframeReqMs_{0};
+    std::atomic<uint64_t> lastSasReqMs_{0};
     std::atomic<uint64_t> peerEventCount_{0};
     bool timerPeriodActive_ = false;
     std::atomic<int> maxBitrateAtomic_{25000000};

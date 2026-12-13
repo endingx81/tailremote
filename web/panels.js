@@ -505,6 +505,15 @@ export function installPanels({
         refreshHud();
       },
     );
+    if (getHost()?.platform === 'windows') {
+      const cadBtn = el('button', t('panel.sendCad'), 'panelActionBtn');
+      cadBtn.type = 'button';
+      cadBtn.onclick = () => {
+        input?.sendSas?.();
+        closePanel();
+      };
+      content.append(cadBtn);
+    }
     const details = el('details');
     const summary = el('summary', t('panel.advanced'));
     details.append(summary);

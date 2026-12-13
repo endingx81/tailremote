@@ -4,6 +4,7 @@
 #include "Tailnet.h"
 #include "WinFs.h"
 #include <objbase.h>
+#include <sddl.h>
 #include <shellapi.h>
 #include <wtsapi32.h>
 #include <cstdio>
@@ -20,6 +21,7 @@ constexpr wchar_t kServiceDesc[] = L"Allows TailRemote to stream and unlock the 
 constexpr wchar_t kServiceDeps[] = L"Tcpip\0";
 static_assert(sizeof(kServiceDeps) == 7 * sizeof(wchar_t));
 constexpr wchar_t kStopEventName[] = L"Global\\TailRemote.ServiceStop";
+constexpr wchar_t kSasEventName[] = L"Global\\TailRemote.SendSAS";
 constexpr wchar_t kServiceDiagKey[] = L"SOFTWARE\\TailRemote\\ServiceDiag";
 
 struct ScHandle {
@@ -152,6 +154,53 @@ void stopChild(HANDLE& child, HANDLE stopEvent) {
     if (stopEvent) ResetEvent(stopEvent);
 }
 
+bool ensureSoftwareSasPolicy() {
+    constexpr wchar_t kPolicyKey[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
+    constexpr wchar_t kValueName[] = L"SoftwareSASGeneration";
+    DWORD current = 0;
+    DWORD size = sizeof(current);
+    const LSTATUS st = RegGetValueW(
+        HKEY_LOCAL_MACHINE, kPolicyKey, kValueName,
+        RRF_RT_REG_DWORD, nullptr, &current, &size);
+    if (st == ERROR_SUCCESS && size == sizeof(current)) {
+        return (current & 1u) != 0;
+    }
+    if (st != ERROR_FILE_NOT_FOUND) {
+        return false;
+    }
+    const DWORD desired = 1;
+    return RegSetKeyValueW(
+        HKEY_LOCAL_MACHINE, kPolicyKey, kValueName,
+        REG_DWORD, &desired, sizeof(desired)) == ERROR_SUCCESS;
+}
+
+HANDLE createSystemOnlyEvent(const wchar_t* name) {
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:P(A;;GA;;;SY)", SDDL_REVISION_1, &sd, nullptr)) {
+        return nullptr;
+    }
+    SECURITY_ATTRIBUTES sa{sizeof(sa), sd, FALSE};
+    HANDLE h = CreateEventW(&sa, FALSE, FALSE, name);
+    const DWORD err = GetLastError();
+    LocalFree(sd);
+    if (h && err == ERROR_ALREADY_EXISTS) {
+        CloseHandle(h);
+        return nullptr;
+    }
+    return h;
+}
+
+void invokeSendSas() {
+    HMODULE mod = LoadLibraryExW(L"sas.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!mod) return;
+    using SendSasFn = VOID (WINAPI*)(BOOL);
+    if (auto fn = reinterpret_cast<SendSasFn>(GetProcAddress(mod, "SendSAS"))) {
+        fn(FALSE);
+    }
+    FreeLibrary(mod);
+}
+
 VOID WINAPI serviceMain(DWORD, LPWSTR*) {
     gStatusHandle = RegisterServiceCtrlHandlerExW(kServiceName, serviceControlHandler, nullptr);
     if (!gStatusHandle) return;
@@ -169,9 +218,11 @@ VOID WINAPI serviceMain(DWORD, LPWSTR*) {
 
     reportStatus(SERVICE_RUNNING);
     ensureFirewallRules(fs::join(executableDirectory(), L"TailRemote.exe"));
+    WinHandle sasEvt{ensureSoftwareSasPolicy() ? createSystemOnlyEvent(kSasEventName) : nullptr};
 
     HANDLE child = nullptr;
     DWORD childSession = 0xFFFFFFFF;
+    ULONGLONG lastSasMs = 0;
     while (WaitForSingleObject(stopEvt, 0) != WAIT_OBJECT_0) {
         DWORD active = WTSGetActiveConsoleSessionId();
         if (active != 0xFFFFFFFF && (!child || active != childSession)) {
@@ -180,11 +231,33 @@ VOID WINAPI serviceMain(DWORD, LPWSTR*) {
             child = launchHostInSession(active);
             childSession = child ? active : 0xFFFFFFFF;
         }
-        HANDLE waits[3]{stopEvt, sessEvt, child};
-        DWORD count = child ? 3 : 2;
+        HANDLE waits[4]{};
+        DWORD count = 0;
+        const DWORD stopIdx = count++;
+        waits[stopIdx] = stopEvt;
+        const DWORD sessIdx = count++;
+        waits[sessIdx] = sessEvt;
+        DWORD sasIdx = 0xFFFFFFFF;
+        if (sasEvt) {
+            sasIdx = count++;
+            waits[sasIdx] = sasEvt;
+        }
+        DWORD childIdx = 0xFFFFFFFF;
+        if (child) {
+            childIdx = count++;
+            waits[childIdx] = child;
+        }
         DWORD result = WaitForMultipleObjects(count, waits, FALSE, child ? 5000 : 1000);
-        if (result == WAIT_OBJECT_0) break;
-        if (child && result == WAIT_OBJECT_0 + 2) {
+        if (result == WAIT_OBJECT_0 + stopIdx) break;
+        if (sasIdx != 0xFFFFFFFF && result == WAIT_OBJECT_0 + sasIdx) {
+            const ULONGLONG now = GetTickCount64();
+            if (lastSasMs == 0 || now < lastSasMs || (now - lastSasMs) >= 500ULL) {
+                lastSasMs = now == 0 ? 1ULL : now;
+                invokeSendSas();
+            }
+            continue;
+        }
+        if (child && result == WAIT_OBJECT_0 + childIdx) {
             DWORD exitCode = 0;
             const bool hasExitCode = GetExitCodeProcess(child, &exitCode) != FALSE;
             const DWORD queryErr = hasExitCode ? ERROR_SUCCESS : GetLastError();
@@ -301,6 +374,12 @@ void wakeDisplay() {
 
 bool syncInputDesktop() {
     return syncThreadInputDesktop();
+}
+
+bool triggerRemoteSas() {
+    WinHandle evt{OpenEventW(EVENT_MODIFY_STATE, FALSE, kSasEventName)};
+    if (!evt) return false;
+    return SetEvent(evt) != FALSE;
 }
 
 bool serviceInstalled() {
