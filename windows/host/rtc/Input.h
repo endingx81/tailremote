@@ -17,7 +17,8 @@ public:
     void release();
 private:
     void sendInputs(UINT count, INPUT* events);
-    void mouse(DWORD flags, LONG x = 0, LONG y = 0, DWORD wheel = 0);
+    void mouse(DWORD flags, LONG x = 0, LONG y = 0, DWORD data = 0);
+    void mouseButton(uint8_t button, bool down);
     void sendKey(uint8_t encoded, bool up);
     void handleKey(std::string_view code, bool down);
 

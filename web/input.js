@@ -13,7 +13,7 @@ const modifierBits = {
   MetaLeft: 8,
   MetaRight: 8,
 };
-const buttonBits = [1, 4, 2];
+const buttonBits = [1, 4, 2, 8, 16];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
 export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, onBeforePaste, onRemoteClipboardAction }) {
@@ -287,8 +287,9 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
 
   // Mouse events supply the OS multi-click count. Keep a drag active across the video edges.
   stage.addEventListener('mousedown', (event) => {
+    if (event.button === 3 || event.button === 4) event.preventDefault();
     const p = pointAt(event.clientX, event.clientY);
-    if (!p || event.button > 2) return;
+    if (!p || !buttonBits[event.button]) return;
     event.preventDefault();
     stage.focus({ preventScroll: true });
     state.pos = p;
@@ -304,9 +305,19 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   });
   document.addEventListener('mouseleave', () => clearHudAvoidance());
   window.addEventListener('mouseup', (event) => {
-    if (!(state.buttons & buttonBits[event.button])) return;
+    const bit = buttonBits[event.button];
+    if (!bit || !(state.buttons & bit)) {
+      if ((event.button === 3 || event.button === 4) && (event.target === stage || stage.contains(event.target))) {
+        event.preventDefault();
+      }
+      return;
+    }
+    event.preventDefault();
     state.pos = pointAt(event.clientX, event.clientY, true) || state.pos;
     pointer('up', event.button, modifiers(event), event.detail);
+  });
+  stage.addEventListener('auxclick', (event) => {
+    if (event.button === 3 || event.button === 4) event.preventDefault();
   });
   stage.addEventListener('contextmenu', (event) => event.preventDefault());
   let pinch, pinchTimer;
@@ -557,7 +568,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       renderCursor();
     },
     mouseButtonDown(button) {
-      if (!zoom.frame) return;
+      if (!zoom.frame || !buttonBits[button]) return;
       moveTrackpad(0, 0);
       if (!(state.buttons & buttonBits[button])) pointer('down', button, modifiers());
     },

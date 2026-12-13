@@ -593,4 +593,89 @@ final class BinaryInputTests: XCTestCase {
         XCTAssertEqual(fallbackOuter["payloadB64"] as? String, unknownFrame.base64EncodedString())
         XCTAssertNil(fallbackOuter["payload"])
     }
+
+    @MainActor
+    func testSideMouseButtonsBinaryJsonDragReleaseAndPrivilegedMask() throws {
+        var posted: [CGEvent] = []
+        let session = PlatformInputSession(bounds: CGRect(x: 0, y: 0, width: 1001, height: 1001)) {
+            posted.append($0)
+        }
+
+        // Binary down, drag, up for buttons 3 (Back) and 4 (Forward)
+        for button: UInt8 in [3, 4] {
+            posted.removeAll()
+            session.handleDirect(Self.makeButtonFrame(down: true, button: button, x: 0x8000, y: 0x8000, seq: 0))
+            session.handleDirect(Self.makeMoveFrame(x: 0x9000, y: 0x9000, seq: 0))
+            session.handleDirect(Self.makeButtonFrame(down: false, button: button, x: 0x9000, y: 0x9000, seq: 0))
+            XCTAssertEqual(posted.count, 3)
+            XCTAssertEqual(posted[0].type, .otherMouseDown)
+            XCTAssertEqual(posted[0].getIntegerValueField(.mouseEventButtonNumber), Int64(button))
+            XCTAssertEqual(posted[1].type, .otherMouseDragged)
+            XCTAssertEqual(posted[1].getIntegerValueField(.mouseEventButtonNumber), Int64(button))
+            XCTAssertEqual(posted[2].type, .otherMouseUp)
+            XCTAssertEqual(posted[2].getIntegerValueField(.mouseEventButtonNumber), Int64(button))
+        }
+
+        // JSON down, drag, up for buttons 3 and 4
+        for (button, mask) in [(3, 8), (4, 16)] {
+            posted.removeAll()
+            let downJSON = Data("{\"type\":\"pointer\",\"action\":\"down\",\"x\":0.5,\"y\":0.5,\"button\":\(button),\"buttons\":\(mask)}".utf8)
+            let moveJSON = Data("{\"type\":\"pointer\",\"action\":\"move\",\"x\":0.6,\"y\":0.6,\"buttons\":\(mask)}".utf8)
+            let upJSON = Data("{\"type\":\"pointer\",\"action\":\"up\",\"x\":0.6,\"y\":0.6,\"button\":\(button),\"buttons\":0}".utf8)
+            session.handleDirect(downJSON)
+            session.handleDirect(moveJSON)
+            session.handleDirect(upJSON)
+            XCTAssertEqual(posted.count, 3)
+            XCTAssertEqual(posted[0].type, .otherMouseDown)
+            XCTAssertEqual(posted[0].getIntegerValueField(.mouseEventButtonNumber), Int64(button))
+            XCTAssertEqual(posted[1].type, .otherMouseDragged)
+            XCTAssertEqual(posted[1].getIntegerValueField(.mouseEventButtonNumber), Int64(button))
+            XCTAssertEqual(posted[2].type, .otherMouseUp)
+            XCTAssertEqual(posted[2].getIntegerValueField(.mouseEventButtonNumber), Int64(button))
+        }
+
+        // Invalid button 5 rejected on both binary and JSON
+        posted.removeAll()
+        session.handleDirect(Self.makeButtonFrame(down: true, button: 5, x: 0x8000, y: 0x8000, seq: 0))
+        session.handleDirect(Data("{\"type\":\"pointer\",\"action\":\"down\",\"x\":0.5,\"y\":0.5,\"button\":5}".utf8))
+        XCTAssertTrue(posted.isEmpty)
+
+        // releaseHeld() releases held side buttons 3 and 4 with distinct button numbers
+        session.handleDirect(Self.makeButtonFrame(down: true, button: 3, x: 0x8000, y: 0x8000, seq: 0))
+        session.handleDirect(Self.makeButtonFrame(down: true, button: 4, x: 0x8000, y: 0x8000, seq: 0))
+        posted.removeAll()
+        session.releaseHeld()
+        XCTAssertEqual(posted.count, 2)
+        XCTAssertEqual(posted[0].type, .otherMouseUp)
+        XCTAssertEqual(posted[0].getIntegerValueField(.mouseEventButtonNumber), 3)
+        XCTAssertEqual(posted[1].type, .otherMouseUp)
+        XCTAssertEqual(posted[1].getIntegerValueField(.mouseEventButtonNumber), 4)
+
+        // PrivilegedInputClient legacy JSON tracks button masks 8 and 16
+        var state = PrivilegedInputClient.LegacySessionState()
+        for (button, mask) in [(UInt8(3), 8), (UInt8(4), 16)] {
+            let downPayload = try XCTUnwrap(PrivilegedInputClient.binaryFrameToLegacyJSON(
+                Self.makeButtonFrame(down: true, button: button, x: 0x8000, y: 0x8000, seq: 0),
+                state: &state
+            ))
+            let downObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(downPayload.utf8)) as? [String: Any])
+            XCTAssertEqual(downObj["button"] as? Int, Int(button))
+            XCTAssertEqual(state.buttons, mask)
+
+            let movePayload = try XCTUnwrap(PrivilegedInputClient.binaryFrameToLegacyJSON(
+                Self.makeMoveFrame(x: 0x9000, y: 0x9000, seq: 0),
+                state: &state
+            ))
+            let moveObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(movePayload.utf8)) as? [String: Any])
+            XCTAssertEqual(moveObj["buttons"] as? Int, mask)
+
+            let upPayload = try XCTUnwrap(PrivilegedInputClient.binaryFrameToLegacyJSON(
+                Self.makeButtonFrame(down: false, button: button, x: 0x9000, y: 0x9000, seq: 0),
+                state: &state
+            ))
+            let upObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(upPayload.utf8)) as? [String: Any])
+            XCTAssertEqual(upObj["button"] as? Int, Int(button))
+            XCTAssertEqual(state.buttons, 0)
+        }
+    }
 }

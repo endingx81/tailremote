@@ -83,7 +83,7 @@ final class PlatformInputSession: NSObject {
     private var display: CGDirectDisplayID
     private var bounds: CGRect
     private var keysDown: [CGKeyCode] = []
-    private var buttonsDown: [CGMouseButton] = []
+    private var buttonsDown: [Int64] = []
     private var pinchLocation: CGPoint?
     private var forwardedToDaemon = false
     private var lastPointerSeq: UInt32 = 0
@@ -132,10 +132,12 @@ final class PlatformInputSession: NSObject {
             event?.post(tap: .cghidEventTap)
         }
         keysDown.removeAll()
-        if !buttonsDown.isEmpty, let point = CGEvent(source: nil)?.location {
-            for button in buttonsDown {
-                let up: CGEventType = button == .left ? .leftMouseUp : button == .right ? .rightMouseUp : .otherMouseUp
-                CGEvent(mouseEventSource: nil, mouseType: up, mouseCursorPosition: point, mouseButton: button)?.post(tap: .cghidEventTap)
+        if !buttonsDown.isEmpty, let point = CGEvent(source: nil)?.location ?? lastPointerLocation {
+            for buttonNumber in buttonsDown {
+                let up: CGEventType = buttonNumber == 0 ? .leftMouseUp : buttonNumber == 1 ? .rightMouseUp : .otherMouseUp
+                if let event = Self.makeMouseEvent(type: up, point: point, cgButtonNumber: buttonNumber) {
+                    postEvent(event)
+                }
             }
         }
         buttonsDown.removeAll()
@@ -177,29 +179,31 @@ final class PlatformInputSession: NSObject {
                 }
             }
             lastPointerLocation = point
-            let button: CGMouseButton
+            let buttonNumber: Int64
             let type: CGEventType
             if action == "move" {
-                if buttons & 1 != 0 { (button, type) = (.left, .leftMouseDragged) }
-                else if buttons & 2 != 0 { (button, type) = (.right, .rightMouseDragged) }
-                else if buttons & 4 != 0 { (button, type) = (.center, .otherMouseDragged) }
-                else { (button, type) = (.left, .mouseMoved) }
+                if buttons & 1 != 0 { (buttonNumber, type) = (0, .leftMouseDragged) }
+                else if buttons & 2 != 0 { (buttonNumber, type) = (1, .rightMouseDragged) }
+                else if buttons & 4 != 0 { (buttonNumber, type) = (2, .otherMouseDragged) }
+                else if buttons & 8 != 0 { (buttonNumber, type) = (3, .otherMouseDragged) }
+                else if buttons & 16 != 0 { (buttonNumber, type) = (4, .otherMouseDragged) }
+                else { (buttonNumber, type) = (0, .mouseMoved) }
             } else {
-                guard action == "down" || action == "up" else { return }
+                guard action == "down" || action == "up",
+                      let domButton = message["button"] as? Int,
+                      let mapped = Self.cgButtonNumber(for: domButton) else { return }
                 let down = action == "down"
-                switch message["button"] as? Int {
-                case 0: (button, type) = (.left, down ? .leftMouseDown : .leftMouseUp)
-                case 1: (button, type) = (.center, down ? .otherMouseDown : .otherMouseUp)
-                case 2: (button, type) = (.right, down ? .rightMouseDown : .rightMouseUp)
-                default: return
-                }
+                buttonNumber = mapped
+                type = mapped == 0 ? (down ? .leftMouseDown : .leftMouseUp)
+                     : mapped == 1 ? (down ? .rightMouseDown : .rightMouseUp)
+                     : (down ? .otherMouseDown : .otherMouseUp)
             }
-            guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return }
+            guard let event = Self.makeMouseEvent(type: type, point: point, cgButtonNumber: buttonNumber) else { return }
             if action != "move" {
                 if action == "down" {
-                    if !buttonsDown.contains(button) { buttonsDown.append(button) }
+                    if !buttonsDown.contains(buttonNumber) { buttonsDown.append(buttonNumber) }
                 } else {
-                    buttonsDown.removeAll { $0 == button }
+                    buttonsDown.removeAll { $0 == buttonNumber }
                 }
                 event.setIntegerValueField(.mouseEventClickState, value: Int64(message["clickCount"] as? Int ?? 1))
             }
@@ -268,13 +272,13 @@ final class PlatformInputSession: NSObject {
             }
             guard let point = point(normalizedX: Double(xRaw) / 65535.0, normalizedY: Double(yRaw) / 65535.0) else { return }
             lastPointerLocation = point
-            let button: CGMouseButton
+            let buttonNumber: Int64
             let type: CGEventType
-            if buttonsDown.contains(.left) { (button, type) = (.left, .leftMouseDragged) }
-            else if buttonsDown.contains(.right) { (button, type) = (.right, .rightMouseDragged) }
-            else if buttonsDown.contains(.center) { (button, type) = (.center, .otherMouseDragged) }
-            else { (button, type) = (.left, .mouseMoved) }
-            guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return }
+            if buttonsDown.contains(0) { (buttonNumber, type) = (0, .leftMouseDragged) }
+            else if buttonsDown.contains(1) { (buttonNumber, type) = (1, .rightMouseDragged) }
+            else if let other = buttonsDown.first(where: { $0 >= 2 }) { (buttonNumber, type) = (other, .otherMouseDragged) }
+            else { (buttonNumber, type) = (0, .mouseMoved) }
+            guard let event = Self.makeMouseEvent(type: type, point: point, cgButtonNumber: buttonNumber) else { return }
             event.flags = flags(fromBits: Int(mods))
             postEvent(event)
 
@@ -287,14 +291,10 @@ final class PlatformInputSession: NSObject {
             }
             guard let point = point(normalizedX: Double(xRaw) / 65535.0, normalizedY: Double(yRaw) / 65535.0) else { return }
             lastPointerLocation = point
-            let button: CGMouseButton
-            let type: CGEventType
-            switch buttonCode {
-            case 0: (button, type) = (.left, down ? .leftMouseDown : .leftMouseUp)
-            case 1: (button, type) = (.center, down ? .otherMouseDown : .otherMouseUp)
-            case 2: (button, type) = (.right, down ? .rightMouseDown : .rightMouseUp)
-            default: return
-            }
+            guard let buttonNumber = Self.cgButtonNumber(for: Int(buttonCode)) else { return }
+            let type: CGEventType = buttonNumber == 0 ? (down ? .leftMouseDown : .leftMouseUp)
+                                  : buttonNumber == 1 ? (down ? .rightMouseDown : .rightMouseUp)
+                                  : (down ? .otherMouseDown : .otherMouseUp)
             if down {
                 let now = ProcessInfo.processInfo.systemUptime
                 let adjacent = hypot(point.x - lastClickPoint.x, point.y - lastClickPoint.y) < 5.0
@@ -306,11 +306,11 @@ final class PlatformInputSession: NSObject {
                 lastClickButton = buttonCode
                 lastClickTime = now
                 lastClickPoint = point
-                if !buttonsDown.contains(button) { buttonsDown.append(button) }
+                if !buttonsDown.contains(buttonNumber) { buttonsDown.append(buttonNumber) }
             } else {
-                buttonsDown.removeAll { $0 == button }
+                buttonsDown.removeAll { $0 == buttonNumber }
             }
-            guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return }
+            guard let event = Self.makeMouseEvent(type: type, point: point, cgButtonNumber: buttonNumber) else { return }
             event.setIntegerValueField(.mouseEventClickState, value: lastClickCount)
             event.flags = flags(fromBits: Int(mods))
             postEvent(event)
@@ -336,6 +336,26 @@ final class PlatformInputSession: NSObject {
         case .key(let down, let mods, let isRepeat, let code):
             postKey(code: code, down: down, modifiers: Int(mods), isRepeat: isRepeat)
         }
+    }
+
+    private static func cgButtonNumber(for domButton: Int) -> Int64? {
+        switch domButton {
+        case 0: return 0
+        case 1: return 2
+        case 2: return 1
+        case 3: return 3
+        case 4: return 4
+        default: return nil
+        }
+    }
+
+    private static func makeMouseEvent(type: CGEventType, point: CGPoint, cgButtonNumber: Int64) -> CGEvent? {
+        let button: CGMouseButton = cgButtonNumber == 0 ? .left : cgButtonNumber == 1 ? .right : .center
+        guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return nil }
+        if cgButtonNumber >= 2 {
+            event.setIntegerValueField(.mouseEventButtonNumber, value: cgButtonNumber)
+        }
+        return event
     }
 
     private func postKey(code: String, down: Bool, modifiers: Int, isRepeat: Bool) {

@@ -346,18 +346,32 @@ def main() -> int:
 
             # Regression: corrupted localStorage prefs, update-panel null refresh, and display-gone stale prefs
             cdp.evaluate("localStorage.setItem('tailremote.display.disp-1', '{bad-json')", session_id)
-            status_state["displays"] = [{
-                "id": "disp-1",
-                "name": "Built-in Display",
-                "width": 1440,
-                "height": 900,
-                "pixelWidth": 2880,
-                "pixelHeight": 1800,
-                "refreshRate": 60,
-                "primary": True,
-                "isVirtual": False,
-                "canRestore": False,
-            }]
+            status_state["displays"] = [
+                {
+                    "id": "disp-1",
+                    "name": "Built-in Display",
+                    "width": 1440,
+                    "height": 900,
+                    "pixelWidth": 2880,
+                    "pixelHeight": 1800,
+                    "refreshRate": 60,
+                    "primary": True,
+                    "isVirtual": False,
+                    "canRestore": False,
+                },
+                {
+                    "id": "disp-2",
+                    "name": "External Display",
+                    "width": 1920,
+                    "height": 1080,
+                    "pixelWidth": 1920,
+                    "pixelHeight": 1080,
+                    "refreshRate": 60,
+                    "primary": False,
+                    "isVirtual": False,
+                    "canRestore": False,
+                },
+            ]
             status_state["codecs"] = ["H264"]
             status_state["update"] = {"current": "1.0.0", "available": "1.1.0", "state": "available"}
             cdp.evaluate("document.getElementById('reconnect').click()", session_id)
@@ -368,6 +382,52 @@ def main() -> int:
                 time.sleep(0.05)
             else:
                 raise RuntimeError("Failed to recover from corrupted localStorage prefs and select display")
+
+            # Regression (#25): switching displays pushes history, but mouse Back/Forward on #stage must NOT navigate
+            cdp.evaluate(
+                """(() => {
+                  window.__popstateCount = 0;
+                  window.addEventListener('popstate', () => { window.__popstateCount++; });
+                  document.getElementById('displayButton').click();
+                  const btn = [...document.querySelectorAll('#panel button')].find((b) => b.textContent.includes('External Display'));
+                  if (!btn) throw new Error('External Display button not found');
+                  btn.click();
+                })()""",
+                session_id,
+            )
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                if cdp.evaluate("location.pathname === '/display/disp-2'", session_id):
+                    break
+                time.sleep(0.05)
+            else:
+                raise RuntimeError("Failed to switch to disp-2 via Display panel")
+
+            # Bypass the mock connecting overlay so #stage receives pointer events as in an active session
+            cdp.evaluate("document.getElementById('connection').style.display = 'none'", session_id)
+            cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": 400, "y": 300, "button": "back", "clickCount": 1}, session_id=session_id)
+            cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": 400, "y": 300, "button": "back", "clickCount": 1}, session_id=session_id)
+            time.sleep(0.1)
+            back_check = cdp.evaluate("(() => { const e = document.elementFromPoint(400, 300); return { path: location.pathname, pops: window.__popstateCount, el: e ? e.id : null }; })()", session_id)
+            if back_check["path"] != "/display/disp-2" or back_check["pops"] != 0 or back_check["el"] not in ("stage", "screen"):
+                raise RuntimeError(f"Mouse Back button triggered unexpected browser navigation: {back_check!r}")
+
+            # Step back programmatically so a real forward history entry exists, then test Forward button
+            cdp.evaluate("history.back()", session_id)
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                if cdp.evaluate("location.pathname === '/display/disp-1'", session_id):
+                    break
+                time.sleep(0.05)
+            else:
+                raise RuntimeError("Failed to navigate back to /display/disp-1 before testing Forward button")
+            cdp.evaluate("window.__popstateCount = 0", session_id)
+            cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": 400, "y": 300, "button": "forward", "clickCount": 1}, session_id=session_id)
+            cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": 400, "y": 300, "button": "forward", "clickCount": 1}, session_id=session_id)
+            time.sleep(0.1)
+            fwd_check = cdp.evaluate("(() => { const e = document.elementFromPoint(400, 300); const ok = { path: location.pathname, pops: window.__popstateCount, el: e ? e.id : null }; document.getElementById('connection').style.display = ''; return ok; })()", session_id)
+            if fwd_check["path"] != "/display/disp-1" or fwd_check["pops"] != 0 or fwd_check["el"] not in ("stage", "screen"):
+                raise RuntimeError(f"Mouse Forward button triggered unexpected browser navigation: {fwd_check!r}")
 
             panel_ok = cdp.evaluate(
                 """(() => {
