@@ -594,7 +594,7 @@ final class DirectShareCard: NSObject {
         let rotateHelp = lang.t("direct.rotateHelp")
         rotateButton.toolTip = rotateHelp
         rotateButton.customAccessibilityLabel = rotateHelp
-        qrBadge.update(url: shareURL)
+        qrBadge.update(url: state.directQRURL)
     }
 
     @objc private func switchToggled(_ sender: NSSwitch) {

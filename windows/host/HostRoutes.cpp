@@ -611,7 +611,9 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, const bool& test,
         if (isDirect) {
             std::string tok;
             { std::lock_guard lock(mutex); tok = directCfg.token; }
-            allowInline = res.headers.contains("Set-Cookie") || isDirectCookieValid(r, tok);
+            auto sc = res.headers.find("Set-Cookie");
+            bool bootstrapped = (sc != res.headers.end() && sc->second.find("Max-Age=0") == std::string::npos);
+            allowInline = bootstrapped || isDirectCookieValid(r, tok);
         }
         if (allowInline && r.method == "GET") {
             std::string html = readSmallFile(fs::join(web, L"index.html"));

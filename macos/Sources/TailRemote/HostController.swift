@@ -113,6 +113,7 @@ final class HostController {
             ]
             if includeToken && !directConfig.token.isEmpty {
                 row["shareUrl"] = DirectNetwork.shareURL(ip: iface.address, port: directConfig.port, token: directConfig.token)
+                row["qrUrl"] = DirectNetwork.qrURL(ip: iface.address, port: directConfig.port, token: directConfig.token)
             }
             return row
         }

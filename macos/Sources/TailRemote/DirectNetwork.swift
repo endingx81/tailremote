@@ -28,10 +28,50 @@ struct DirectNetworkConfig: Equatable, Sendable {
         self.token = token
     }
 
+    private static let crockfordAlphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ".utf8)
+    static let shortTokenLength = 6
+
     static func generateToken() -> String {
-        var bytes = [UInt8](repeating: 0, count: 16)
+        var bytes = [UInt8](repeating: 0, count: shortTokenLength)
         _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        return bytes.map { String(format: "%02x", $0) }.joined()
+        var chars = [UInt8]()
+        chars.reserveCapacity(shortTokenLength)
+        for b in bytes {
+            chars.append(crockfordAlphabet[Int(b & 31)])
+        }
+        return String(decoding: chars, as: UTF8.self)
+    }
+
+    static func isShortToken(_ token: String) -> Bool {
+        let bytes = Array(token.utf8)
+        guard bytes.count == shortTokenLength else { return false }
+        for b in bytes {
+            if !crockfordAlphabet.contains(b) { return false }
+        }
+        return true
+    }
+
+    static func normalizeShortCandidate(_ candidate: String) -> String {
+        var out = [UInt8]()
+        out.reserveCapacity(candidate.utf8.count)
+        for raw in candidate.utf8 {
+            if raw == 0x20 || raw == 0x09 || raw == 0x0A || raw == 0x0D || raw == 0x2D {
+                continue
+            }
+            var c = raw
+            if c >= 0x61 && c <= 0x7A { c -= 32 }
+            if c == 0x4F { c = 0x30 } // O -> 0
+            else if c == 0x49 || c == 0x4C { c = 0x31 } // I, L -> 1
+            out.append(c)
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    static func tokenMatches(_ candidate: String, expected: String) -> Bool {
+        if isShortToken(expected) {
+            return constantTimeEqual(normalizeShortCandidate(candidate), expected)
+        }
+        return constantTimeEqual(candidate, expected)
     }
 
     static func constantTimeEqual(_ a: String, _ b: String) -> Bool {
@@ -118,7 +158,17 @@ enum DirectNetwork {
     }
 
     static func shareURL(ip: String, port: UInt16, token: String) -> String {
-        "http://\(ip):\(port)/?token=\(token)"
+        if DirectNetworkConfig.isShortToken(token) {
+            return "http://\(ip):\(port)/t/\(token)"
+        }
+        return "http://\(ip):\(port)/?token=\(token)"
+    }
+
+    static func qrURL(ip: String, port: UInt16, token: String) -> String {
+        if DirectNetworkConfig.isShortToken(token) {
+            return "HTTP://\(ip):\(port)/T/\(token)"
+        }
+        return shareURL(ip: ip, port: port, token: token)
     }
 
     static func baseURL(ip: String, port: UInt16) -> String {

@@ -129,6 +129,16 @@ std::wstring currentDirectShareUrl() {
     return a.shareUrl.empty() ? a.url : a.shareUrl;
 }
 
+std::wstring currentDirectQrUrl() {
+    if (model.directAddresses.empty())
+        return {};
+    int idx = std::clamp(directAddrIndex, 0, int(model.directAddresses.size()) - 1);
+    const auto &a = model.directAddresses[idx];
+    if (!a.qrUrl.empty())
+        return a.qrUrl;
+    return a.shareUrl.empty() ? a.url : a.shareUrl;
+}
+
 void copyTextToClipboard(const std::wstring &text, UINT timerId, UINT durationMs) {
     if (text.empty())
         return;

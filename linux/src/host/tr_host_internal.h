@@ -113,6 +113,8 @@ struct tr_host {
     pending_offer_t pending_offers_list[TR_MAX_SESSIONS];
     tr_session_t *sessions[TR_MAX_SESSIONS];
     auth_fail_entry_t auth_fails[TR_MAX_AUTH_TRACK];
+    uint64_t global_auth_fails[8];
+    int global_auth_fail_count;
     char last_session_error[256];
 
     pthread_t reaper_thread;
@@ -125,6 +127,11 @@ struct tr_host {
 /* tr_host.c */
 uint64_t tr_host_now_ms(void);
 void tr_host_generate_random_hex(char *out, size_t nbytes);
+int tr_host_generate_direct_token(char *out, size_t cap);
+bool tr_host_is_short_direct_token(const char *token);
+bool tr_host_direct_token_matches(const char *candidate, const char *expected);
+void tr_host_format_direct_share_url(const char *ip, uint16_t port, const char *token,
+                                     char *out, size_t cap);
 void tr_host_refresh_idle_inhibit_locked(tr_host_t *host);
 bool tr_host_detach_session_locked(tr_host_t *host, tr_session_t *s);
 void tr_host_wake_reaper(tr_host_t *host);

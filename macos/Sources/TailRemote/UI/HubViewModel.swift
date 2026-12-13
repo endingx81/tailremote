@@ -44,6 +44,14 @@ struct HubState: Equatable {
         guard let ip else { return nil }
         return DirectNetwork.shareURL(ip: ip, port: directPort, token: directToken)
     }
+
+    var directQRURL: String? {
+        guard directEnabled, !directToken.isEmpty else { return nil }
+        let ip = directInterfaces.first(where: { $0.address == selectedDirectAddress })?.address
+            ?? directInterfaces.first?.address
+        guard let ip else { return nil }
+        return DirectNetwork.qrURL(ip: ip, port: directPort, token: directToken)
+    }
 }
 
 @MainActor
@@ -169,6 +177,14 @@ final class HubViewModel {
             ?? directInterfaces.first?.address
         guard let ip else { return nil }
         return DirectNetwork.shareURL(ip: ip, port: directPort, token: directToken)
+    }
+
+    var directQRURL: String? {
+        guard directEnabled, !directToken.isEmpty else { return nil }
+        let ip = directInterfaces.first(where: { $0.address == selectedDirectAddress })?.address
+            ?? directInterfaces.first?.address
+        guard let ip else { return nil }
+        return DirectNetwork.qrURL(ip: ip, port: directPort, token: directToken)
     }
 
     init(
