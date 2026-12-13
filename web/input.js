@@ -16,7 +16,7 @@ const modifierBits = {
 const buttonBits = [1, 4, 2, 8, 16];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, onBeforePaste, onRemoteClipboardAction }) {
+export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, onBeforePaste, onRemoteClipboardAction }) {
   const rawTransmit = send;
   let wireButtons = 0;
   function transmit(event) {
@@ -388,6 +388,13 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     // text composition belongs to the separate #softKeyboard textarea).
     if (!event.code || event.code === 'Unidentified') return;
     const down = event.type === 'keydown';
+    if (down && getHost?.()?.platform === 'windows' &&
+        event.ctrlKey && event.altKey && !event.metaKey &&
+        (event.code === 'End' || event.code === 'Delete')) {
+      event.preventDefault();
+      if (!event.repeat) sendSas();
+      return;
+    }
     if (down && !event.repeat && onBeforePaste && event.code === 'KeyV' &&
         ((event.metaKey && !event.shiftKey) || event.ctrlKey) && !event.altKey) {
       const mods = eventModifiers(event);
@@ -492,6 +499,10 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     wireButtons = 0;
     cancelGesture();
   }
+  function sendSas() {
+    releaseAll();
+    return transmit({ type: 'sas' });
+  }
   function resetOnChannelClose() {
     cancelPending?.();
     rawTransmit.cancelPending?.();
@@ -520,6 +531,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   });
   return {
     releaseAll,
+    sendSas,
     openSoftKeyboard,
     closeSoftKeyboard,
     isSoftKeyboardOpen,

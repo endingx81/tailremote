@@ -398,6 +398,10 @@ export function initSession({
               directionSwitched();
               return;
             }
+            if (msg?.type === 'sas-result' && current === session) {
+              if (msg.ok === false) getTransfer?.()?.showToast(t('sas.requiresUnlock'), 5000);
+              return;
+            }
             if (msg?.type === 'cursor-embedded' && current === session) {
               stage.classList.toggle('cursor-embedded', !!msg.embedded);
               return;

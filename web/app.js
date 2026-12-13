@@ -573,6 +573,7 @@ function startViewer() {
     touchCursor: $('touchCursor'),
     softKeyboard: $('softKeyboard'),
     mode: () => prefs?.touch || 'trackpad',
+    getHost,
     send: (data) => current?.sendInput(data) ?? false,
     cancelPending: () => current?.sendInput.cancelPending?.(),
     onBeforePaste: transfer.syncClipboardBeforePaste,

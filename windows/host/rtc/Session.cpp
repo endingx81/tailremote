@@ -1,4 +1,6 @@
 #include "Session.h"
+#include "Json.h"
+#include "Service.h"
 #include "TailHTTP.h"
 #include <objbase.h>
 #include <timeapi.h>
@@ -157,7 +159,26 @@ void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) 
         }
         return;
     }
-    self->input_.receive(std::string_view(reinterpret_cast<const char*>(data), len));
+    std::string_view msg(reinterpret_cast<const char*>(data), len);
+    if (msg.find("\"sas\"") != std::string_view::npos) {
+        if (auto doc = JsonDoc::parse(msg); doc && doc["type"].str() == "sas") {
+            const uint64_t now = GetTickCount64();
+            uint64_t prev = self->lastSasReqMs_.load(std::memory_order_relaxed);
+            while (prev == 0 || (now >= prev && (now - prev) >= 500ULL)) {
+                const uint64_t next = now == 0 ? 1ULL : now;
+                if (self->lastSasReqMs_.compare_exchange_weak(
+                        prev, next, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+                    self->input_.release();
+                    const bool ok = triggerRemoteSas();
+                    self->sendMessage(ok ? R"({"type":"sas-result","ok":true})"
+                                         : R"({"type":"sas-result","ok":false})");
+                    break;
+                }
+            }
+            return;
+        }
+    }
+    self->input_.receive(msg);
 }
 
 void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile, CaptureFitPolicy fitPolicy) {
