@@ -357,19 +357,31 @@ static void drawControl(int id) {
                 auto isFinder = [n](int x, int y) {
                     return (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7);
                 };
-                rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+                ComPtr<ID2D1RoundedRectangleGeometry> clipGeom;
+                ComPtr<ID2D1Layer> clipLayer;
+                bool pushedClip = false;
+                if (theme.d2dFactory &&
+                    SUCCEEDED(theme.d2dFactory->CreateRoundedRectangleGeometry(
+                        D2D1::RoundedRect(D2D1::RectF(qx, qy, qx + avail, qy + avail), 2.5f * mod, 2.5f * mod),
+                        &clipGeom)) &&
+                    SUCCEEDED(rt->CreateLayer(nullptr, &clipLayer))) {
+                    rt->PushLayer(D2D1::LayerParameters(D2D1::RectF(qx, qy, qx + avail, qy + avail), clipGeom.Get()),
+                                  clipLayer.Get());
+                    pushedClip = true;
+                }
+                rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                const float pad = 0.2f;
                 for (int j = 0; j < n; ++j)
                     for (int i = 0; i < n; ++i) {
                         if (customFinders && isFinder(i, j))
                             continue;
                         if (qrToDraw->getModule(i, j)) {
                             rt->FillRectangle(
-                                D2D1::RectF(qx + float(i) * mod, qy + float(j) * mod,
-                                            qx + float(i + 1) * mod, qy + float(j + 1) * mod),
+                                D2D1::RectF(qx + float(i) * mod - pad, qy + float(j) * mod - pad,
+                                            qx + float(i + 1) * mod + pad, qy + float(j + 1) * mod + pad),
                                 blk.Get());
                         }
                     }
-                rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                 if (customFinders && theme.d2dFactory) {
                     enum class OuterCorner { TopLeft, TopRight, BottomLeft };
                     auto makeOneCornerPath = [&](float l, float t, float r, float b, OuterCorner corner,
@@ -434,6 +446,9 @@ static void drawControl(int id) {
                             rt->FillGeometry(core.Get(), blk.Get());
                         }
                     }
+                }
+                if (pushedClip) {
+                    rt->PopLayer();
                 }
             }
         } else {
