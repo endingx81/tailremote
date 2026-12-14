@@ -195,6 +195,13 @@ if(BUILD_TESTING)
   target_compile_options(test_capture_fit PRIVATE -Wall -Wextra -Werror)
   add_test(NAME test_capture_fit COMMAND test_capture_fit)
 
+  add_executable(test_input_keymap tests/test_input_keymap.c)
+  target_include_directories(test_input_keymap PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  )
+  target_compile_options(test_input_keymap PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME test_input_keymap COMMAND test_input_keymap)
+
   add_executable(test_proc
     tests/test_proc.c
     src/tr_proc.c
