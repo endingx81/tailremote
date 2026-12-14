@@ -40,7 +40,7 @@ inline bool setHrError(HRESULT result, const char* operation, std::string* err) 
     return false;
 }
 
-enum class CaptureResult { Timeout, Frame, Recreate, Error };
+enum class CaptureResult { Timeout, Frame, Recreate, DesktopSwitch, Error };
 
 class Desktop {
 public:

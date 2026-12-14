@@ -1,7 +1,10 @@
 #include "RtcMedia.h"
+#include "../media/CapturePolicy.h"
+#include "../media/DesktopSync.h"
 #include <roapi.h>
 #include <algorithm>
 #include <chrono>
+#include <thread>
 #include <vector>
 
 namespace tv {
@@ -24,15 +27,14 @@ VideoPipeline::VideoPipeline(Display display,
                             onFatalStop = std::move(onFatalStop),
                             onCursorEmbedded = std::move(onCursorEmbedded),
                             onCursorShape = std::move(onCursorShape)](std::stop_token stop) {
-        SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
-        auto init = RoInitialize(RO_INIT_MULTITHREADED);
         Display currentDisplay = display;
         int consecutiveErrors = 0;
+        DesktopSwitchGuard switchGuard;
         bool lastCursorEmbedded = false;
         const char* lastCursorShape = "default";
         constexpr int kMaxConsecutiveErrors = 15;
         const auto epoch = std::chrono::steady_clock::now();
+        bool respawnedForDesktop = false;
 
         auto targetSizeFor = [&](const Display& d, int fps) -> PixelSize {
             const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, d.bounds.right - d.bounds.left)));
@@ -67,8 +69,50 @@ VideoPipeline::VideoPipeline(Display display,
         } exitNotifier{this};
 
         while (!stop.stop_requested()) {
-            bool recreateRequested = false;
-            bool switchRequested = false;
+            HDESK assignedDesk = nullptr;
+            bool desktopSwitchRequested = false;
+            bool fatalStop = false;
+            bool freshAttachBusy = false;
+
+            std::thread captureThread([&]() {
+                DesktopSyncState sync = syncThreadInputDesktopDetailed(&assignedDesk);
+                for (int attempt = 0;
+                     attempt < 3 && !sync.attachedToInput &&
+                     shouldRetryFreshThreadDesktopAttach(sync.lastError) && !stop.stop_requested();
+                     ++attempt) {
+                    std::unique_lock lk(switchMutex_);
+                    switchCv_.wait_for(lk, std::chrono::milliseconds(25), [&] {
+                        return stop.stop_requested();
+                    });
+                    if (stop.stop_requested()) break;
+                    sync = syncThreadInputDesktopDetailed(&assignedDesk);
+                }
+                if (stop.stop_requested()) return;
+                if (!sync.attachedToInput && sync.lastError == ERROR_BUSY) {
+                    {
+                        std::lock_guard lock(stats->mutex);
+                        stats->error = formatHr(HRESULT_FROM_WIN32(ERROR_BUSY), "Switch to secure desktop");
+                    }
+                    freshAttachBusy = true;
+                    return;
+                }
+
+                SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+                auto init = RoInitialize(RO_INIT_MULTITHREADED);
+
+                if (respawnedForDesktop) {
+                    bool hasPendingOnStart = false;
+                    {
+                        std::lock_guard lk(switchMutex_);
+                        hasPendingOnStart = pendingDisplay_.has_value();
+                    }
+                    if (!hasPendingOnStart) refreshDisplay();
+                }
+
+                while (!stop.stop_requested()) {
+                    bool recreateRequested = false;
+                    bool switchRequested = false;
             std::optional<Display> pendingSwitch;
             uint64_t pendingSeq = 0;
             {
@@ -105,6 +149,16 @@ VideoPipeline::VideoPipeline(Display display,
                                                     initFps, initRate, implementation, failed, &switchErr, h264Profile);
                     }
                     if (!desktop || !encoder) {
+                        if (!desktop && checkThreadInputDesktop().mismatch) {
+                            {
+                                std::lock_guard lk(switchMutex_);
+                                if (!pendingDisplay_ && switchSeq_ == pendingSeq && cancelledSeq_ < pendingSeq) {
+                                    pendingDisplay_ = std::move(*pendingSwitch);
+                                }
+                            }
+                            desktopSwitchRequested = true;
+                            break;
+                        }
                         {
                             std::lock_guard lock(stats->mutex);
                             stats->error = switchErr.empty() ? "Failed to open target display" : switchErr;
@@ -225,6 +279,10 @@ VideoPipeline::VideoPipeline(Display display,
                             lastCursorShape = shape;
                             if (onCursorShape) onCursorShape(shape);
                         }
+                        if (res == CaptureResult::DesktopSwitch) {
+                            desktopSwitchRequested = true;
+                            break;
+                        }
                         if (res == CaptureResult::Error) {
                             iterFailed = true;
                             break;
@@ -236,6 +294,7 @@ VideoPipeline::VideoPipeline(Display display,
                         const bool changed = (res == CaptureResult::Frame);
                         if (changed) {
                             consecutiveErrors = 0;
+                            switchGuard.reset();
                             settleRemaining = 6;
                         }
                         valid |= changed;
@@ -368,37 +427,88 @@ VideoPipeline::VideoPipeline(Display display,
                     }
                 }
             }
-            if (iterFailed) {
-                ++consecutiveErrors;
-                std::lock_guard lock(stats->mutex);
-                stats->error = iterErr.empty() ? "Windows capture failed" : iterErr;
+                    if (desktopSwitchRequested) break;
+                    if (iterFailed) {
+                        if (checkThreadInputDesktop().mismatch) {
+                            desktopSwitchRequested = true;
+                            break;
+                        }
+                        ++consecutiveErrors;
+                        std::lock_guard lock(stats->mutex);
+                        stats->error = iterErr.empty() ? "Windows capture failed" : iterErr;
+                    }
+                    if (stop.stop_requested()) break;
+                    if (switchRequested) {
+                        consecutiveErrors = 0;
+                        continue;
+                    }
+                    if (recreateRequested) {
+                        consecutiveErrors = 0;
+                        refreshDisplay();
+                        continue;
+                    }
+                    if (consecutiveErrors >= kMaxConsecutiveErrors) {
+                        fatalStop = true;
+                        break;
+                    }
+                    bool hasPending = false;
+                    {
+                        std::unique_lock lk(switchMutex_);
+                        switchCv_.wait_for(lk, std::chrono::milliseconds(150), [&] {
+                            return stop.stop_requested() || pendingDisplay_.has_value();
+                        });
+                        hasPending = pendingDisplay_.has_value();
+                    }
+                    if (!hasPending) refreshDisplay();
+                }
+                if (SUCCEEDED(init)) RoUninitialize();
+                SetThreadExecutionState(ES_CONTINUOUS);
+            });
+
+            captureThread.join();
+            if (assignedDesk) {
+                CloseDesktop(assignedDesk);
+                assignedDesk = nullptr;
             }
+            respawnedForDesktop = false;
+
             if (stop.stop_requested()) break;
-            if (switchRequested) {
-                consecutiveErrors = 0;
-                continue;
-            }
-            if (recreateRequested) {
-                consecutiveErrors = 0;
-                refreshDisplay();
-                continue;
-            }
-            if (consecutiveErrors >= kMaxConsecutiveErrors) {
+            if (fatalStop) {
                 if (onFatalStop) onFatalStop();
                 break;
             }
-            bool hasPending = false;
-            {
+            if (freshAttachBusy) {
+                ++consecutiveErrors;
+                if (consecutiveErrors >= kMaxConsecutiveErrors) {
+                    if (onFatalStop) onFatalStop();
+                    break;
+                }
                 std::unique_lock lk(switchMutex_);
                 switchCv_.wait_for(lk, std::chrono::milliseconds(150), [&] {
-                    return stop.stop_requested() || pendingDisplay_.has_value();
+                    return stop.stop_requested();
                 });
-                hasPending = pendingDisplay_.has_value();
+                continue;
             }
-            if (!hasPending) refreshDisplay();
+            if (desktopSwitchRequested) {
+                respawnedForDesktop = true;
+                stats->forceKeyFrame.store(true, std::memory_order_release);
+                const auto decision = evaluateDesktopRespawn(switchGuard);
+                if (decision.countAsError) {
+                    ++consecutiveErrors;
+                    if (consecutiveErrors >= kMaxConsecutiveErrors) {
+                        if (onFatalStop) onFatalStop();
+                        break;
+                    }
+                }
+                if (decision.backoffMs > 0) {
+                    std::unique_lock lk(switchMutex_);
+                    switchCv_.wait_for(lk, std::chrono::milliseconds(decision.backoffMs), [&] {
+                        return stop.stop_requested();
+                    });
+                }
+                continue;
+            }
         }
-        if (SUCCEEDED(init)) RoUninitialize();
-        SetThreadExecutionState(ES_CONTINUOUS);
     });
 }
 

@@ -130,8 +130,38 @@ static void testBgraToNv12OddDimensionsAndSubsampling() {
     for (uint8_t v : guard) CHECK(v == 0x5A);
 }
 
+static void testDesktopSwitchPolicy() {
+    DesktopSwitchGuard guard;
+    auto d1 = evaluateDesktopRespawn(guard);
+    CHECK(d1.backoffMs == 0 && !d1.countAsError);
+    auto d2 = evaluateDesktopRespawn(guard);
+    CHECK(d2.backoffMs == 0 && !d2.countAsError);
+    auto d3 = evaluateDesktopRespawn(guard);
+    CHECK(d3.backoffMs == 50 && !d3.countAsError);
+    auto d4 = evaluateDesktopRespawn(guard);
+    CHECK(d4.backoffMs == 50 && !d4.countAsError);
+    auto d5 = evaluateDesktopRespawn(guard);
+    CHECK(d5.backoffMs == 50 && !d5.countAsError);
+    auto d6 = evaluateDesktopRespawn(guard);
+    CHECK(d6.backoffMs == 150 && d6.countAsError);
+    auto d7 = evaluateDesktopRespawn(guard);
+    CHECK(d7.backoffMs == 150 && d7.countAsError);
+
+    guard.reset();
+    auto dReset = evaluateDesktopRespawn(guard);
+    CHECK(dReset.backoffMs == 0 && !dReset.countAsError);
+
+    CHECK(!shouldRetryFreshThreadDesktopAttach(0u));
+    CHECK(!shouldRetryFreshThreadDesktopAttach(5u));
+    CHECK(!shouldRetryFreshThreadDesktopAttach(170u));
+    CHECK(shouldRetryFreshThreadDesktopAttach(1u));
+    CHECK(shouldRetryFreshThreadDesktopAttach(2u));
+    CHECK(shouldRetryFreshThreadDesktopAttach(31u));
+}
+
 int main() {
     testSoftwareFallbackPolicy();
+    testDesktopSwitchPolicy();
     testBgraToNv12Bt709Colors();
     testBgraToNv12OddDimensionsAndSubsampling();
     std::printf("PASS test_software_fallback (%d checks)\n", g_checks);

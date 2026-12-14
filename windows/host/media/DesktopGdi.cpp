@@ -91,7 +91,10 @@ bool Desktop::tryEnableSecureGdiFallback(bool allowed, const DesktopSyncState& s
 }
 
 CaptureResult Desktop::captureSecureGdi(unsigned timeout, bool showCursor, std::string* err) {
-    const auto sync = syncThreadInputDesktopDetailed();
+    const auto sync = checkThreadInputDesktop();
+    if (sync.mismatch) {
+        return CaptureResult::DesktopSwitch;
+    }
     if (!sync.attachedToInput) {
         const DWORD winErr = sync.lastError != ERROR_SUCCESS ? sync.lastError : ERROR_ACCESS_DENIED;
         setHrError(HRESULT_FROM_WIN32(winErr), "Switch to secure desktop", err);
@@ -245,7 +248,9 @@ bool Desktop::initSoftwareGdiFallback(std::string* err) {
 }
 
 CaptureResult Desktop::captureSoftwareGdi(unsigned timeout, bool showCursor, std::string* err) {
-    syncThreadInputDesktopDetailed();
+    if (checkThreadInputDesktop().mismatch) {
+        return CaptureResult::DesktopSwitch;
+    }
     if (monitor_) {
         MONITORINFO mi{sizeof(mi)};
         if (GetMonitorInfoW(monitor_, &mi)) {

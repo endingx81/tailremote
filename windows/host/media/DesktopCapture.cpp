@@ -101,14 +101,19 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
         if (!isSecureDesktopActive()) {
             secureDupDeadline_ = 0;
             if (usingFallbackAdapter_) {
+                if (checkThreadInputDesktop().mismatch) {
+                    return CaptureResult::DesktopSwitch;
+                }
                 return CaptureResult::Recreate;
             }
             if (gdiSecureFallback_) {
+                if (checkThreadInputDesktop().mismatch) {
+                    return CaptureResult::DesktopSwitch;
+                }
                 gdiSecureFallback_ = false;
                 nextGdiCaptureAt_ = 0;
                 resetCachedCaptureState();
                 nextBridgeRetryAt_ = 0;
-                syncThreadInputDesktopDetailed();
                 if (openDefaultCapture(showCursor)) {
                     return CaptureResult::Timeout;
                 }
@@ -186,7 +191,10 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
     }
     if (!duplication_) {
         if (device_->GetDeviceRemovedReason() != S_OK) return CaptureResult::Recreate;
-        const auto sync = syncThreadInputDesktopDetailed();
+        const auto sync = checkThreadInputDesktop();
+        if (sync.mismatch) {
+            return CaptureResult::DesktopSwitch;
+        }
         const char* dupOp = "Duplicate desktop output";
         const HRESULT dupHr = duplicateOutput(&dupOp);
         if (FAILED(dupHr)) {
@@ -259,7 +267,10 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
             const ULONGLONG now = GetTickCount64();
             secureDupDeadline_ = startDeadlineOnce(secureDupDeadline_, now, kSecureDesktopGraceMs);
             if (now >= secureDupDeadline_) {
-                const auto sync = syncThreadInputDesktopDetailed();
+                const auto sync = checkThreadInputDesktop();
+                if (sync.mismatch) {
+                    return CaptureResult::DesktopSwitch;
+                }
                 if (tryEnableSecureGdiFallback(
                         shouldFallbackFromSecureTimeout(received_, true, sync.attachedToInput && sync.isSecure),
                         sync, DXGI_ERROR_WAIT_TIMEOUT, "Acquire first secure desktop frame", err)) {
@@ -279,8 +290,11 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
     }
     if (hr == DXGI_ERROR_ACCESS_LOST) {
         resetCachedCaptureState();
-        // Switch thread desktop (e.g., Default <-> Winlogon for lock screen / UAC).
-        syncThreadInputDesktopDetailed();
+        // Respawn capture on a fresh thread when the active input desktop changed (e.g., Default <-> Winlogon).
+        const auto sync = checkThreadInputDesktop();
+        if (sync.mismatch) {
+            return CaptureResult::DesktopSwitch;
+        }
         // Switch back to WGC when returning from Winlogon to the Default desktop.
         if (monitorCapture_ && !isSecureDesktopActive()) {
             secureDupDeadline_ = 0;
