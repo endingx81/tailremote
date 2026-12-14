@@ -1,5 +1,5 @@
 import { api } from './api.js';
-import { displayModeControls, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
+import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { t } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -91,6 +91,7 @@ export function installPanels({
   let streamUpdates = Promise.resolve();
   let disposeModes = () => {};
   let syncDataSaverUi = null;
+  let syncOpenDisplayPanel = null;
   let creatingVirtualDisplay = false;
 
   let update = null;
@@ -169,6 +170,7 @@ export function installPanels({
     input.releaseAll();
     disposeModes();
     syncDataSaverUi = null;
+    syncOpenDisplayPanel = null;
     content.replaceChildren();
     panel.setAttribute('aria-label', title);
     activeTrigger = trigger || null;
@@ -179,8 +181,10 @@ export function installPanels({
   }
 
   panel.addEventListener('close', () => {
+    if (panel.open) return;
     disposeModes();
     syncDataSaverUi = null;
+    syncOpenDisplayPanel = null;
     clearInterval(statTimer);
     if (activeTrigger) {
       activeTrigger.setAttribute('aria-expanded', 'false');
@@ -332,13 +336,24 @@ export function installPanels({
       const generation = getSelectionGeneration();
       const modeChanged = (updated, applied) => {
         if (!isSelectionCurrent(generation) || getDisplay()?.id !== updated.id) return;
+        const currentHost = getHost();
+        if (currentHost?.displays) {
+          setHost({
+            ...currentHost,
+            displays: currentHost.displays.map((d) => (d.id === updated.id ? updated : d)),
+          });
+        }
         setDisplay(updated);
         refreshBadges();
         if (!touchViewer && getPrefs()) zoom.setViewMode(getPrefs().view);
-        const activeMeta = listBox.querySelector('.displayRow.active .rowMeta');
-        if (activeMeta) {
-          const scaleText = Number((updated.pixelWidth / updated.width).toFixed(2)) + '×';
-          activeMeta.textContent = `${updated.width} × ${updated.height} · ${scaleText}`;
+        if (listBox.isConnected) {
+          const activeMeta = listBox.querySelector('.displayRow.active .rowMeta');
+          if (activeMeta) {
+            const scaleText = Number((updated.pixelWidth / updated.width).toFixed(2)) + '×';
+            activeMeta.textContent = `${updated.width} × ${updated.height} · ${scaleText}`;
+          }
+        } else if (applied) {
+          syncOpenDisplayPanel?.(updated);
         }
         if (applied && (getHost().platform === 'windows' || !getCurrent()?.id)) return connect();
       };
@@ -347,6 +362,15 @@ export function installPanels({
       } else {
         disposeModes = displayModeControls(modeHost, getDisplay().id, modeChanged, hostData);
       }
+    };
+    syncOpenDisplayPanel = (updated) => {
+      if (!listBox.isConnected || getDisplay()?.id !== updated.id) return;
+      const activeMeta = listBox.querySelector('.displayRow.active .rowMeta');
+      if (activeMeta) {
+        const scaleText = Number((updated.pixelWidth / updated.width).toFixed(2)) + '×';
+        activeMeta.textContent = `${updated.width} × ${updated.height} · ${scaleText}`;
+      }
+      if (!modeHost?.querySelector('fieldset:disabled')) renderModeControls(getHost());
     };
     if (!touchViewer || showModes) {
       content.append(el('div', null, 'panelDivider'));
@@ -385,16 +409,17 @@ export function installPanels({
       ]);
     const initialSignature = listSignature(hostSnapshot);
 
+    const statusVersion = getDisplayModeVersion();
     let latestHost;
     try {
       latestHost = await api('/api/status');
-      if (!isSelectionCurrent(generation)) return;
+      if (!isSelectionCurrent(generation) || !listBox.isConnected) return;
+      if (statusVersion !== getDisplayModeVersion() || modeHost?.querySelector('fieldset:disabled')) return;
       setHost(latestHost);
     } catch (error) {
       if (listBox.isConnected) listBox.append(el('p', error.message, 'sub'));
       return;
     }
-    if (!listBox.isConnected) return;
     const prevDisplay = getDisplay();
     if (!prevDisplay) return;
     const latestDisplay = (latestHost.displays || []).find((d) => d.id === prevDisplay.id);
@@ -414,7 +439,7 @@ export function installPanels({
     if (listSignature(latestHost) !== initialSignature) {
       renderDisplayList(latestHost);
     }
-    if (displayChanged && !modeHost?.querySelector('fieldset:disabled')) {
+    if (displayChanged) {
       renderModeControls(latestHost);
     }
   };
