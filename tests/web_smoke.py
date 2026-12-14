@@ -205,6 +205,8 @@ class SmokeHTTPHandler(http.server.SimpleHTTPRequestHandler):
     }
 
     status_state: dict[str, Any] = MOCK_STATUS
+    mode_requests: list[tuple[str, dict[str, Any]]] = []
+    win_modes: list[dict[str, int]] = []
 
     def log_message(self, format: str, *args: Any) -> None:
         pass
@@ -226,6 +228,9 @@ class SmokeHTTPHandler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/config":
             self._send_json({})
             return
+        if path.startswith("/api/displays/") and path.endswith("/modes"):
+            self._send_json(self.win_modes)
+            return
         if path == "/favicon.ico":
             self.send_response(204)
             self.end_headers()
@@ -236,12 +241,37 @@ class SmokeHTTPHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length") or 0)
-        if length > 0:
-            self.rfile.read(length)
+        raw = self.rfile.read(length) if length > 0 else b""
+        body: dict[str, Any] = {}
+        if raw:
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except ValueError:
+                body = {}
         path = urllib.parse.urlsplit(self.path).path
         if path == "/api/offer":
             self._send_json({"sessionID": "smoke-1", "sdp": ""})
             return
+        if path.startswith("/api/displays/") and path.endswith("/mode"):
+            self.mode_requests.append((path, body))
+            disp_id = urllib.parse.unquote(path[len("/api/displays/"):-len("/mode")])
+            for disp in self.status_state.get("displays") or []:
+                if disp.get("id") == disp_id:
+                    w = int(body.get("width") or disp["width"])
+                    h = int(body.get("height") or disp["height"])
+                    if self.status_state.get("platform") == "windows":
+                        disp["width"] = w
+                        disp["height"] = h
+                        disp["pixelWidth"] = w
+                        disp["pixelHeight"] = h
+                    else:
+                        scale = 2 if body.get("hiDPI") else 1
+                        disp["width"] = w
+                        disp["height"] = h
+                        disp["pixelWidth"] = w * scale
+                        disp["pixelHeight"] = h * scale
+                    self._send_json(disp)
+                    return
         self._send_json({"ok": True})
 
     def do_DELETE(self) -> None:
@@ -262,7 +292,13 @@ def main() -> int:
         subprocess.run([sys.executable, str(MINIFY_SCRIPT), str(web_dir)], check=True)
 
         status_state = dict(MOCK_STATUS)
-        handler_cls = type("BoundSmokeHTTPHandler", (SmokeHTTPHandler,), {"status_state": status_state})
+        mode_requests: list[tuple[str, dict[str, Any]]] = []
+        win_modes: list[dict[str, int]] = []
+        handler_cls = type(
+            "BoundSmokeHTTPHandler",
+            (SmokeHTTPHandler,),
+            {"status_state": status_state, "mode_requests": mode_requests, "win_modes": win_modes},
+        )
         handler = functools.partial(handler_cls, directory=str(web_dir))
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         port = server.server_address[1]
@@ -490,6 +526,148 @@ def main() -> int:
             )
             if not stale_ok or not all(stale_ok.values()):
                 raise RuntimeError(f"Stale display/update regression check failed: {stale_ok!r}")
+
+            # Notch-aware fullscreen Match Screen check (macOS host, Windows host, external 1080p)
+            def wait_until(pred, err_msg: str) -> None:
+                dl = time.monotonic() + 5.0
+                while time.monotonic() < dl:
+                    if pred():
+                        return
+                    time.sleep(0.05)
+                raise RuntimeError(err_msg)
+
+            def read_match_state() -> dict[str, Any]:
+                return cdp.evaluate(
+                    """(() => {
+                      const btn = document.querySelector('#panel [data-match]');
+                      const dot = document.getElementById('displayMismatchDot');
+                      return { label: btn?.textContent?.trim(), disabled: btn?.disabled, dotHidden: dot?.hidden };
+                    })()""",
+                    session_id,
+                )
+
+            def load_display_and_open_panel(disp_id: str) -> None:
+                cdp.evaluate("document.getElementById('reconnect').click()", session_id)
+                wait_until(
+                    lambda: cdp.evaluate(f"location.pathname === '/display/{disp_id}'", session_id),
+                    f"Timed out loading {disp_id} for notched fullscreen test",
+                )
+                cdp.evaluate("document.getElementById('displayButton').click()", session_id)
+
+            cdp.evaluate(
+                """(() => {
+                  window.__trMock = { sw: 1280, sh: 832, dpr: 2, stageW: 1280, stageH: 800, fs: true };
+                  Object.defineProperty(window, 'screen', {
+                    configurable: true,
+                    get: () => ({ width: window.__trMock.sw, height: window.__trMock.sh, availWidth: window.__trMock.sw, availHeight: window.__trMock.sh }),
+                  });
+                  Object.defineProperty(window, 'devicePixelRatio', {
+                    configurable: true,
+                    get: () => window.__trMock.dpr,
+                  });
+                  const viewer = document.getElementById('viewer');
+                  const stage = document.getElementById('stage');
+                  Object.defineProperty(document, 'fullscreenElement', {
+                    configurable: true,
+                    get: () => (window.__trMock.fs ? viewer : null),
+                  });
+                  stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: window.__trMock.stageW, height: window.__trMock.stageH });
+                })()""",
+                session_id,
+            )
+
+            # 1) Notched MacBook fullscreen against macOS host
+            status_state["platform"] = "macos"
+            status_state["displays"] = [
+                {
+                    "id": "mac-1",
+                    "name": "Mac Display",
+                    "width": 1280,
+                    "height": 832,
+                    "pixelWidth": 2560,
+                    "pixelHeight": 1664,
+                    "primary": True,
+                    "isVirtual": False,
+                    "modes": [[1280, 832, 2], [1280, 800, 2], [1920, 1080, 1]],
+                }
+            ]
+            mode_requests.clear()
+            load_display_and_open_panel("mac-1")
+            mac_before = read_match_state()
+            if mac_before != {"label": "Match my screen (1280 × 800)", "disabled": False, "dotHidden": False}:
+                raise RuntimeError(f"Notched macOS fullscreen pre-match mismatch: {mac_before!r}")
+
+            cdp.evaluate("document.querySelector('#panel [data-match]').click()", session_id)
+            wait_until(
+                lambda: len(mode_requests) >= 1 and cdp.evaluate("document.querySelector('#panel [data-match]')?.disabled === true", session_id),
+                "Timed out waiting for notched macOS Match Screen POST",
+            )
+            if mode_requests[-1] != ("/api/displays/mac-1/mode", {"width": 1280, "height": 800, "hiDPI": True}):
+                raise RuntimeError(f"Unexpected macOS mode POST payload: {mode_requests[-1]!r}")
+            mac_after = read_match_state()
+            if mac_after != {"label": "Matched (1280 × 800)", "disabled": True, "dotHidden": True}:
+                raise RuntimeError(f"Notched macOS fullscreen post-match mismatch: {mac_after!r}")
+
+            # 2) Notched MacBook fullscreen against Windows host
+            status_state["platform"] = "windows"
+            win_modes[:] = [{"width": 2560, "height": 1664}, {"width": 2560, "height": 1600}]
+            status_state["displays"] = [
+                {
+                    "id": "win-1",
+                    "name": "Win Display",
+                    "width": 2560,
+                    "height": 1664,
+                    "pixelWidth": 2560,
+                    "pixelHeight": 1664,
+                    "primary": True,
+                    "isVirtual": False,
+                    "modes": list(win_modes),
+                }
+            ]
+            mode_requests.clear()
+            load_display_and_open_panel("win-1")
+            win_before = read_match_state()
+            if win_before != {"label": "Match my screen (2560 × 1600)", "disabled": False, "dotHidden": False}:
+                raise RuntimeError(f"Notched Windows fullscreen pre-match mismatch: {win_before!r}")
+
+            cdp.evaluate("document.querySelector('#panel [data-match]').click()", session_id)
+            wait_until(
+                lambda: len(mode_requests) >= 1 and cdp.evaluate("document.querySelector('#panel [data-match]')?.disabled === true", session_id),
+                "Timed out waiting for notched Windows Match Screen POST",
+            )
+            win_path, win_body = mode_requests[-1]
+            if win_path != "/api/displays/win-1/mode" or win_body.get("width") != 2560 or win_body.get("height") != 1600:
+                raise RuntimeError(f"Unexpected Windows mode POST payload: {mode_requests[-1]!r}")
+            if not cdp.evaluate("document.getElementById('displayMismatchDot').hidden === true", session_id):
+                raise RuntimeError("Windows #displayMismatchDot stayed visible after matching 2560x1600")
+
+            # 3) External 1920x1080 display fullscreen (already matched)
+            cdp.evaluate(
+                """(() => {
+                  window.__trMock = { sw: 1920, sh: 1080, dpr: 1, stageW: 1920, stageH: 1080, fs: true };
+                  window.dispatchEvent(new Event('resize'));
+                  document.dispatchEvent(new Event('fullscreenchange'));
+                })()""",
+                session_id,
+            )
+            status_state["platform"] = "macos"
+            status_state["displays"] = [
+                {
+                    "id": "ext-1",
+                    "name": "External 1080p",
+                    "width": 1920,
+                    "height": 1080,
+                    "pixelWidth": 1920,
+                    "pixelHeight": 1080,
+                    "primary": True,
+                    "isVirtual": False,
+                    "modes": [[1920, 1080, 1]],
+                }
+            ]
+            load_display_and_open_panel("ext-1")
+            ext_state = read_match_state()
+            if ext_state != {"label": "Matched (1920 × 1080)", "disabled": True, "dotHidden": True}:
+                raise RuntimeError(f"External 1080p fullscreen match check failed: {ext_state!r}")
 
             time.sleep(0.15)
 

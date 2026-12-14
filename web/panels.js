@@ -1,5 +1,5 @@
 import { api } from './api.js';
-import { displayModeControls, windowsDisplayModes } from './display-mode.js';
+import { displayModeControls, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { t } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -301,11 +301,7 @@ export function installPanels({
                 }, 1000)
               : null;
           try {
-            const created = await api('/api/displays', 'POST', {
-              width: screen.width,
-              height: screen.height,
-              hiDPI: window.devicePixelRatio >= 1.5,
-            });
+            const created = await api('/api/displays', 'POST', viewerMatchTarget(hostData.platform));
             if (!isSelectionCurrent(creationGeneration)) return;
             await selectDisplay(created, true, creationGeneration);
           } catch (error) {
