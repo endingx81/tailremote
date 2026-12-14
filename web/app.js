@@ -516,13 +516,20 @@ function startViewer() {
   $('switchDirection').onclick = () => connect(true);
   $('keepDirection').onclick = () => showConnection(t('conn.kept'), true);
   $('reconnect').onclick = load;
+  $('dataSaverButton').onclick = () => {
+    if (hostUpdating || !display || !prefs) return;
+    resetStartupRecovery();
+    prefs.dataSaver = true;
+    prefs.fps = streamMode(prefs).fps;
+    save();
+    refreshBadges();
+    connect();
+  };
   $('fallbackH264Button').onclick = () => {
     if (hostUpdating || !display || !prefs) return;
     resetStartupRecovery();
     resetHevcAutoFallback();
     prefs.codec = 'H264';
-    prefs.dataSaver = true;
-    prefs.fps = streamMode(prefs).fps;
     save();
     refreshBadges();
     connect();

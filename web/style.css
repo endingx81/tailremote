@@ -331,23 +331,22 @@ body.view-mode {
   background: #1d4ed8;
   border-color: #60a5fa;
 }
-#connection :is(#addVirtualButton, #keepDirection, #copyForAI) {
+#connection :is(#addVirtualButton, #keepDirection, #copyForAI, #dataSaverButton, #fallbackH264Button) {
   display: inline-flex;
   align-items: center;
   padding: 8px 16px;
   font-size: 13.5px;
   font-weight: 550;
-  color: #e4e4e7;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f4f4f5;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 999px;
   text-decoration: none;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  opacity: 0.86;
+  transition: opacity 0.15s ease, transform 0.08s ease;
 }
-#connection :is(#addVirtualButton, #keepDirection, #copyForAI):hover {
-  background: rgba(255, 255, 255, 0.15);
-  border-color: rgba(255, 255, 255, 0.24);
-  color: #ffffff;
+#connection :is(#addVirtualButton, #keepDirection, #copyForAI, #dataSaverButton, #fallbackH264Button):hover {
+  opacity: 1;
 }
 #connection #copyForAI.copied {
   background: rgba(34, 197, 94, 0.18);

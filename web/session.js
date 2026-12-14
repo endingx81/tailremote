@@ -509,8 +509,11 @@ export function initSession({
                   error: 'No video frames decoded after recovery retries',
                 });
                 const prefsNow = getPrefs();
-                if (prefsNow && hostSupportsH264 && (prefsNow.codec !== 'H264' || !prefsNow.dataSaver)) {
-                  $('fallbackH264Button').hidden = false;
+                if (prefsNow) {
+                  const decodeStalled = Boolean(diagAfter && diagAfter.packetsReceived > 0 && diagAfter.framesDecoded === 0);
+                  const alreadyH264 = prefsNow.codec === 'H264' || /h264/i.test(diagAfter?.codec || '');
+                  if (!prefsNow.dataSaver) $('dataSaverButton').hidden = false;
+                  if (decodeStalled && hostSupportsH264 && !alreadyH264) $('fallbackH264Button').hidden = false;
                 }
               }
             } else {
