@@ -563,9 +563,7 @@ function startViewer() {
     if (!toolbar.classList.contains('collapsed') && !panel.open) collapse();
   });
 
-  const zoom = touchViewer ? createZoom(stage, video) : createDesktopView(stage, video, $('desktopExtent'), () => (
-    display && display.width > 0 ? display.pixelWidth / display.width : devicePixelRatio
-  ));
+  const zoom = touchViewer ? createZoom(stage, video) : createDesktopView(stage, video, $('desktopExtent'));
   transfer = installTransfer({
     stage,
     zoom,

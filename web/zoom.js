@@ -256,38 +256,93 @@ export function createZoom(stage, video) {
 }
 
 
-export function createDesktopView(stage, video, extent, getHostScale) {
+export function createDesktopView(stage, video, extent) {
   let viewMode = 'fit';
-  let viewport, imageWidth = 0, imageHeight = 0;
+  let viewport = { left: 0, top: 0, width: 0, height: 0 };
+  let imageWidth = 0, imageHeight = 0, imageLeft = 0, imageTop = 0;
+  let cachedFrame = null, cachedScrollLeft = 0, cachedScrollTop = 0;
+  let appliedW = -1, appliedH = -1, appliedL = -1, appliedT = -1;
   stage.classList.add('desktopView');
   extent.hidden = false;
 
+  function currentDpr() {
+    const raw = window.devicePixelRatio;
+    return Number.isFinite(raw) && raw > 0 ? raw : 1;
+  }
+
+  function scrollbarSize(boundsSize, offsetSize, clientSize) {
+    if (Number.isFinite(offsetSize) && Number.isFinite(clientSize)) {
+      return Math.max(0, offsetSize - clientSize);
+    }
+    if (Number.isFinite(clientSize)) {
+      return Math.max(0, Math.round(boundsSize) - clientSize);
+    }
+    return 0;
+  }
+
+  function snapCenter(view, image, dpr) {
+    const gap = Math.round((view - image) * dpr);
+    return gap > 1 ? Math.floor(gap / 2) / dpr : 0;
+  }
+
+  function applyLayout(w, h, l, t) {
+    if (w === appliedW && h === appliedH && l === appliedL && t === appliedT) return;
+    appliedW = w;
+    appliedH = h;
+    appliedL = l;
+    appliedT = t;
+    extent.style.width = w + 'px';
+    extent.style.height = h + 'px';
+    video.style.width = w + 'px';
+    video.style.height = h + 'px';
+    video.style.transform = 'translate(' + l + 'px,' + t + 'px)';
+  }
+
   function measure() {
     const bounds = stage.getBoundingClientRect();
-    const width = stage.clientWidth;
-    const height = stage.clientHeight;
+    const offsetWidth = stage.offsetWidth;
+    const offsetHeight = stage.offsetHeight;
+    const clientWidth = stage.clientWidth;
+    const clientHeight = stage.clientHeight;
+    const videoWidth = video.videoWidth;
+    const videoHeight = video.videoHeight;
+    const dpr = currentDpr();
+    const width = Math.max(0, bounds.width - scrollbarSize(bounds.width, offsetWidth, clientWidth));
+    const height = Math.max(0, bounds.height - scrollbarSize(bounds.height, offsetHeight, clientHeight));
     viewport = { left: bounds.left, top: bounds.top, width, height };
-    const hostScale = typeof getHostScale === 'function' ? Number(getHostScale()) : 0;
-    const logicalScale = hostScale > 0 ? 1 / hostScale : 1 / devicePixelRatio;
-    const scale = viewMode === 'actual' ? logicalScale :
-      Math.min(width / video.videoWidth, height / video.videoHeight);
-    imageWidth = video.videoWidth * scale || 0;
-    imageHeight = video.videoHeight * scale || 0;
-    extent.style.width = imageWidth + 'px';
-    extent.style.height = imageHeight + 'px';
-    const left = Math.max(0, (width - imageWidth) / 2);
-    const top = Math.max(0, (height - imageHeight) / 2);
-    video.style.width = imageWidth + 'px';
-    video.style.height = imageHeight + 'px';
-    video.style.transform = 'translate(' + left + 'px,' + top + 'px)';
+    if (!width || !height || !videoWidth || !videoHeight) {
+      imageWidth = 0;
+      imageHeight = 0;
+      imageLeft = 0;
+      imageTop = 0;
+      cachedFrame = null;
+      applyLayout(0, 0, 0, 0);
+      return;
+    }
+    const scale = viewMode === 'actual' ? 1 / dpr : Math.min(width / videoWidth, height / videoHeight);
+    imageWidth = videoWidth * scale;
+    imageHeight = videoHeight * scale;
+    imageLeft = snapCenter(width, imageWidth, dpr);
+    imageTop = snapCenter(height, imageHeight, dpr);
+    cachedScrollLeft = 0;
+    cachedScrollTop = 0;
+    cachedFrame = {
+      left: viewport.left + imageLeft,
+      top: viewport.top + imageTop,
+      width: imageWidth,
+      height: imageHeight,
+    };
+    applyLayout(imageWidth, imageHeight, imageLeft, imageTop);
   }
 
   new ResizeObserver(measure).observe(stage);
   video.addEventListener('resize', measure);
   video.addEventListener('emptied', measure);
   window.addEventListener('resize', measure);
+  let densityQuery = null;
   function watchDensity() {
-    matchMedia('(resolution: ' + devicePixelRatio + 'dppx)').addEventListener('change', () => {
+    densityQuery = matchMedia('(resolution: ' + currentDpr() + 'dppx)');
+    densityQuery.addEventListener('change', () => {
       measure();
       watchDensity();
     }, { once: true });
@@ -298,12 +353,20 @@ export function createDesktopView(stage, video, extent, getHostScale) {
     get viewport() { return viewport; },
     get frame() {
       if (!imageWidth || !imageHeight) return null;
-      return {
-        left: viewport.left + Math.max(0, (viewport.width - imageWidth) / 2) - stage.scrollLeft,
-        top: viewport.top + Math.max(0, (viewport.height - imageHeight) / 2) - stage.scrollTop,
-        width: imageWidth,
-        height: imageHeight,
-      };
+      if (viewMode !== 'actual') return cachedFrame;
+      const sl = stage.scrollLeft || 0;
+      const st = stage.scrollTop || 0;
+      if (sl !== cachedScrollLeft || st !== cachedScrollTop) {
+        cachedScrollLeft = sl;
+        cachedScrollTop = st;
+        cachedFrame = {
+          left: viewport.left + imageLeft - sl,
+          top: viewport.top + imageTop - st,
+          width: imageWidth,
+          height: imageHeight,
+        };
+      }
+      return cachedFrame;
     },
     get viewMode() { return viewMode; },
     setViewMode(next) {
