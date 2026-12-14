@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { viewerMatchTarget } from './display-mode.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
 import { installInput } from './input.js';
@@ -159,7 +160,11 @@ function startViewer() {
 
   function refreshBadges() {
     if (!display || !prefs) return;
-    const mismatch = !phoneViewer && (display.width !== screen.width || display.height !== screen.height);
+    const isWin = host?.platform === 'windows';
+    const target = viewerMatchTarget(host?.platform);
+    const curW = isWin ? (display.pixelWidth || display.width) : display.width;
+    const curH = isWin ? (display.pixelHeight || display.height) : display.height;
+    const mismatch = !phoneViewer && (curW !== target.width || curH !== target.height);
     $('displayMismatchDot').hidden = !mismatch;
     setLabel('qualityButton', prefs.dataSaver ? t('panel.dataSaver') : prefs.fps + ' fps');
     $('qualityButton').title = t('toolbar.streamTitle');
@@ -232,10 +237,14 @@ function startViewer() {
   document.addEventListener('fullscreenchange', () => {
     const active = Boolean(document.fullscreenElement);
     syncFullscreenButton();
+    refreshBadges();
     if (active) navigator.keyboard?.lock?.(['Escape']).catch(() => {});
     else navigator.keyboard?.unlock?.();
   });
-  window.addEventListener('resize', syncFullscreenButton);
+  window.addEventListener('resize', () => {
+    syncFullscreenButton();
+    refreshBadges();
+  });
   syncFullscreenButton();
   $('full').onclick = async () => {
     if (document.fullscreenElement) await document.exitFullscreen();
@@ -345,18 +354,13 @@ function startViewer() {
     if (!isSelectionCurrent(generation)) return;
     if (next.isVirtual && matchViewer && !phoneViewer) {
       const isWin = host.platform === 'windows';
-      const dpr = Math.max(1, window.devicePixelRatio || 1);
-      const targetW = isWin ? Math.round(screen.width * dpr) : screen.width;
-      const targetH = isWin ? Math.round(screen.height * dpr) : screen.height;
+      const target = viewerMatchTarget(host.platform);
       const curW = isWin ? (next.pixelWidth || next.width) : next.width;
       const curH = isWin ? (next.pixelHeight || next.height) : next.height;
-      const wantHiDPI = !isWin && dpr >= 1.5;
       const curHiDPI = !isWin && (next.pixelWidth || next.width) > next.width;
-      if (curW !== targetW || curH !== targetH || curHiDPI !== wantHiDPI) {
+      if (curW !== target.width || curH !== target.height || curHiDPI !== target.hiDPI) {
         try {
-          next = await api('/api/displays/' + encodeURIComponent(next.id) + '/mode', 'POST', isWin
-            ? { width: targetW, height: targetH, hiDPI: false }
-            : { width: targetW, height: targetH, hiDPI: wantHiDPI });
+          next = await api('/api/displays/' + encodeURIComponent(next.id) + '/mode', 'POST', target);
         } catch {
           // Keep current virtual mode if the host cannot apply this geometry.
         }
@@ -528,11 +532,7 @@ function startViewer() {
     button.disabled = true;
     const generation = beginSelection();
     try {
-      const created = await api('/api/displays', 'POST', {
-        width: screen.width,
-        height: screen.height,
-        hiDPI: window.devicePixelRatio >= 1.5,
-      });
+      const created = await api('/api/displays', 'POST', viewerMatchTarget(host?.platform));
       await selectDisplay(created, true, generation);
     } catch (error) {
       if (!isSelectionCurrent(generation)) return;
