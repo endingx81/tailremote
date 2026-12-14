@@ -263,26 +263,86 @@ struct TSAccess: Sendable {
         )
     }
 
+    enum ServeRouteState: Equatable {
+        case alreadyConfigured
+        case needsConfigure
+    }
+
+    private static func isOwnServeWebEntry(_ value: Any, localPort: UInt16) -> Bool {
+        guard let webEntry = value as? [String: Any],
+              let handlers = webEntry["Handlers"] as? [String: Any],
+              handlers.count == 1,
+              let rootHandler = handlers["/"] as? [String: Any],
+              rootHandler["Path"] == nil,
+              rootHandler["Text"] == nil,
+              let proxy = rootHandler["Proxy"] as? String else {
+            return false
+        }
+        return proxy == "http://127.0.0.1:\(localPort)" || proxy == "http://localhost:\(localPort)"
+    }
+
+    static func evaluateServeConfig(
+        _ config: [String: Any],
+        authority: String,
+        remotePort: Int = remotePort,
+        localPort: UInt16 = localPort
+    ) throws -> ServeRouteState {
+        let portKey = String(remotePort)
+        let portSuffix = ":\(remotePort)"
+        if let allowFunnel = config["AllowFunnel"] as? [String: Any] {
+            for key in allowFunnel.keys where key.hasSuffix(portSuffix) {
+                if JSONObject.bool(allowFunnel, key) == true {
+                    throw AccessError("Tailscale port \(remotePort) is public. TailRemote requires a private Serve route.")
+                }
+            }
+        }
+        let tcpMap = config["TCP"] as? [String: Any]
+        let rawTCP = tcpMap?[portKey]
+        let tcpExists = rawTCP != nil
+        let tcpIsHTTPS = (rawTCP as? [String: Any]).flatMap { JSONObject.bool($0, "HTTPS") } == true
+
+        if tcpExists && !tcpIsHTTPS {
+            throw AccessError("Tailscale port \(remotePort) already serves a different application.")
+        }
+
+        let webMap = config["Web"] as? [String: Any] ?? [:]
+        var portWebCount = 0
+        var hasCurrentAuthority = false
+        var allPortWebEntriesAreOurs = true
+
+        for (key, value) in webMap where key.hasSuffix(portSuffix) {
+            portWebCount += 1
+            if key == authority {
+                hasCurrentAuthority = true
+            }
+            if !isOwnServeWebEntry(value, localPort: localPort) {
+                allPortWebEntriesAreOurs = false
+            }
+        }
+
+        if portWebCount == 0 {
+            if tcpExists {
+                throw AccessError("Tailscale port \(remotePort) already serves a different application.")
+            }
+            return .needsConfigure
+        }
+
+        guard allPortWebEntriesAreOurs else {
+            throw AccessError("Tailscale port \(remotePort) already serves a different application.")
+        }
+
+        if tcpIsHTTPS && hasCurrentAuthority {
+            return .alreadyConfigured
+        }
+        return .needsConfigure
+    }
+
     private static func configure() throws -> TSAccess {
         let cli = try executable()
         let validated = try validateStatus(data: run(cli, ["status", "--json"]))
         let authority = "\(validated.host):\(remotePort)"
         let config = try JSONObject.decode(run(cli, ["serve", "status", "--json"]))
-        let allowFunnel = config["AllowFunnel"] as? [String: Any]
-        guard (allowFunnel.flatMap { JSONObject.bool($0, authority) }) != true else {
-            throw AccessError("Tailscale port \(remotePort) is public. TailRemote requires a private Serve route.")
-        }
-        let tcpMap = config["TCP"] as? [String: Any]
-        if let tcp = tcpMap?[String(remotePort)] as? [String: Any] {
-            let webMap = config["Web"] as? [String: Any]
-            let webEntry = webMap?[authority] as? [String: Any]
-            let handlers = webEntry?["Handlers"] as? [String: Any]
-            let rootHandler = handlers?["/"] as? [String: Any]
-            let proxy = rootHandler?["Proxy"] as? String
-            guard JSONObject.bool(tcp, "HTTPS") == true, proxy == localURL.absoluteString else {
-                throw AccessError("Tailscale port \(remotePort) already serves a different application.")
-            }
-        } else {
+        if try evaluateServeConfig(config, authority: authority) == .needsConfigure {
             _ = try run(cli, ["serve", "--bg", "--https=\(remotePort)", localURL.absoluteString])
         }
         return TSAccess(url: validated.url, addresses: validated.addresses, peers: validated.peers)

@@ -608,4 +608,171 @@ final class TSAccessTests: XCTestCase {
         await fulfillment(of: [secondSyncDone], timeout: 2.0)
         XCTAssertEqual(attempts, 2)
     }
+
+    private func decodeServeJSON(_ json: String) throws -> [String: Any] {
+        try JSONObject.decode(Data(json.utf8))
+    }
+
+    private func assertServeConflict(_ json: String, authority: String = "new-mac.tail12345.ts.net:7443", file: StaticString = #filePath, line: UInt = #line) throws {
+        let config = try decodeServeJSON(json)
+        XCTAssertThrowsError(try TSAccess.evaluateServeConfig(config, authority: authority), file: file, line: line) { error in
+            XCTAssertEqual(
+                error.localizedDescription,
+                "Tailscale port 7443 already serves a different application.",
+                file: file,
+                line: line
+            )
+        }
+    }
+
+    func testEvaluateServeConfigAcceptsCurrentAndStaleOwnMappings() throws {
+        let authority = "new-mac.tail12345.ts.net:7443"
+
+        let empty = try decodeServeJSON("{}")
+        XCTAssertEqual(try TSAccess.evaluateServeConfig(empty, authority: authority), .needsConfigure)
+
+        let current127 = try decodeServeJSON("""
+        {
+          "TCP": { "7443": { "HTTPS": true } },
+          "Web": {
+            "new-mac.tail12345.ts.net:7443": {
+              "Handlers": { "/": { "Proxy": "http://127.0.0.1:17581" } }
+            },
+            "new-mac.tail12345.ts.net:443": {
+              "Handlers": { "/": { "Proxy": "http://127.0.0.1:8080" } }
+            }
+          }
+        }
+        """)
+        XCTAssertEqual(try TSAccess.evaluateServeConfig(current127, authority: authority), .alreadyConfigured)
+
+        let currentLocalhost = try decodeServeJSON("""
+        {
+          "TCP": { "7443": { "HTTPS": true } },
+          "Web": {
+            "new-mac.tail12345.ts.net:7443": {
+              "Handlers": { "/": { "Proxy": "http://localhost:17581" } }
+            }
+          }
+        }
+        """)
+        XCTAssertEqual(try TSAccess.evaluateServeConfig(currentLocalhost, authority: authority), .alreadyConfigured)
+
+        let renamedStaleOnly = try decodeServeJSON("""
+        {
+          "TCP": { "7443": { "HTTPS": true } },
+          "Web": {
+            "old-mac.tail12345.ts.net:7443": {
+              "Handlers": { "/": { "Proxy": "http://127.0.0.1:17581" } }
+            }
+          }
+        }
+        """)
+        XCTAssertEqual(try TSAccess.evaluateServeConfig(renamedStaleOnly, authority: authority), .needsConfigure)
+
+        let currentAndStale = try decodeServeJSON("""
+        {
+          "TCP": { "7443": { "HTTPS": true } },
+          "Web": {
+            "old-mac.tail12345.ts.net:7443": {
+              "Handlers": { "/": { "Proxy": "http://127.0.0.1:17581" } }
+            },
+            "new-mac.tail12345.ts.net:7443": {
+              "Handlers": { "/": { "Proxy": "http://127.0.0.1:17581" } }
+            }
+          }
+        }
+        """)
+        XCTAssertEqual(try TSAccess.evaluateServeConfig(currentAndStale, authority: authority), .alreadyConfigured)
+    }
+
+    func testEvaluateServeConfigRejectsForeignMixedAndRawTCPConflicts() throws {
+        try assertServeConflict("""
+        {
+          "TCP": { "7443": { "HTTPS": true } },
+          "Web": {
+            "old-mac.tail12345.ts.net:7443": {
+              "Handlers": { "/": { "Proxy": "http://127.0.0.1:8080" } }
+            }
+          }
+        }
+        """)
+
+        try assertServeConflict("""
+        {
+          "TCP": { "7443": { "HTTPS": true } },
+          "Web": {
+            "old-mac.tail12345.ts.net:7443": {
+              "Handlers": {
+                "/": { "Proxy": "http://127.0.0.1:17581" },
+                "/api": { "Proxy": "http://127.0.0.1:9000" }
+              }
+            }
+          }
+        }
+        """)
+
+        try assertServeConflict("""
+        {
+          "TCP": { "7443": { "HTTPS": true } },
+          "Web": {
+            "old-mac.tail12345.ts.net:7443": {
+              "Handlers": { "/app": { "Proxy": "http://127.0.0.1:17581" } }
+            }
+          }
+        }
+        """)
+
+        try assertServeConflict("""
+        {
+          "TCP": { "7443": { "HTTPS": true } },
+          "Web": {
+            "old-mac.tail12345.ts.net:7443": {
+              "Handlers": { "/": { "Path": "/var/www" } }
+            }
+          }
+        }
+        """)
+
+        try assertServeConflict("""
+        {
+          "TCP": { "7443": { "TCPForward": "127.0.0.1:17581" } }
+        }
+        """)
+
+        try assertServeConflict("""
+        {
+          "TCP": { "7443": { "HTTPS": true } },
+          "Web": {}
+        }
+        """)
+
+        try assertServeConflict("""
+        {
+          "TCP": { "7443": { "HTTPS": true } },
+          "Web": {
+            "new-mac.tail12345.ts.net:7443": {
+              "Handlers": { "/": { "Proxy": "http://127.0.0.1:17581" } }
+            },
+            "other-mac.tail12345.ts.net:7443": {
+              "Handlers": { "/": { "Proxy": "http://127.0.0.1:9000" } }
+            }
+          }
+        }
+        """)
+
+        for funnelJSON in [
+            #"{ "AllowFunnel": { "new-mac.tail12345.ts.net:7443": true } }"#,
+            #"{ "AllowFunnel": { "old-mac.tail12345.ts.net:7443": true } }"#,
+            #"{ "AllowFunnel": { "old-mac.tail12345.ts.net:7443": true }, "TCP": { "7443": { "HTTPS": true } }, "Web": { "old-mac.tail12345.ts.net:7443": { "Handlers": { "/": { "Proxy": "http://127.0.0.1:17581" } } } } }"#
+        ] {
+            let cfg = try decodeServeJSON(funnelJSON)
+            XCTAssertThrowsError(try TSAccess.evaluateServeConfig(cfg, authority: "new-mac.tail12345.ts.net:7443")) { error in
+                XCTAssertEqual(
+                    error.localizedDescription,
+                    "Tailscale port 7443 is public. TailRemote requires a private Serve route."
+                )
+            }
+        }
+    }
 }
