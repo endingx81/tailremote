@@ -297,6 +297,24 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
     const tr_jv_t *upd = tr_jv_get(root, "update");
     const char *ver = tr_jv_str(tr_jv_get(upd, "current"), NULL);
     if (ver && ver[0]) snprintf(st->version, sizeof(st->version), "%s", ver);
+    const char *ustate = tr_jv_str(tr_jv_get(upd, "state"), NULL);
+    const char *ulatest = tr_jv_str(tr_jv_get(upd, "latest"), NULL);
+    if (ustate && strcmp(ustate, "available") == 0 && ulatest && ulatest[0]) {
+        st->update_available = true;
+        snprintf(st->update_latest, sizeof(st->update_latest), "%s", ulatest);
+        const char *unotes = tr_jv_str(tr_jv_get(upd, "notes"), NULL);
+        snprintf(st->update_notes, sizeof(st->update_notes), "%s", unotes ? unotes : "");
+        const char *urel = tr_jv_str(tr_jv_get(upd, "releaseUrl"), NULL);
+        snprintf(st->update_release_url, sizeof(st->update_release_url), "%s", urel ? urel : "");
+        const char *upkg = tr_jv_str(tr_jv_get(upd, "pkgUrl"), NULL);
+        snprintf(st->update_pkg_url, sizeof(st->update_pkg_url), "%s", upkg ? upkg : "");
+    } else {
+        st->update_available = false;
+        st->update_latest[0] = '\0';
+        st->update_notes[0] = '\0';
+        st->update_release_url[0] = '\0';
+        st->update_pkg_url[0] = '\0';
+    }
 
     const tr_jv_t *disps = tr_jv_get(root, "displays");
     if (tr_jv_is_arr(disps)) {
@@ -441,6 +459,14 @@ void tr_panel_populate_preview_state(tr_panel_state_t *st) {
     st->active_sessions = 0;
     st->display_count = 1;
     st->launch_at_login = true;
+
+    const char *preview_upd = getenv("TAILREMOTE_PREVIEW_UPDATE");
+    if (preview_upd && preview_upd[0]) {
+        st->update_available = true;
+        snprintf(st->update_latest, sizeof(st->update_latest), "%s", preview_upd);
+        snprintf(st->update_release_url, sizeof(st->update_release_url),
+                 "https://github.com/LewisOrton/tailremote/releases/tag/v%s", preview_upd);
+    }
 
     st->share_tab = TR_TAB_TAILSCALE;
     st->direct_enabled = false;

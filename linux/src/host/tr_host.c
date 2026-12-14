@@ -412,9 +412,41 @@ static void cleanup_idle_virtual_display(tr_host_t *host) {
     pthread_mutex_unlock(&host->vdisp_mu);
 }
 
+static uint64_t run_update_check(tr_host_t *host, uint64_t now) {
+    tr_update_info_t info;
+    if (!tr_update_fetch(TAILREMOTE_VERSION, &host->update_stop, &info)) {
+        return now + 30ULL * 60ULL * 1000ULL;
+    }
+
+    char notify_ver[64] = {0};
+    pthread_mutex_lock(&host->mu);
+    if (!host->stopping) {
+        host->update = info;
+        if (info.available && info.latest[0] &&
+            strcmp(host->notified_update_version, info.latest) != 0) {
+            snprintf(host->notified_update_version, sizeof(host->notified_update_version),
+                     "%s", info.latest);
+            snprintf(notify_ver, sizeof(notify_ver), "%s", info.latest);
+        }
+    }
+    pthread_mutex_unlock(&host->mu);
+
+    if (notify_ver[0]) {
+        char body[192];
+        snprintf(body, sizeof(body),
+                 "TailRemote v%s is available. Click Update in the TailRemote panel to upgrade.",
+                 notify_ver);
+        (void)tr_omarchy_notify("TailRemote update available", body);
+    }
+    return now + 6ULL * 3600ULL * 1000ULL;
+}
+
 static void *reaper_thread_main(void *arg) {
     tr_host_t *host = (tr_host_t *)arg;
-    uint64_t last_ts_check_ms = tr_host_now_ms();
+    uint64_t start_ms = tr_host_now_ms();
+    uint64_t last_ts_check_ms = start_ms;
+    const char *upd_env = getenv("TAILREMOTE_UPDATE_URL");
+    uint64_t next_update_check_ms = start_ms + ((upd_env && upd_env[0]) ? 1000ULL : 5000ULL);
     bool ts_needs_recovery = false;
 
     pthread_mutex_lock(&host->mu);
@@ -437,7 +469,9 @@ static void *reaper_thread_main(void *arg) {
 
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
-        ts.tv_sec += idle_pending ? 1 : (ts_needs_recovery ? 4 : 5);
+        uint64_t cur_ms = tr_host_now_ms();
+        bool update_soon = (next_update_check_ms <= cur_ms + 2000ULL);
+        ts.tv_sec += (idle_pending || update_soon) ? 1 : (ts_needs_recovery ? 4 : 5);
         pthread_cond_timedwait(&host->reaper_cv, &host->reaper_mu, &ts);
         if (host->reaper_stop) break;
         pthread_mutex_unlock(&host->reaper_mu);
@@ -449,6 +483,9 @@ static void *reaper_thread_main(void *arg) {
         if (ts_needs_recovery || periodic_check) {
             last_ts_check_ms = now;
             ts_needs_recovery = refresh_tailscale_state(host, periodic_check);
+        }
+        if (now >= next_update_check_ms) {
+            next_update_check_ms = run_update_check(host, tr_host_now_ms());
         }
 
         pthread_mutex_lock(&host->reaper_mu);
@@ -577,6 +614,7 @@ int tr_host_start(tr_host_t *host) {
     }
 
     host->reaper_stop = false;
+    atomic_store(&host->update_stop, false);
     if (pthread_create(&host->reaper_thread, NULL, reaper_thread_main, host) == 0) {
         host->reaper_started = true;
     }
@@ -589,6 +627,7 @@ int tr_host_start(tr_host_t *host) {
 
 void tr_host_stop(tr_host_t *host) {
     if (!host) return;
+    atomic_store(&host->update_stop, true);
     pthread_mutex_lock(&host->mu);
     host->stopping = true;
     pthread_mutex_unlock(&host->mu);

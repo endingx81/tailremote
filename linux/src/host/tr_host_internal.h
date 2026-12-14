@@ -2,6 +2,7 @@
 
 #include "tr_host.h"
 #include "tr_capture_fit.h"
+#include "tr_update.h"
 #include "tr_audio.h"
 #include "tr_capture.h"
 #include "tr_encoder.h"
@@ -102,6 +103,8 @@ struct tr_host {
     tr_ts_status_t ts;
     tr_omarchy_theme_t omarchy;
     tr_sleep_inhibit_t sleep_inhibit;
+    tr_update_info_t update;
+    char notified_update_version[64];
 
     pthread_mutex_t mu;
     pthread_mutex_t direct_ctrl_mu;
@@ -122,6 +125,7 @@ struct tr_host {
     pthread_mutex_t reaper_mu;
     pthread_cond_t reaper_cv;
     bool reaper_stop;
+    atomic_bool update_stop;
 };
 
 /* tr_host.c */

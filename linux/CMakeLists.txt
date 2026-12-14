@@ -108,6 +108,7 @@ set(TR_LINUX_SOURCES
   src/host/tr_host_offer.c
   src/host/tr_host_sessions.c
   src/host/tr_host_transfer.c
+  src/host/tr_update.c
   src/capture/tr_capture_hypr.c
   src/capture/tr_capture_displays.c
   src/capture/tr_capture_wayland.c
@@ -212,6 +213,26 @@ if(BUILD_TESTING)
   target_compile_definitions(test_proc PRIVATE _GNU_SOURCE)
   target_compile_options(test_proc PRIVATE -Wall -Wextra -Werror)
   add_test(NAME test_proc COMMAND test_proc)
+
+  add_executable(test_update_check
+    tests/test_update_check.c
+    src/host/tr_update.c
+    src/panel/tr_panel_layout.c
+    src/tr_json.c
+    src/tr_proc.c
+  )
+  target_include_directories(test_update_check PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${TR_SHARED_DIR}"
+  )
+  target_compile_definitions(test_update_check PRIVATE _GNU_SOURCE)
+  target_compile_options(test_update_check PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_update_check PRIVATE pthread m)
+  add_test(NAME test_update_check COMMAND test_update_check)
 
   add_executable(test_wol
     tests/test_wol.c
