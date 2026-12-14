@@ -1,5 +1,6 @@
 #include "VirtualDisplayInternal.h"
 #include "VirtualDisplay.h"
+#include "media/VirtualDisplayPolicy.h"
 #include "WinFs.h"
 #include <windows.h>
 #include <winhttp.h>
@@ -40,7 +41,16 @@ std::wstring findVirtualDisplayDeviceName(bool attachedOnly = true) {
     return {};
 }
 
-bool applyModeToDevice(const std::wstring& deviceName, int targetW, int targetH);
+bool applyModeToDevice(const std::wstring& deviceName, int targetW, int targetH, DWORD preferredHz = 0);
+
+DWORD currentDisplayFrequency(const std::wstring& deviceName) {
+    if (deviceName.empty()) return 0;
+    DEVMODEW cur{};
+    cur.dmSize = sizeof(cur);
+    if (!EnumDisplaySettingsExW(deviceName.c_str(), ENUM_CURRENT_SETTINGS, &cur, 0))
+        return 0;
+    return cur.dmDisplayFrequency > 1 ? cur.dmDisplayFrequency : 0;
+}
 
 struct SavedMode {
     std::wstring name;
@@ -157,7 +167,7 @@ bool attachVirtualDisplay(const std::wstring& deviceName, int targetW, int targe
 // Polls until the virtual display is attached in extended topology and accepts targetW x targetH.
 // Handles asynchronous RELOAD_DRIVER teardown/restart, transient DWM/CCD mode-list lag,
 // detached monitors, and first-connect Clone/Duplicate topology.
-bool waitAndApplyVirtualDisplayMode(int pxW, int pxH, DWORD maxWaitMs, bool afterReload, bool waitForTeardown, bool& sawDevice) {
+bool waitAndApplyVirtualDisplayMode(int pxW, int pxH, DWORD maxWaitMs, bool afterReload, bool waitForTeardown, bool& sawDevice, DWORD preferredHz = 0) {
     sawDevice = false;
     if (afterReload && waitForTeardown) {
         // Wait briefly for MttVDD's async RELOAD_DRIVER to detach/tear down the pre-reload output
@@ -184,7 +194,7 @@ bool waitAndApplyVirtualDisplayMode(int pxW, int pxH, DWORD maxWaitMs, bool afte
                     lastExtendAttempt = elapsed;
                     SetDisplayConfig(0, nullptr, 0, nullptr, SDC_TOPOLOGY_EXTEND | SDC_APPLY);
                 }
-            } else if (applyModeToDevice(devName, pxW, pxH)) {
+            } else if (applyModeToDevice(devName, pxW, pxH, preferredHz)) {
                 // Verify the output stays attached at the requested mode after a brief settle tick.
                 Sleep(200);
                 std::wstring verifyDev = findVirtualDisplayDeviceName(true);
@@ -205,7 +215,7 @@ bool waitAndApplyVirtualDisplayMode(int pxW, int pxH, DWORD maxWaitMs, bool afte
                     lastAttachAttempt = elapsed;
                     attachVirtualDisplay(detached, pxW, pxH);
                     devName = findVirtualDisplayDeviceName(true);
-                    if (!devName.empty() && !isVirtualDisplayCloned(devName) && applyModeToDevice(devName, pxW, pxH)) {
+                    if (!devName.empty() && !isVirtualDisplayCloned(devName) && applyModeToDevice(devName, pxW, pxH, preferredHz)) {
                         return true;
                     }
                 }
@@ -217,26 +227,35 @@ bool waitAndApplyVirtualDisplayMode(int pxW, int pxH, DWORD maxWaitMs, bool afte
     return false;
 }
 
-bool applyModeToDevice(const std::wstring& deviceName, int targetW, int targetH) {
+bool applyModeToDevice(const std::wstring& deviceName, int targetW, int targetH, DWORD preferredHz) {
     DEVMODEW cur{};
     cur.dmSize = sizeof(cur);
     if (!EnumDisplaySettingsExW(deviceName.c_str(), ENUM_CURRENT_SETTINGS, &cur, 0))
         return false;
-    if (int(cur.dmPelsWidth) == targetW && int(cur.dmPelsHeight) == targetH)
+    if (policy::isCurrentModeSatisfactory(cur.dmPelsWidth, cur.dmPelsHeight, cur.dmDisplayFrequency,
+                                          static_cast<uint32_t>(targetW), static_cast<uint32_t>(targetH),
+                                          preferredHz)) {
         return true;
+    }
 
     DEVMODEW best{};
     DEVMODEW m{};
     m.dmSize = sizeof(m);
     for (DWORD i = 0; EnumDisplaySettingsExW(deviceName.c_str(), i, &m, 0); ++i) {
         if (int(m.dmPelsWidth) == targetW && int(m.dmPelsHeight) == targetH && m.dmBitsPerPel == 32) {
-            if (!best.dmSize || (m.dmDisplayFrequency == 60) ||
-                (best.dmDisplayFrequency != 60 && m.dmDisplayFrequency > best.dmDisplayFrequency)) {
+            if (policy::isBetterRefreshRate(m.dmDisplayFrequency, best.dmDisplayFrequency,
+                                            best.dmSize != 0, preferredHz)) {
                 best = m;
             }
         }
     }
     if (!best.dmSize) return false;
+    if (cur.dmPelsWidth == best.dmPelsWidth &&
+        cur.dmPelsHeight == best.dmPelsHeight &&
+        cur.dmDisplayFrequency == best.dmDisplayFrequency &&
+        cur.dmBitsPerPel == best.dmBitsPerPel) {
+        return true;
+    }
     best.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_BITSPERPEL;
     return ChangeDisplaySettingsExW(deviceName.c_str(), &best, nullptr, CDS_TEST, nullptr) == DISP_CHANGE_SUCCESSFUL &&
            ChangeDisplaySettingsExW(deviceName.c_str(), &best, nullptr, 0, nullptr) == DISP_CHANGE_SUCCESSFUL;
@@ -350,7 +369,7 @@ bool sendPipeCommand(const std::wstring& command, std::string* response) {
     return false;
 }
 
-bool writeSettingsXml(int monitorCount, int customWidth, int customHeight, std::string& error) {
+bool writeSettingsXml(int monitorCount, int customWidth, int customHeight, std::string& error, int preferredHz) {
     fs::createDirectories(kConfigDir);
 
     std::string xml;
@@ -370,8 +389,10 @@ bool writeSettingsXml(int monitorCount, int customWidth, int customHeight, std::
            "  </global>\n"
            "  <resolutions>\n";
     if (customWidth >= 640 && customHeight >= 480) {
+        const uint32_t customHz = policy::sanitizeXmlRefreshRate(preferredHz > 0 ? static_cast<uint32_t>(preferredHz) : 0u);
         xml += "    <resolution><width>" + std::to_string(customWidth) + "</width><height>" +
-               std::to_string(customHeight) + "</height><refresh_rate>60</refresh_rate></resolution>\n";
+               std::to_string(customHeight) + "</height><refresh_rate>" + std::to_string(customHz) +
+               "</refresh_rate></resolution>\n";
     }
     xml += "    <resolution><width>1280</width><height>720</height><refresh_rate>60</refresh_rate></resolution>\n"
            "    <resolution><width>1600</width><height>900</height><refresh_rate>60</refresh_rate></resolution>\n"
@@ -455,13 +476,14 @@ bool setVirtualDisplay(int width, int height, bool hiDPI, std::string& error) {
 
     // 1) If already attached and supports the requested mode, switch directly.
     std::wstring devName = findVirtualDisplayDeviceName(true);
+    const DWORD preferredHz = currentDisplayFrequency(devName);
     if (!devName.empty()) {
         if (isVirtualDisplayCloned(devName)) {
             SetDisplayConfig(0, nullptr, 0, nullptr, SDC_TOPOLOGY_EXTEND | SDC_APPLY);
             Sleep(250);
             devName = findVirtualDisplayDeviceName(true);
         }
-        if (!devName.empty() && !isVirtualDisplayCloned(devName) && applyModeToDevice(devName, pxW, pxH)) {
+        if (!devName.empty() && !isVirtualDisplayCloned(devName) && applyModeToDevice(devName, pxW, pxH, preferredHz)) {
             restorePhysicalModes(savedPhysical);
             return true;
         }
@@ -471,7 +493,7 @@ bool setVirtualDisplay(int width, int height, bool hiDPI, std::string& error) {
         std::wstring detached = findVirtualDisplayDeviceName(false);
         if (!detached.empty() && attachVirtualDisplay(detached, pxW, pxH)) {
             devName = findVirtualDisplayDeviceName(true);
-            if (!devName.empty() && !isVirtualDisplayCloned(devName) && applyModeToDevice(devName, pxW, pxH)) {
+            if (!devName.empty() && !isVirtualDisplayCloned(devName) && applyModeToDevice(devName, pxW, pxH, preferredHz)) {
                 restorePhysicalModes(savedPhysical);
                 return true;
             }
@@ -479,14 +501,14 @@ bool setVirtualDisplay(int width, int height, bool hiDPI, std::string& error) {
     }
 
     // Fallback: custom resolution not yet in driver mode list, or driver has no monitor yet -> update XML & reload.
-    if (!writeSettingsXml(1, pxW, pxH, error))
+    if (!writeSettingsXml(1, pxW, pxH, error, static_cast<int>(preferredHz)))
         return false;
 
     const bool hadAttachedBeforeReload = !findVirtualDisplayDeviceName(true).empty();
     const bool reloaded = sendPipeCommand(L"RELOAD_DRIVER");
 
     bool sawDevice = false;
-    if (!waitAndApplyVirtualDisplayMode(pxW, pxH, 10000, reloaded, hadAttachedBeforeReload && reloaded, sawDevice)) {
+    if (!waitAndApplyVirtualDisplayMode(pxW, pxH, 10000, reloaded, hadAttachedBeforeReload && reloaded, sawDevice, preferredHz)) {
         restorePhysicalModes(savedPhysical);
         error = sawDevice
             ? "Failed to apply display mode after reloading virtual display driver."
