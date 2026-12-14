@@ -18,6 +18,12 @@ import subprocess
 import sys
 import tempfile
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from minify_web_assets import minify_css, minify_html as _minify_html
+
 # Keywords after which a '/' starts a regex literal rather than division.
 _REGEX_PREV_KEYWORDS = {
     "return", "case", "throw", "in", "of", "typeof", "void", "delete",
@@ -275,164 +281,8 @@ def minify_js(src: str) -> str:
     return (res + "\n") if res else ""
 
 
-def minify_css(src: str) -> str:
-    """Quote- and url()-aware CSS minifier that preserves math spaces and descendant ':'."""
-    n = len(src)
-    i = 0
-    out = []
-    # Punctuation where surrounding whitespace can be safely stripped on BOTH sides.
-    # ':' is intentionally excluded here because ' :is(...)' / ' :hover' has a descendant combinator!
-    # '+' and '-' are intentionally excluded so calc()/min()/max()/clamp() operators keep spaces.
-    strip_both = set("{};,>~")
-    pending_space = False
-
-    while i < n:
-        ch = src[i]
-        nxt = src[i + 1] if i + 1 < n else ""
-
-        # url(...) literal: preserve quoted or unquoted payload verbatim (including /*, :, ;, spaces)
-        if ch in ("u", "U") and src[i : i + 4].lower() == "url(":
-            prev_ch = out[-1][-1] if out and out[-1] else ""
-            if pending_space or not (prev_ch and (prev_ch.isalnum() or prev_ch in "_-")):
-                if pending_space and out and out[-1] not in strip_both and out[-1] not in ("(", ":"):
-                    out.append(" ")
-                pending_space = False
-                out.append(src[i : i + 4])
-                i += 4
-                while i < n and src[i] in " \t\r\n\f":
-                    i += 1
-                if i < n and src[i] in ("'", '"'):
-                    q = src[i]
-                    out.append(q)
-                    i += 1
-                    while i < n:
-                        c = src[i]
-                        out.append(c)
-                        i += 1
-                        if c == "\\" and i < n:
-                            out.append(src[i])
-                            i += 1
-                        elif c == q:
-                            break
-                    while i < n and src[i] in " \t\r\n\f":
-                        i += 1
-                    if i < n and src[i] == ")":
-                        out.append(")")
-                        i += 1
-                else:
-                    ubuf = []
-                    while i < n:
-                        c = src[i]
-                        if c == "\\" and i + 1 < n:
-                            ubuf.append(c + src[i + 1])
-                            i += 2
-                            continue
-                        if c == ")":
-                            i += 1
-                            while ubuf and len(ubuf[-1]) == 1 and ubuf[-1] in " \t\r\n\f":
-                                ubuf.pop()
-                            out.append("".join(ubuf))
-                            out.append(")")
-                            break
-                        ubuf.append(c)
-                        i += 1
-                    else:
-                        while ubuf and len(ubuf[-1]) == 1 and ubuf[-1] in " \t\r\n\f":
-                            ubuf.pop()
-                        out.append("".join(ubuf))
-                continue
-
-        # Quoted string literal: copy verbatim
-        if ch in ("'", '"'):
-            if pending_space and out and out[-1] not in strip_both and out[-1] != ":":
-                out.append(" ")
-            pending_space = False
-            q = ch
-            out.append(ch)
-            i += 1
-            while i < n:
-                c = src[i]
-                out.append(c)
-                i += 1
-                if c == "\\" and i < n:
-                    out.append(src[i])
-                    i += 1
-                elif c == q:
-                    break
-            continue
-
-        # Block comment
-        if ch == "/" and nxt == "*":
-            i += 2
-            while i + 1 < n and not (src[i] == "*" and src[i + 1] == "/"):
-                i += 1
-            i = min(n, i + 2)
-            pending_space = True
-            continue
-
-        # Whitespace
-        if ch in " \t\r\n\f":
-            pending_space = True
-            i += 1
-            continue
-
-        if ch in strip_both:
-            # Drop trailing ';' right before '}'
-            if ch == "}" and out and out[-1] == ";":
-                out.pop()
-            pending_space = False
-            out.append(ch)
-            i += 1
-            continue
-
-        if ch == ":":
-            # Preserve space BEFORE ':' (descendant combinator like '#connection :is(...)'),
-            # unless the previous token is a block/delimiter where no combinator exists.
-            if pending_space and out and out[-1] not in ("{", "}", ";", ",", "(", ":", ">", "~", "+"):
-                out.append(" ")
-            pending_space = False
-            out.append(":")
-            i += 1
-            # Skip whitespace AFTER ':' (e.g. 'color: red' -> 'color:red')
-            while i < n and src[i] in " \t\r\n\f":
-                i += 1
-            continue
-
-        if pending_space and out and out[-1] not in strip_both and out[-1] not in ("(", ":"):
-            out.append(" ")
-        pending_space = False
-        out.append(ch)
-        i += 1
-
-    return "".join(out).strip() + "\n"
-
-
-_HTML_RAW_BLOCK_RE = re.compile(
-    r"<(pre|textarea|script|style)\b[^>]*>.*?</\1\s*>",
-    re.IGNORECASE | re.DOTALL,
-)
-
-
 def minify_html(src: str) -> str:
-    # Preserve <script>/<style>/<pre>/<textarea> verbatim; strip HTML comments and indentation elsewhere.
-    out_parts = []
-    pos = 0
-    for m in _HTML_RAW_BLOCK_RE.finditer(src):
-        before = src[pos : m.start()]
-        if before:
-            cleaned = re.sub(r"<!--(?!\[if).*?-->", "", before, flags=re.DOTALL)
-            lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
-            if lines:
-                out_parts.append("\n".join(lines))
-        out_parts.append(m.group(0))
-        pos = m.end()
-    tail = src[pos:]
-    if tail:
-        cleaned = re.sub(r"<!--(?!\[if).*?-->", "", tail, flags=re.DOTALL)
-        lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
-        if lines:
-            out_parts.append("\n".join(lines))
-    return "\n".join(out_parts) + "\n"
+    return _minify_html(src, minify_js)
 
 
 def _self_test() -> int:
@@ -472,7 +322,7 @@ def _self_test() -> int:
     assert "return\n42" in j5 and "const a=1\nconst b=2" in j5, f"JS ASI newline fail: {j5!r}"
     # HTML comment stripping + raw block preservation (matched closing tag & whitespace before '>')
     h1 = minify_html('<div><!-- comment -->\n  <TEXTAREA>  keep  \n  indent</TEXTAREA >\n  <script>const a = "</style>"; const b = "<!-- keep -->";</script>\n</div>\n')
-    assert "<!-- comment -->" not in h1 and "<TEXTAREA>  keep  \n  indent</TEXTAREA >" in h1 and 'const a = "</style>"; const b = "<!-- keep -->";' in h1, f"HTML fail: {h1!r}"
+    assert "<!-- comment -->" not in h1 and "<TEXTAREA>  keep  \n  indent</TEXTAREA >" in h1 and 'const a="</style>";const b="<!-- keep -->";' in h1, f"HTML fail: {h1!r}"
     print("minify-web.py self-test: PASS")
     return 0
 
