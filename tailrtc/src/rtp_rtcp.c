@@ -64,9 +64,12 @@ void tailrtc_rtp_sender_update_playout_delay(tailrtc_rtp_sender_t *sender,
     }
     unsigned min_10ms;
     unsigned max_10ms;
-    if (rtt_ms < 15.0) {
+    if (rtt_ms < 3.0) {
         min_10ms = 0u;
         max_10ms = 0u;
+    } else if (rtt_ms < 15.0) {
+        min_10ms = 0u;
+        max_10ms = 2u;
     } else if (rtt_ms >= 20.0) {
         min_10ms = 0u;
         max_10ms = 10u;

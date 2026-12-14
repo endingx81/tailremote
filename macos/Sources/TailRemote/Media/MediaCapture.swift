@@ -279,8 +279,8 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.colorSpaceName = CGColorSpace.sRGB
         config.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
-        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
-        config.queueDepth = 3
+        config.minimumFrameInterval = Self.minimumFrameInterval(for: fps)
+        config.queueDepth = 6
         config.showsCursor = showCursor
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         let streamID = ObjectIdentifier(stream)
@@ -308,6 +308,11 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     func reprepare(displayID: CGDirectDisplayID) async throws {
         guard let limits else { throw MediaError("Capture stream is not configured.") }
         try await prepare(displayID: displayID, fps: fps, limits: limits, maxSize: maxSize, showCursor: showCursor)
+    }
+
+    private static func minimumFrameInterval(for fps: Int) -> CMTime {
+        let clamped = max(1, fps)
+        return CMTime(value: 85, timescale: CMTimeScale(clamped * 100))
     }
 
     static func fittedPixelSize(width: Int, height: Int, fps: Int, limits: CaptureLimits,
@@ -395,7 +400,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         self.nativePixelSize = (pixelWidth, pixelHeight)
         if let fps {
             self.fps = fps
-            config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+            config.minimumFrameInterval = Self.minimumFrameInterval(for: fps)
         }
         if let showCursor {
             self.showCursor = showCursor
@@ -421,7 +426,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             self.nativePixelSize = prevNativeSize
             self.fps = prevFps
             self.showCursor = prevShowsCursor
-            config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(prevFps))
+            config.minimumFrameInterval = Self.minimumFrameInterval(for: prevFps)
             config.showsCursor = prevShowsCursor
             applyFittedSize(to: config)
             if configUpdated {
@@ -446,7 +451,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let stream, let config else { return }
         if let fps {
             applyFittedSize(to: config)
-            config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+            config.minimumFrameInterval = Self.minimumFrameInterval(for: fps)
         }
         if let showCursor {
             config.showsCursor = showCursor
