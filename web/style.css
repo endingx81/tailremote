@@ -752,6 +752,43 @@ body.view-mode {
 #transferToastDismiss:hover {
   color: #ffffff;
 }
+#transferToast.clipboard-surface {
+  border-radius: 14px;
+  padding: 10px 12px;
+  flex-wrap: wrap;
+  max-width: min(360px, calc(100vw - 28px));
+}
+#transferToast.clipboard-surface #transferToastText {
+  flex: 1 1 auto;
+}
+.toastClipField {
+  flex: 1 0 100%;
+  order: 2;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4f4f5;
+  font: 12px/1.35 inherit;
+  resize: none;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.toastClipField:focus {
+  border-color: rgba(59, 130, 246, 0.65);
+}
+.toastPasteField {
+  min-height: 32px;
+}
+.toastPasteField:empty::before {
+  content: attr(data-placeholder);
+  color: rgba(244, 244, 245, 0.5);
+  pointer-events: none;
+}
 #transferQueue {
   width: min(340px, calc(100vw - 28px));
   border-radius: 14px;

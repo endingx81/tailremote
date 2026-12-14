@@ -277,7 +277,10 @@ export function initSession({
     session.stopJb?.();
     clearFirstFrameWatchdog(session, false);
     session.sendInput?.cancelPending?.();
-    if (session === current) getInput().releaseAll({ cancelPaste: true });
+    if (session === current) {
+      getInput().releaseAll({ cancelPaste: true });
+      getTransfer?.()?.resetSession?.();
+    }
     session.pc.close();
     if (session.id) {
       const path = '/api/sessions/' + encodeURIComponent(session.id);
@@ -381,6 +384,7 @@ export function initSession({
         current = null;
         session.sendInput?.cancelPending?.();
         getInput().releaseAll({ cancelPaste: true });
+        getTransfer?.()?.resetSession?.();
         session.pc.close();
         video.srcObject = null;
         resetRemoteCursor();

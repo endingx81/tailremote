@@ -1,5 +1,6 @@
 import { setReliableChannelCloseHandler } from './input-sender.js';
 import { installTouchInput } from './input-touch.js';
+import { extractClipboardData } from './transfer-clipboard.js';
 
 export { inputSender } from './input-sender.js';
 
@@ -93,45 +94,41 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       else if (generation === inputGeneration) onCancel?.();
     });
   }
-  function mimeToExt(type) {
-    const sub = String(type || '').toLowerCase().split('/')[1]?.split(';')[0]?.split('+')[0] || '';
-    if (sub === 'jpeg') return 'jpg';
-    if (/^[a-z0-9]+$/.test(sub)) return sub;
-    return 'png';
+  const isMacClient =
+    typeof navigator !== 'undefined' &&
+    /Mac/i.test(navigator.platform || navigator.userAgent || '') &&
+    !/iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  let pasteCatcher = null;
+  let capturingPaste = false;
+  if (typeof document.createElement === 'function' && typeof stage.append === 'function') {
+    pasteCatcher = document.createElement('div');
+    pasteCatcher.tabIndex = -1;
+    pasteCatcher.contentEditable = 'true';
+    pasteCatcher.spellcheck = false;
+    pasteCatcher.setAttribute?.('aria-hidden', 'true');
+    pasteCatcher.style.cssText =
+      'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none;font-size:16px;user-select:text;-webkit-user-select:text;';
+    pasteCatcher.addEventListener?.('blur', () => {
+      if (!capturingPaste) return;
+      capturingPaste = false;
+      pasteCatcher.textContent = '';
+      releaseAll({ cancelPaste: true });
+    });
+    stage.append(pasteCatcher);
   }
-  const hasHtmlMedia = (html) => /<(?:img|svg|picture|canvas|video|object)\b|data:image\//i.test(html);
-  function extractClipboardData(dt) {
-    if (!dt) return { kind: 'empty' };
-    const rawFiles = Array.from(dt.files || []);
-    if (!rawFiles.length && dt.items) {
-      for (const item of dt.items) {
-        if (item.kind === 'file') {
-          const f = item.getAsFile();
-          if (f) rawFiles.push(f);
-        }
+  function restoreFromPasteCatcher() {
+    if (!capturingPaste) return;
+    capturingPaste = false;
+    if (pasteCatcher) {
+      pasteCatcher.textContent = '';
+      if (document.activeElement === pasteCatcher) {
+        stage.focus({ preventScroll: true });
       }
     }
-    if (rawFiles.length) {
-      const ts = Date.now();
-      const files = rawFiles.map((file, i) => {
-        if (file.name && file.name.trim()) return file;
-        const ext = mimeToExt(file.type);
-        const suffix = rawFiles.length > 1 ? `-${i + 1}` : '';
-        return new File([file], `clipboard-${ts}${suffix}.${ext}`, {
-          type: file.type,
-          lastModified: file.lastModified,
-        });
-      });
-      return { kind: 'files', files };
-    }
-    const html = dt.getData('text/html');
-    const text = dt.getData('text/plain');
-    if (html && (hasHtmlMedia(html) || !text)) return { kind: 'html', html, text };
-    if (text) return { kind: 'text', text };
-    return { kind: 'empty' };
   }
   let pendingPaste = null;
   function clearPendingPaste() {
+    restoreFromPasteCatcher();
     if (!pendingPaste) return;
     const entry = pendingPaste;
     pendingPaste = null;
@@ -395,19 +392,36 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     if (down && !event.repeat && onBeforePaste && event.code === 'KeyV' &&
         ((event.metaKey && !event.shiftKey) || event.ctrlKey) && !event.altKey) {
       const mods = eventModifiers(event);
+      const isNativePaste = isMacClient
+        ? (event.metaKey && !event.ctrlKey && !event.shiftKey)
+        : (event.ctrlKey && !event.metaKey);
       held.add(event.code);
       clearPendingPaste();
+      if (!isNativePaste) {
+        event.preventDefault();
+        paste(
+          () => emitKey('down', 'KeyV', mods, false),
+          undefined,
+          () => { held.delete('KeyV'); },
+        );
+        return;
+      }
       let resolvePaste;
       const payloadPromise = new Promise((resolve) => { resolvePaste = resolve; });
       const entry = {
         resolve(payload) {
           if (pendingPaste === entry) pendingPaste = null;
           clearTimeout(entry.timer);
+          restoreFromPasteCatcher();
           resolvePaste(payload);
         },
         timer: setTimeout(() => entry.resolve(undefined), 80),
       };
       pendingPaste = entry;
+      if (pasteCatcher && document.activeElement === stage) {
+        capturingPaste = true;
+        pasteCatcher.focus({ preventScroll: true });
+      }
       paste(
         () => emitKey('down', 'KeyV', mods, false),
         payloadPromise,
@@ -522,7 +536,10 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   setReliableChannelCloseHandler(resetOnChannelClose);
   // Release device state on deactivation.
   window.addEventListener('blur', () => releaseAll({ cancelPaste: true }));
-  stage.addEventListener('blur', () => releaseAll({ cancelPaste: true }));
+  stage.addEventListener('blur', () => {
+    if (capturingPaste) return;
+    releaseAll({ cancelPaste: true });
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) releaseAll({ cancelPaste: true });
   });

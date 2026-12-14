@@ -21,26 +21,46 @@ function createStageHarness(extraOpts = {}) {
     addEventListener: (type, fn) => add(windowListeners, type, fn),
     removeEventListener() {},
   };
+  const children = [];
+  let stage;
   globalThis.document = {
     hidden: false,
     activeElement: null,
     getElementById: () => null,
     addEventListener() {},
     removeEventListener() {},
+    createElement() {
+      const elListeners = new Map();
+      const el = {
+        style: {},
+        textContent: '',
+        setAttribute() {},
+        addEventListener: (type, fn) => add(elListeners, type, fn),
+        dispatchEvent: (type, ev = {}) => emit(elListeners, type, ev),
+        focus() {
+          const prev = globalThis.document.activeElement;
+          globalThis.document.activeElement = el;
+          if (prev === stage) emit(listeners, 'blur');
+        },
+      };
+      return el;
+    },
   };
   globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
   globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
 
-  const stage = {
+  stage = {
     style: {},
+    children,
     classList: { toggle() {}, add() {}, remove() {} },
     addEventListener: (type, fn) => add(listeners, type, fn),
     removeEventListener() {},
     setPointerCapture() {},
     releasePointerCapture() {},
     hasPointerCapture: () => false,
-    focus() {},
-    contains: () => false,
+    focus() { globalThis.document.activeElement = stage; },
+    append(...nodes) { children.push(...nodes); },
+    contains: (node) => node === stage || children.includes(node),
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }),
   };
 
@@ -683,5 +703,60 @@ test('Non-Windows host passes Ctrl+Alt+End and Ctrl+Alt+Delete through as normal
       ['key', 'down', 'End'],
       ['key', 'down', 'Delete'],
     ]);
+  }
+});
+
+test('macOS Safari Cmd+V routes focus to contenteditable paste catcher without releasing keys, and Ctrl+V bypasses 80ms delay', async () => {
+  const origNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { platform: 'MacIntel', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15' },
+  });
+  try {
+    const payloads = [];
+    const { sent, stage, dispatchKey, dispatchWindow } = createStageHarness({
+      onBeforePaste: async (p) => { payloads.push(await p); return true; },
+    });
+    stage.focus();
+    assert.equal(stage.children.length, 1);
+    const catcher = stage.children[0];
+    assert.equal(catcher.contentEditable, 'true');
+
+    // Hold MetaLeft then press Cmd+V -> focus shifts to catcher without releasing MetaLeft
+    dispatchKey('keydown', { code: 'MetaLeft', metaKey: true });
+    const cmdV = dispatchKey('keydown', { code: 'KeyV', metaKey: true });
+    assert.equal(cmdV.prevented, false);
+    assert.equal(globalThis.document.activeElement, catcher);
+    assert.equal(sent.some((e) => e.action === 'up' && e.code === 'MetaLeft'), false);
+
+    // Native paste event resolves payload and restores focus to stage
+    dispatchWindow('paste', {
+      clipboardData: { files: [], items: [], getData: (k) => (k === 'text/plain' ? 'safari-paste' : '') },
+    });
+    assert.equal(globalThis.document.activeElement, stage);
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(payloads, [{ kind: 'text', text: 'safari-paste' }]);
+    assert.equal(sent.some((e) => e.action === 'down' && e.code === 'KeyV'), true);
+
+    // Blurring pasteCatcher mid-capture releases held modifiers so nothing sticks
+    sent.length = 0;
+    dispatchKey('keydown', { code: 'KeyV', metaKey: true });
+    assert.equal(globalThis.document.activeElement, catcher);
+    globalThis.document.activeElement = null;
+    catcher.dispatchEvent('blur');
+    assert.equal(sent.some((e) => e.action === 'up' && e.code === 'MetaLeft'), true);
+    await new Promise((r) => setImmediate(r));
+
+    // Ctrl+V on macOS bypasses 80ms pendingPaste timer and calls onBeforePaste(undefined) immediately
+    stage.focus();
+    payloads.length = 0;
+    const ctrlV = dispatchKey('keydown', { code: 'KeyV', ctrlKey: true });
+    assert.equal(ctrlV.prevented, true);
+    assert.equal(globalThis.document.activeElement, stage);
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(payloads, [undefined]);
+  } finally {
+    if (origNav) Object.defineProperty(globalThis, 'navigator', origNav);
+    else delete globalThis.navigator;
   }
 });
