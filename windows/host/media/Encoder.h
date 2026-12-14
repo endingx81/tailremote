@@ -1,6 +1,7 @@
 #pragma once
 #include "Desktop.h"
 #include "EncoderSelection.h"
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -41,6 +42,8 @@ public:
     const std::string& friendlyName() const { return friendlyName_; }
 
 private:
+    bool createPoolTexture(ComPtr<ID3D11Texture2D>& out, std::string* err);
+    bool acquirePoolTexture(IMFSample* sample, ComPtr<ID3D11Texture2D>& out, std::string* err);
     bool submitSample(IMFSample* sample, int64_t pts, bool key, const Packet& callback,
                       std::string* err, bool isStaticSettle);
     bool drainOutput(const Packet& callback, std::string* err);
@@ -54,7 +57,11 @@ private:
     ComPtr<ID3D11DeviceContext> context_;
     ComPtr<ID3D11DeviceContext> captureContext_;
     ComPtr<ID3D11Texture2D> staging_;
-    std::vector<ComPtr<ID3D11Texture2D>> pool_;
+    struct PoolSlot {
+        ComPtr<ID3D11Texture2D> texture;
+        std::shared_ptr<std::atomic<bool>> inUse;
+    };
+    std::vector<PoolSlot> pool_;
     size_t poolIndex_ = 0;
     struct PtsEntry {
         int64_t mfTime = 0;
@@ -93,5 +100,9 @@ std::unique_ptr<Encoder> selectSoftwareEncoder(int width, int height, VideoCodec
                                                std::string& implementation, const std::vector<std::string>& failed,
                                                std::string* err = nullptr,
                                                H264Profile h264Profile = H264Profile::Baseline);
+std::unique_ptr<Encoder> selectNv12Encoder(int width, int height, VideoCodec codec, int fps, int bitrate,
+                                           std::string& implementation, const std::vector<std::string>& failed,
+                                           std::string* err = nullptr,
+                                           H264Profile h264Profile = H264Profile::Baseline);
 bool supportsHardwareHEVC();
 } // namespace tv

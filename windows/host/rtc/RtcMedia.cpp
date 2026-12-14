@@ -133,7 +133,7 @@ VideoPipeline::VideoPipeline(Display display,
                 std::vector<std::string> failed;
                 int openedFps = 0;
                 int appliedBitrate = 0;
-                bool encoderIsSoftware = false;
+                bool encoderForCpuInput = false;
 
                 if (pendingSwitch) {
                     const int initFps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
@@ -145,8 +145,8 @@ VideoPipeline::VideoPipeline(Display display,
                         encoder = desktop->texture()
                             ? selectEncoder(desktop->texture(), pendingSwitch->vendor, codec,
                                             initFps, initRate, implementation, failed, &switchErr, h264Profile)
-                            : selectSoftwareEncoder(desktop->width(), desktop->height(), codec,
-                                                    initFps, initRate, implementation, failed, &switchErr, h264Profile);
+                            : selectNv12Encoder(desktop->width(), desktop->height(), codec,
+                                                initFps, initRate, implementation, failed, &switchErr, h264Profile);
                     }
                     if (!desktop || !encoder) {
                         if (!desktop && checkThreadInputDesktop().mismatch) {
@@ -173,7 +173,7 @@ VideoPipeline::VideoPipeline(Display display,
                     }
                     openedFps = initFps;
                     appliedBitrate = initRate;
-                    encoderIsSoftware = (desktop->texture() == nullptr);
+                    encoderForCpuInput = (desktop->texture() == nullptr);
                     {
                         std::lock_guard lk(switchMutex_);
                         if (cancelledSeq_ >= pendingSeq) {
@@ -304,7 +304,7 @@ VideoPipeline::VideoPipeline(Display display,
                         if (valid && (changed || kfPending || now - lastSent >= stillInterval())) {
                             const int rate = std::max(300000, targetBitrate_.load(std::memory_order_relaxed));
                             bool key = stats->forceKeyFrame.exchange(false, std::memory_order_acq_rel);
-                            if (encoder && (fps > openedFps || fps * 2 < openedFps || encoderIsSoftware != desktop->isSoftwareCapture())) {
+                            if (encoder && (fps > openedFps || fps * 2 < openedFps || encoderForCpuInput != desktop->isSoftwareCapture())) {
                                 encoder.reset();
                                 failed.clear();
                             }
@@ -315,14 +315,14 @@ VideoPipeline::VideoPipeline(Display display,
                                 encoder = desktop->texture()
                                     ? selectEncoder(desktop->texture(), currentDisplay.vendor, codec,
                                                     fps, rate, implementation, failed, &encErr, h264Profile)
-                                    : selectSoftwareEncoder(desktop->width(), desktop->height(), codec,
-                                                            fps, rate, implementation, failed, &encErr, h264Profile);
+                                    : selectNv12Encoder(desktop->width(), desktop->height(), codec,
+                                                        fps, rate, implementation, failed, &encErr, h264Profile);
                                 if (!encoder) {
                                     encOk = false;
                                 } else {
                                     openedFps = fps;
                                     appliedBitrate = rate;
-                                    encoderIsSoftware = (desktop->texture() == nullptr);
+                                    encoderForCpuInput = (desktop->texture() == nullptr);
                                     key = true;
                                     std::lock_guard lock(stats->mutex);
                                     stats->backend = implementation;
