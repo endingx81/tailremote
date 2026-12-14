@@ -1,6 +1,6 @@
 #include "VirtualDisplayInternal.h"
 #include "VirtualDisplay.h"
-#include "VirtualDisplayPolicy.h"
+#include "media/VirtualDisplayPolicy.h"
 #include "WinFs.h"
 #include <windows.h>
 #include <winhttp.h>
