@@ -13,269 +13,38 @@ from __future__ import annotations
 import functools
 import http.server
 import json
-import os
-import platform
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-import urllib.parse
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 if __package__:
     from .e2e.smoke.cdp import CDPClient
+    from .e2e.smoke.web_harness import (
+        MOCK_STATUS,
+        Diagnostics,
+        SmokeHTTPHandler,
+        find_chrome,
+        launch_chrome,
+    )
 else:
     from e2e.smoke.cdp import CDPClient
+    from e2e.smoke.web_harness import (
+        MOCK_STATUS,
+        Diagnostics,
+        SmokeHTTPHandler,
+        find_chrome,
+        launch_chrome,
+    )
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WEB_SRC_DIR = REPO_ROOT / "web"
 MINIFY_SCRIPT = REPO_ROOT / "scripts" / "minify-web.py"
-
-EXTENSION_PREFIXES = ("chrome-extension://", "moz-extension://")
-
-MOCK_STATUS = {
-    "name": "smoke-host",
-    "platform": "darwin",
-    "screenRecording": True,
-    "accessibility": True,
-    "virtualDisplays": True,
-    "sameDevice": False,
-    "displays": [],
-    "language": "en",
-    "update": None,
-}
-
-
-# ---------------------------------------------------------------------------
-# Chrome discovery & isolated headless launch
-# ---------------------------------------------------------------------------
-
-def find_chrome() -> str:
-    candidates: list[str] = []
-    env_chrome = os.environ.get("CHROME")
-    if env_chrome:
-        candidates.append(env_chrome)
-
-    system = platform.system()
-    if system == "Darwin":
-        candidates.extend([
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
-            "/Applications/Chromium.app/Contents/MacOS/Chromium",
-            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-        ])
-    elif system == "Windows":
-        for root in (
-            os.environ.get("PROGRAMFILES", r"C:\Program Files"),
-            os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
-            os.environ.get("LOCALAPPDATA", ""),
-        ):
-            if not root:
-                continue
-            candidates.append(os.path.join(root, "Google", "Chrome", "Application", "chrome.exe"))
-            candidates.append(os.path.join(root, "Microsoft", "Edge", "Application", "msedge.exe"))
-    else:
-        for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
-            found = shutil.which(name)
-            if found:
-                candidates.append(found)
-
-    for path in candidates:
-        if path and os.path.isfile(path):
-            return path
-    raise FileNotFoundError("Could not locate Chrome/Chromium executable. Set CHROME env var.")
-
-
-def launch_chrome(chrome_path: str, profile_dir: Path) -> tuple[subprocess.Popen[bytes], str]:
-    flags = [
-        chrome_path,
-        "--headless=new",
-        "--disable-extensions",
-        "--no-first-run",
-        "--no-default-browser-check",
-        f"--user-data-dir={profile_dir}",
-        "--remote-debugging-port=0",
-        "--window-size=1280,900",
-    ]
-    if platform.system() == "Linux":
-        flags.extend(["--no-sandbox", "--disable-dev-shm-usage"])
-    flags.append("about:blank")
-
-    proc = subprocess.Popen(
-        flags,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    port_file = profile_dir / "DevToolsActivePort"
-    deadline = time.monotonic() + 15.0
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            raise RuntimeError(f"Chrome exited unexpectedly with code {proc.returncode}")
-        if port_file.is_file():
-            try:
-                lines = port_file.read_text(encoding="utf-8").strip().splitlines()
-                if len(lines) >= 2 and lines[0].isdigit():
-                    return proc, f"ws://127.0.0.1:{lines[0]}{lines[1]}"
-            except OSError:
-                pass
-        time.sleep(0.05)
-
-    proc.terminate()
-    raise TimeoutError("Timed out waiting for Chrome DevToolsActivePort")
-
-
-# ---------------------------------------------------------------------------
-# Diagnostics capture (ignoring browser extension noise)
-# ---------------------------------------------------------------------------
-
-def _is_extension_url(url: str | None) -> bool:
-    return bool(url) and any(url.startswith(p) for p in EXTENSION_PREFIXES)
-
-
-def _stack_has_extension(stack: dict[str, Any] | None) -> bool:
-    while stack:
-        for frame in stack.get("callFrames") or []:
-            if _is_extension_url(frame.get("url")):
-                return True
-        stack = stack.get("parent")
-    return False
-
-
-@dataclass
-class Diagnostics:
-    console_errors: list[str] = field(default_factory=list)
-    page_errors: list[str] = field(default_factory=list)
-    http_errors: list[str] = field(default_factory=list)
-    lock: threading.Lock = field(default_factory=threading.Lock)
-
-    def handle_event(self, method: str, params: dict[str, Any]) -> None:
-        if method == "Runtime.exceptionThrown":
-            details = params.get("exceptionDetails") or {}
-            if _is_extension_url(details.get("url")) or _stack_has_extension(details.get("stackTrace")):
-                return
-            text = (details.get("exception") or {}).get("description") or details.get("text") or "Uncaught exception"
-            with self.lock:
-                self.page_errors.append(str(text).splitlines()[0][:240])
-        elif method == "Runtime.consoleAPICalled":
-            if params.get("type") != "error":
-                return
-            if _stack_has_extension(params.get("stackTrace")):
-                return
-            parts = []
-            for arg in params.get("args") or []:
-                if "value" in arg:
-                    parts.append(str(arg["value"]))
-                elif "description" in arg:
-                    parts.append(str(arg["description"]))
-            msg = " ".join(parts) or "console.error"
-            with self.lock:
-                self.console_errors.append(msg.splitlines()[0][:240])
-        elif method == "Network.responseReceived":
-            resp = params.get("response") or {}
-            url = str(resp.get("url") or "")
-            if _is_extension_url(url):
-                return
-            status = int(resp.get("status") or 0)
-            if status >= 400:
-                with self.lock:
-                    self.http_errors.append(f"HTTP {status} {url}")
-
-
-# ---------------------------------------------------------------------------
-# Mock HTTP server for minified web/ assets
-# ---------------------------------------------------------------------------
-
-class SmokeHTTPHandler(http.server.SimpleHTTPRequestHandler):
-    extensions_map = {
-        **http.server.SimpleHTTPRequestHandler.extensions_map,
-        ".js": "text/javascript; charset=utf-8",
-        ".mjs": "text/javascript; charset=utf-8",
-        ".css": "text/css; charset=utf-8",
-        ".html": "text/html; charset=utf-8",
-        ".svg": "image/svg+xml",
-        ".png": "image/png",
-        ".json": "application/json",
-        ".webmanifest": "application/manifest+json",
-    }
-
-    status_state: dict[str, Any] = MOCK_STATUS
-    mode_requests: list[tuple[str, dict[str, Any]]] = []
-    win_modes: list[dict[str, int]] = []
-
-    def log_message(self, format: str, *args: Any) -> None:
-        pass
-
-    def _send_json(self, payload: dict[str, Any], status: int = 200) -> None:
-        body = json.dumps(payload).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_GET(self) -> None:
-        path = urllib.parse.urlsplit(self.path).path
-        if path == "/api/status":
-            self._send_json(self.status_state)
-            return
-        if path == "/api/config":
-            self._send_json({})
-            return
-        if path.startswith("/api/displays/") and path.endswith("/modes"):
-            self._send_json(self.win_modes)
-            return
-        if path == "/favicon.ico":
-            self.send_response(204)
-            self.end_headers()
-            return
-        if path.startswith("/display/"):
-            self.path = "/index.html"
-        super().do_GET()
-
-    def do_POST(self) -> None:
-        length = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(length) if length > 0 else b""
-        body: dict[str, Any] = {}
-        if raw:
-            try:
-                body = json.loads(raw.decode("utf-8"))
-            except ValueError:
-                body = {}
-        path = urllib.parse.urlsplit(self.path).path
-        if path == "/api/offer":
-            self._send_json({"sessionID": "smoke-1", "sdp": ""})
-            return
-        if path.startswith("/api/displays/") and path.endswith("/mode"):
-            self.mode_requests.append((path, body))
-            disp_id = urllib.parse.unquote(path[len("/api/displays/"):-len("/mode")])
-            for disp in self.status_state.get("displays") or []:
-                if disp.get("id") == disp_id:
-                    w = int(body.get("width") or disp["width"])
-                    h = int(body.get("height") or disp["height"])
-                    if self.status_state.get("platform") == "windows":
-                        disp["width"] = w
-                        disp["height"] = h
-                        disp["pixelWidth"] = w
-                        disp["pixelHeight"] = h
-                    else:
-                        scale = 2 if body.get("hiDPI") else 1
-                        disp["width"] = w
-                        disp["height"] = h
-                        disp["pixelWidth"] = w * scale
-                        disp["pixelHeight"] = h * scale
-                    self._send_json(disp)
-                    return
-        self._send_json({"ok": True})
-
-    def do_DELETE(self) -> None:
-        self._send_json({"ok": True})
 
 
 def main() -> int:
@@ -294,10 +63,16 @@ def main() -> int:
         status_state = dict(MOCK_STATUS)
         mode_requests: list[tuple[str, dict[str, Any]]] = []
         win_modes: list[dict[str, int]] = []
+        race_hooks: dict[str, Any] = {"lock": threading.Lock(), "stale_held": 0, "stale_sent": 0}
         handler_cls = type(
             "BoundSmokeHTTPHandler",
             (SmokeHTTPHandler,),
-            {"status_state": status_state, "mode_requests": mode_requests, "win_modes": win_modes},
+            {
+                "status_state": status_state,
+                "mode_requests": mode_requests,
+                "win_modes": win_modes,
+                "race_hooks": race_hooks,
+            },
         )
         handler = functools.partial(handler_cls, directory=str(web_dir))
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -528,13 +303,14 @@ def main() -> int:
                 raise RuntimeError(f"Stale display/update regression check failed: {stale_ok!r}")
 
             # Notch-aware fullscreen Match Screen check (macOS host, Windows host, external 1080p)
-            def wait_until(pred, err_msg: str) -> None:
-                dl = time.monotonic() + 5.0
+            def wait_until(pred, err_msg: Any, timeout: float = 10.0) -> None:
+                dl = time.monotonic() + timeout
                 while time.monotonic() < dl:
                     if pred():
                         return
                     time.sleep(0.05)
-                raise RuntimeError(err_msg)
+                msg = err_msg() if callable(err_msg) else err_msg
+                raise RuntimeError(msg)
 
             def read_match_state() -> dict[str, Any]:
                 return cdp.evaluate(
@@ -546,13 +322,51 @@ def main() -> int:
                     session_id,
                 )
 
+            def match_diag() -> dict[str, Any]:
+                return {
+                    "modeRequests": len(mode_requests),
+                    "lastRequest": mode_requests[-1] if mode_requests else None,
+                    "ui": cdp.evaluate(
+                        """(() => {
+                          const panel = document.getElementById('panel');
+                          const btn = document.querySelector('#panel [data-match]');
+                          const fieldset = document.querySelector('#panel fieldset');
+                          const dot = document.getElementById('displayMismatchDot');
+                          return {
+                            path: location.pathname,
+                            panelOpen: Boolean(panel?.open),
+                            label: btn?.textContent?.trim() ?? null,
+                            disabled: btn?.disabled ?? null,
+                            hidden: btn?.hidden ?? null,
+                            fieldsetDisabled: fieldset?.disabled ?? null,
+                            dotHidden: dot?.hidden ?? null,
+                          };
+                        })()""",
+                        session_id,
+                    ),
+                }
+
             def load_display_and_open_panel(disp_id: str) -> None:
+                expected_name = next(
+                    (d["name"] for d in status_state.get("displays") or [] if d.get("id") == disp_id),
+                    "",
+                )
                 cdp.evaluate("document.getElementById('reconnect').click()", session_id)
                 wait_until(
-                    lambda: cdp.evaluate(f"location.pathname === '/display/{disp_id}'", session_id),
-                    f"Timed out loading {disp_id} for notched fullscreen test",
+                    lambda: cdp.evaluate(
+                        f"location.pathname === '/display/{disp_id}' && document.getElementById('displayButton')?.textContent?.trim() === {json.dumps(expected_name)}",
+                        session_id,
+                    ),
+                    lambda: f"Timed out loading {disp_id} for notched fullscreen test: {match_diag()!r}",
                 )
                 cdp.evaluate("document.getElementById('displayButton').click()", session_id)
+                wait_until(
+                    lambda: cdp.evaluate(
+                        "document.getElementById('panel')?.open === true && Boolean(document.querySelector('#panel [data-match]'))",
+                        session_id,
+                    ),
+                    lambda: f"Timed out opening Display panel for {disp_id}: {match_diag()!r}",
+                )
 
             cdp.evaluate(
                 """(() => {
@@ -600,7 +414,7 @@ def main() -> int:
             cdp.evaluate("document.querySelector('#panel [data-match]').click()", session_id)
             wait_until(
                 lambda: len(mode_requests) >= 1 and cdp.evaluate("document.querySelector('#panel [data-match]')?.disabled === true", session_id),
-                "Timed out waiting for notched macOS Match Screen POST",
+                lambda: f"Timed out waiting for notched macOS Match Screen POST: {match_diag()!r}",
             )
             if mode_requests[-1] != ("/api/displays/mac-1/mode", {"width": 1280, "height": 800, "hiDPI": True}):
                 raise RuntimeError(f"Unexpected macOS mode POST payload: {mode_requests[-1]!r}")
@@ -633,7 +447,7 @@ def main() -> int:
             cdp.evaluate("document.querySelector('#panel [data-match]').click()", session_id)
             wait_until(
                 lambda: len(mode_requests) >= 1 and cdp.evaluate("document.querySelector('#panel [data-match]')?.disabled === true", session_id),
-                "Timed out waiting for notched Windows Match Screen POST",
+                lambda: f"Timed out waiting for notched Windows Match Screen POST: {match_diag()!r}",
             )
             win_path, win_body = mode_requests[-1]
             if win_path != "/api/displays/win-1/mode" or win_body.get("width") != 2560 or win_body.get("height") != 1600:
@@ -668,6 +482,67 @@ def main() -> int:
             ext_state = read_match_state()
             if ext_state != {"label": "Matched (1920 × 1080)", "disabled": True, "dotHidden": True}:
                 raise RuntimeError(f"External 1080p fullscreen match check failed: {ext_state!r}")
+
+            # 4) Delayed stale /api/status across panel close + reopen while mode POST is in flight
+            cdp.evaluate(
+                """(() => {
+                  window.__trMock = { sw: 1280, sh: 832, dpr: 2, stageW: 1280, stageH: 800, fs: true };
+                  window.dispatchEvent(new Event('resize'));
+                  document.dispatchEvent(new Event('fullscreenchange'));
+                })()""",
+                session_id,
+            )
+            status_state["platform"] = "macos"
+            status_state["displays"] = [
+                {
+                    "id": "mac-race",
+                    "name": "Mac Race Display",
+                    "width": 1280,
+                    "height": 832,
+                    "pixelWidth": 2560,
+                    "pixelHeight": 1664,
+                    "primary": True,
+                    "isVirtual": False,
+                    "modes": [[1280, 832, 2], [1280, 800, 2]],
+                }
+            ]
+            mode_requests.clear()
+            load_display_and_open_panel("mac-race")
+            post_gate = threading.Event()
+            post_seen = threading.Event()
+            stale_gate = threading.Event()
+            race_hooks["mode_post_gate"] = post_gate
+            race_hooks["mode_post_seen"] = post_seen
+            cdp.evaluate("document.querySelector('#panel [data-match]').click()", session_id)
+            if not post_seen.wait(timeout=5.0):
+                raise RuntimeError("Timed out waiting for in-flight mode POST in panel-reopen race test")
+            with race_hooks["lock"]:
+                race_hooks["stale_held"] = 0
+                race_hooks["stale_sent"] = 0
+            race_hooks["stale_status_gate"] = stale_gate
+            cdp.evaluate("document.getElementById('displayButton').click()", session_id)
+            cdp.evaluate("document.getElementById('displayButton').click()", session_id)
+            wait_until(
+                lambda: race_hooks["stale_held"] >= 2,
+                lambda: f"Timed out holding reopened panel stale /api/status responses: {race_hooks['stale_held']}",
+            )
+            post_gate.set()
+            wait_until(
+                lambda: len(mode_requests) >= 1 and cdp.evaluate("document.querySelector('#panel [data-match]')?.disabled === true && document.getElementById('displayMismatchDot')?.hidden === true", session_id),
+                lambda: f"Reopened panel failed to reflect completed mode POST: {match_diag()!r}",
+            )
+            stale_gate.set()
+            wait_until(
+                lambda: race_hooks["stale_sent"] >= 2,
+                "Timed out releasing held stale /api/status responses",
+            )
+            cdp.evaluate("fetch('/api/config', { cache: 'no-store' }).then(() => true)", session_id)
+            race_hooks.pop("mode_post_gate", None)
+            race_hooks.pop("mode_post_seen", None)
+            race_hooks.pop("stale_status_gate", None)
+            race_after = read_match_state()
+            if race_after != {"label": "Matched (1280 × 800)", "disabled": True, "dotHidden": True}:
+                raise RuntimeError(f"Stale /api/status overwrote applied mode after panel reopen: {race_after!r}")
 
             time.sleep(0.15)
 

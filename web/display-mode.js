@@ -2,6 +2,15 @@ import { api } from './api.js';
 import { applyDomI18n, t } from './i18n.js';
 
 const size = (width, height) => width + ' × ' + height;
+let displayModeVersion = 0;
+
+export function getDisplayModeVersion() {
+  return displayModeVersion;
+}
+
+function bumpDisplayModeVersion() {
+  displayModeVersion++;
+}
 
 export function viewerScreenSize() {
   const doc = typeof document !== 'undefined' ? document : null;
@@ -110,9 +119,10 @@ export function displayModeControls(content, id, onChange, initialHost) {
   }
   async function refresh() {
     if (!active() || busy) return;
+    const version = getDisplayModeVersion();
     try {
       const host = await api('/api/status');
-      if (!active() || busy) return;
+      if (!active() || busy || version !== getDisplayModeVersion()) return;
       display = host.displays.find((item) => item.id === id);
       hasVirtual = host.displays.some((item) => item.isVirtual);
       if (!display) throw new Error(t('conn.displayGone'));
@@ -126,6 +136,7 @@ export function displayModeControls(content, id, onChange, initialHost) {
   }
   async function apply(action, nextScale) {
     if (!active() || busy) return;
+    bumpDisplayModeVersion();
     busy = box.disabled = true;
     fallbackVirtual = false;
     virtual.hidden = true;
@@ -145,6 +156,7 @@ export function displayModeControls(content, id, onChange, initialHost) {
             ? { width: display.width, height: display.height, hiDPI: nextScale === '2' }
             : target();
       display = await api(path, 'POST', body);
+      bumpDisplayModeVersion();
       if (active()) {
         if (action === 'scale') customScale = nextScale;
         if (action === 'restore') customScale = undefined;
@@ -222,12 +234,13 @@ export function windowsDisplayModes(content, display, onChange, sessionID) {
   }
   async function apply(body) {
     if (!active() || busy) return;
+    bumpDisplayModeVersion();
     busy = box.disabled = true;
     message.hidden = true;
     try {
       display = await api(base + '/mode','POST',{...body,sessionID:sessionID()});
-      if (!active()) return;
-      render();
+      bumpDisplayModeVersion();
+      if (active()) render();
       await onChange(display,true);
     } catch (err) {
       if (!active()) return;
