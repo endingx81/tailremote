@@ -229,7 +229,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
                 fallbackDupDeadline_ = startDeadlineOnce(fallbackDupDeadline_, now, kDesktopFallbackGraceMs);
                 const bool graceExpired = now >= fallbackDupDeadline_;
                 if (shouldFallbackBeforeWgcRetry(monitorCapture_, false, kind, graceExpired)) {
-                    if (initSoftwareGdiFallback(err)) {
+                    if (initSoftwareGdiFallback(err, true)) {
                         return captureSoftwareGdi(timeout, showCursor, err);
                     }
                     return CaptureResult::Error;
@@ -240,7 +240,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
                     return CaptureResult::Timeout;
                 }
                 if (shouldFallbackToSoftwareGdiOnDupError(monitorCapture_, false, kind, graceExpired)) {
-                    if (initSoftwareGdiFallback(err)) {
+                    if (initSoftwareGdiFallback(err, true)) {
                         return captureSoftwareGdi(timeout, showCursor, err);
                     }
                     return CaptureResult::Error;
@@ -309,7 +309,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
         if (hr == DXGI_ERROR_WAIT_TIMEOUT) {
             fallbackDupDeadline_ = startDeadlineOnce(fallbackDupDeadline_, now, kDesktopFallbackGraceMs);
             if (shouldFallbackToSoftwareGdiOnFirstFrameTimeout(monitorCapture_, false, received_, now >= fallbackDupDeadline_)) {
-                if (initSoftwareGdiFallback(err)) {
+                if (initSoftwareGdiFallback(err, true)) {
                     return captureSoftwareGdi(timeout, showCursor, err);
                 }
                 return CaptureResult::Error;

@@ -113,6 +113,16 @@ VideoPipeline::VideoPipeline(Display display,
                 if (!hasPending) refreshDisplay();
             }
 
+            SoftwareBridgeRecoveryState bridgeRecovery{};
+            auto applyBridgeRecoveryPolicy = [&](Desktop& d) {
+                if (bridgeRecovery.probedPid != 0 && d.isSoftwareCapture()) {
+                    recordSoftwareBridgeRecoveryFailure(bridgeRecovery);
+                }
+                d.setSoftwareBridgeRecoveryPolicy(
+                    softwareBridgeProbeIntervalMs(bridgeRecovery),
+                    softwareBridgeSuppressedPid(bridgeRecovery));
+            };
+
             while (!stop.stop_requested()) {
                 bool recreateRequested = false;
                 bool switchRequested = false;
@@ -198,6 +208,7 @@ VideoPipeline::VideoPipeline(Display display,
                         stats->error.clear();
                     }
                     if (onBoundsChanged) onBoundsChanged(currentDisplay.bounds);
+                    resetSoftwareBridgeRecovery(bridgeRecovery);
                     switchCv_.notify_all();
                 } else {
                     const int initFps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
@@ -205,6 +216,8 @@ VideoPipeline::VideoPipeline(Display display,
                     desktop = Desktop::create(currentDisplay, &iterErr, targetSize.width, targetSize.height);
                     if (!desktop) {
                         iterFailed = true;
+                    } else {
+                        applyBridgeRecoveryPolicy(*desktop);
                     }
                 }
 
@@ -242,6 +255,7 @@ VideoPipeline::VideoPipeline(Display display,
                         const int fps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
                         const auto desiredSize = targetSizeFor(currentDisplay, fps);
                         if (desiredSize.width != desktop->width() || desiredSize.height != desktop->height()) {
+                            resetSoftwareBridgeRecovery(bridgeRecovery);
                             recreateRequested = true;
                             break;
                         }
@@ -264,6 +278,9 @@ VideoPipeline::VideoPipeline(Display display,
                         }
                         auto res = desktop->captureFrame(waitMs, stats->showCursor.load(std::memory_order_relaxed), &iterErr);
                         const auto now = std::chrono::steady_clock::now();
+                        if (bridgeRecovery.probedPid != 0 && desktop->isSoftwareCapture()) {
+                            applyBridgeRecoveryPolicy(*desktop);
+                        }
                         const char* captureMode = desktop->captureMode();
                         if (captureMode != lastCaptureMode) {
                             lastCaptureMode = captureMode;
@@ -289,11 +306,19 @@ VideoPipeline::VideoPipeline(Display display,
                             break;
                         }
                         if (res == CaptureResult::Recreate) {
+                            if (const uint32_t pid = desktop->probedBridgePid(); pid != 0) {
+                                beginSoftwareBridgeRecovery(bridgeRecovery, pid);
+                            } else {
+                                resetSoftwareBridgeRecovery(bridgeRecovery);
+                            }
                             recreateRequested = true;
                             break;
                         }
                         const bool changed = (res == CaptureResult::Frame);
                         if (changed) {
+                            if (!desktop->isSoftwareCapture()) {
+                                resetSoftwareBridgeRecovery(bridgeRecovery);
+                            }
                             consecutiveErrors = 0;
                             consecutiveDesktopSwitches = 0;
                             settleRemaining = 6;
