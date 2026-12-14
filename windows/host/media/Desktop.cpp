@@ -133,9 +133,6 @@ bool isOutputHdr(IUnknown* output) {
            desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
 }
 
-bool switchToInputDesktop() {
-    return syncThreadInputDesktop();
-}
 } // namespace
 
 std::vector<Display> displays(std::string* err) {
@@ -479,7 +476,11 @@ bool Desktop::init(const Display& display, std::string* err, int targetWidth, in
         graphics_ = GraphicsCapture::create(monitor_, device_.Get(), display.window, false, false, err, nullptr, hdr_);
         if (!graphics_) return false;
     } else if (isSecureDesktopActive()) {
-        const auto sync = syncThreadInputDesktopDetailed();
+        const auto sync = checkThreadInputDesktop();
+        if (sync.mismatch) {
+            setHrError(HRESULT_FROM_WIN32(ERROR_BUSY), "Switch to secure desktop", err);
+            return false;
+        }
         const char* dupOp = "Duplicate desktop output";
         const HRESULT dupHr = duplicateOutput(&dupOp);
         if (SUCCEEDED(dupHr)) {
@@ -495,7 +496,10 @@ bool Desktop::init(const Display& display, std::string* err, int targetWidth, in
             }
         }
     } else {
-        switchToInputDesktop();
+        if (checkThreadInputDesktop().mismatch) {
+            setHrError(HRESULT_FROM_WIN32(ERROR_BUSY), "Switch to input desktop", err);
+            return false;
+        }
         if (!openDefaultCapture(false)) {
             if (rotation != DXGI_MODE_ROTATION_IDENTITY || FAILED(duplicateOutput())) {
                 std::string wgcErr;

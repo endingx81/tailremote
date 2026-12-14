@@ -89,6 +89,35 @@ inline bool shouldFallbackToSoftwareGdiOnFirstFrameTimeout(bool isMonitorCapture
     return isMonitorCapture && !isSecureDesktop && !receivedFirstFrame && graceExpired;
 }
 
+struct DesktopSwitchGuard {
+    int consecutiveSwitches = 0;
+
+    void reset() {
+        consecutiveSwitches = 0;
+    }
+};
+
+struct DesktopRespawnDecision {
+    int backoffMs = 0;
+    bool countAsError = false;
+};
+
+inline DesktopRespawnDecision evaluateDesktopRespawn(DesktopSwitchGuard& guard) {
+    ++guard.consecutiveSwitches;
+    if (guard.consecutiveSwitches <= 2) {
+        return {0, false};
+    }
+    if (guard.consecutiveSwitches <= 5) {
+        return {50, false};
+    }
+    return {150, true};
+}
+
+inline bool shouldRetryFreshThreadDesktopAttach(uint32_t win32Error) {
+    // Do not retry on success, ERROR_ACCESS_DENIED (5), or ERROR_BUSY (170).
+    return win32Error != 0u && win32Error != 5u && win32Error != 170u;
+}
+
 struct ActiveStreamLivenessState {
     uint64_t lastActivityMs = 0;
     uint64_t lastPeerSignalCount = 0;
