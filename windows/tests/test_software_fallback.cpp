@@ -131,25 +131,11 @@ static void testBgraToNv12OddDimensionsAndSubsampling() {
 }
 
 static void testDesktopSwitchPolicy() {
-    DesktopSwitchGuard guard;
-    auto d1 = evaluateDesktopRespawn(guard);
-    CHECK(d1.backoffMs == 0 && !d1.countAsError);
-    auto d2 = evaluateDesktopRespawn(guard);
-    CHECK(d2.backoffMs == 0 && !d2.countAsError);
-    auto d3 = evaluateDesktopRespawn(guard);
-    CHECK(d3.backoffMs == 50 && !d3.countAsError);
-    auto d4 = evaluateDesktopRespawn(guard);
-    CHECK(d4.backoffMs == 50 && !d4.countAsError);
-    auto d5 = evaluateDesktopRespawn(guard);
-    CHECK(d5.backoffMs == 50 && !d5.countAsError);
-    auto d6 = evaluateDesktopRespawn(guard);
-    CHECK(d6.backoffMs == 150 && d6.countAsError);
-    auto d7 = evaluateDesktopRespawn(guard);
-    CHECK(d7.backoffMs == 150 && d7.countAsError);
-
-    guard.reset();
-    auto dReset = evaluateDesktopRespawn(guard);
-    CHECK(dReset.backoffMs == 0 && !dReset.countAsError);
+    CHECK(desktopRespawnBackoffMs(1) == 0);
+    CHECK(desktopRespawnBackoffMs(2) == 0);
+    CHECK(desktopRespawnBackoffMs(3) == 50);
+    CHECK(desktopRespawnBackoffMs(5) == 50);
+    CHECK(desktopRespawnBackoffMs(6) == 150);
 
     CHECK(!shouldRetryFreshThreadDesktopAttach(0u));
     CHECK(!shouldRetryFreshThreadDesktopAttach(5u));

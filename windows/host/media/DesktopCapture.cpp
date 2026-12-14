@@ -100,16 +100,13 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
         }
         if (!isSecureDesktopActive()) {
             secureDupDeadline_ = 0;
+            if ((usingFallbackAdapter_ || gdiSecureFallback_) && checkThreadInputDesktop().mismatch) {
+                return CaptureResult::DesktopSwitch;
+            }
             if (usingFallbackAdapter_) {
-                if (checkThreadInputDesktop().mismatch) {
-                    return CaptureResult::DesktopSwitch;
-                }
                 return CaptureResult::Recreate;
             }
             if (gdiSecureFallback_) {
-                if (checkThreadInputDesktop().mismatch) {
-                    return CaptureResult::DesktopSwitch;
-                }
                 gdiSecureFallback_ = false;
                 nextGdiCaptureAt_ = 0;
                 resetCachedCaptureState();
@@ -290,9 +287,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
     }
     if (hr == DXGI_ERROR_ACCESS_LOST) {
         resetCachedCaptureState();
-        // Respawn capture on a fresh thread when the active input desktop changed (e.g., Default <-> Winlogon).
-        const auto sync = checkThreadInputDesktop();
-        if (sync.mismatch) {
+        if (checkThreadInputDesktop().mismatch) {
             return CaptureResult::DesktopSwitch;
         }
         // Switch back to WGC when returning from Winlogon to the Default desktop.
