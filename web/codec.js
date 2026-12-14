@@ -263,7 +263,8 @@ export function createJitterBufferController(pc, isActive) {
       if (rttMs !== null) {
         if (rttMs >= 80) apply(50);
         else if (rttMs >= 20) apply(30);
-        else if (rttMs < 15) apply(0);
+        else if (rttMs < 3) apply(0);
+        else if (rttMs < 15) apply(null);
       }
     } catch {}
   };
