@@ -559,13 +559,21 @@ def _check_web_dir(web_dir: str) -> int:
 
 def _find_esbuild() -> str:
     env_path = os.environ.get("ESBUILD_PATH", "").strip()
-    if env_path and os.path.isfile(env_path):
-        return env_path
-    for candidate in ("esbuild", "/opt/homebrew/bin/esbuild", "/usr/local/bin/esbuild"):
-        found = shutil.which(candidate)
-        if found:
-            return found
-    return ""
+    if env_path:
+        if not os.path.isfile(env_path):
+            raise RuntimeError(f"ESBUILD_PATH does not exist: {env_path}")
+        found = env_path
+    else:
+        found = next((p for c in ("esbuild", "/opt/homebrew/bin/esbuild", "/usr/local/bin/esbuild") if (p := shutil.which(c))), "")
+    expected_ver = os.environ.get("ESBUILD_VERSION", "").strip()
+    if expected_ver:
+        if not found:
+            raise RuntimeError(f"ESBUILD_VERSION={expected_ver} required, but esbuild was not found")
+        res = subprocess.run([found, "--version"], capture_output=True, text=True)
+        actual_ver = res.stdout.strip()
+        if res.returncode != 0 or actual_ver != expected_ver:
+            raise RuntimeError(f"esbuild version mismatch: expected {expected_ver!r}, got {actual_ver!r} ({found})")
+    return found
 
 
 def _esbuild_minify(esbuild: str, path: str, ext: str) -> bytes | None:
@@ -693,7 +701,11 @@ def _compact_i18n_js(node: str, i18n_js: str) -> None:
 
 def _minify_dir(web_dir: str, use_esbuild: bool = True) -> int:
     node = shutil.which("node") or ""
-    esbuild = _find_esbuild() if use_esbuild else ""
+    try:
+        esbuild = _find_esbuild() if use_esbuild else ""
+    except RuntimeError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
     _compact_i18n_js(node, os.path.join(web_dir, "i18n.js"))
 
