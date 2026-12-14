@@ -255,8 +255,12 @@ if(TAILREMOTE_BUILD_TESTS)
   target_link_libraries(test_input PRIVATE $<$<NOT:$<CONFIG:Debug>>:ucrt.lib> user32)
   add_test(NAME test_input COMMAND test_input)
 
+  add_executable(test_virtual_display_mode tests/test_virtual_display_mode.cpp)
+  target_include_directories(test_virtual_display_mode PRIVATE host)
+  add_test(NAME test_virtual_display_mode COMMAND test_virtual_display_mode)
+
   if(MSVC)
-    foreach(_tv_test test_json test_capture_fit test_software_fallback test_software_pipeline test_transfer_path test_miniqr test_tailopus test_lzma_bcj test_wake_on_lan test_direct_network test_input)
+    foreach(_tv_test test_json test_capture_fit test_software_fallback test_software_pipeline test_transfer_path test_miniqr test_tailopus test_lzma_bcj test_wake_on_lan test_direct_network test_input test_virtual_display_mode)
       target_compile_options(${_tv_test} PRIVATE /utf-8)
     endforeach()
   endif()

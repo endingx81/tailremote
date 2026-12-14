@@ -173,6 +173,7 @@ class SmokeHTTPHandler(http.server.SimpleHTTPRequestHandler):
 
     status_state: dict[str, Any] = MOCK_STATUS
     mode_requests: list[tuple[str, dict[str, Any]]] = []
+    offer_requests: list[dict[str, Any]] = []
     win_modes: list[dict[str, int]] = []
     race_hooks: dict[str, Any] = {}
 
@@ -233,6 +234,7 @@ class SmokeHTTPHandler(http.server.SimpleHTTPRequestHandler):
                 body = {}
         path = urllib.parse.urlsplit(self.path).path
         if path == "/api/offer":
+            self.offer_requests.append(body)
             self._send_json({"sessionID": "smoke-1", "sdp": ""})
             return
         if path.startswith("/api/displays/") and path.endswith("/mode"):
@@ -257,7 +259,10 @@ class SmokeHTTPHandler(http.server.SimpleHTTPRequestHandler):
                         disp["height"] = h
                         disp["pixelWidth"] = w * scale
                         disp["pixelHeight"] = h * scale
-                    self._send_json(disp)
+                    payload = dict(disp)
+                    if self.race_hooks.get("mode_reconnect_required"):
+                        payload["reconnectRequired"] = True
+                    self._send_json(payload)
                     return
         self._send_json({"ok": True})
 

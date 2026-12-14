@@ -62,6 +62,7 @@ def main() -> int:
 
         status_state = dict(MOCK_STATUS)
         mode_requests: list[tuple[str, dict[str, Any]]] = []
+        offer_requests: list[dict[str, Any]] = []
         win_modes: list[dict[str, int]] = []
         race_hooks: dict[str, Any] = {"lock": threading.Lock(), "stale_held": 0, "stale_sent": 0}
         handler_cls = type(
@@ -70,6 +71,7 @@ def main() -> int:
             {
                 "status_state": status_state,
                 "mode_requests": mode_requests,
+                "offer_requests": offer_requests,
                 "win_modes": win_modes,
                 "race_hooks": race_hooks,
             },
@@ -543,6 +545,77 @@ def main() -> int:
             race_after = read_match_state()
             if race_after != {"label": "Matched (1280 × 800)", "disabled": True, "dotHidden": True}:
                 raise RuntimeError(f"Stale /api/status overwrote applied mode after panel reopen: {race_after!r}")
+
+            # 5) Regression (#42): connected Windows mode change stays on existing WebRTC session unless reconnectRequired
+            cdp.evaluate(
+                """(() => {
+                  RTCPeerConnection.prototype.setRemoteDescription = () => Promise.resolve();
+                  Object.defineProperty(RTCPeerConnection.prototype, 'connectionState', {
+                    configurable: true,
+                    get() { return 'connected'; },
+                  });
+                })()""",
+                session_id,
+            )
+            status_state["platform"] = "windows"
+            win_modes[:] = [{"width": 2560, "height": 1664}, {"width": 2560, "height": 1600}]
+            status_state["displays"] = [
+                {
+                    "id": "win-seam",
+                    "name": "Win Seamless",
+                    "width": 2560,
+                    "height": 1600,
+                    "pixelWidth": 2560,
+                    "pixelHeight": 1600,
+                    "primary": True,
+                    "isVirtual": True,
+                    "modes": list(win_modes),
+                }
+            ]
+            offers_before_load = len(offer_requests)
+            load_display_and_open_panel("win-seam")
+            wait_until(
+                lambda: len(offer_requests) > offers_before_load,
+                "Timed out waiting for initial connected Windows offer",
+            )
+            time.sleep(0.1)
+            mode_requests.clear()
+            offers_connected = len(offer_requests)
+            cdp.evaluate(
+                """(() => {
+                  const sel = document.querySelector('#panel select');
+                  if (!sel) throw new Error('Windows resolution <select> not found');
+                  sel.value = '2560 × 1664';
+                  sel.dispatchEvent(new Event('change'));
+                })()""",
+                session_id,
+            )
+            wait_until(
+                lambda: len(mode_requests) >= 1,
+                "Timed out waiting for seamless Windows mode POST",
+            )
+            seam_path, seam_body = mode_requests[-1]
+            if seam_path != "/api/displays/win-seam/mode" or seam_body.get("sessionID") != "smoke-1" or seam_body.get("height") != 1664:
+                raise RuntimeError(f"Unexpected seamless Windows mode POST: {mode_requests[-1]!r}")
+            time.sleep(0.15)
+            if len(offer_requests) != offers_connected:
+                raise RuntimeError(f"Seamless Windows mode change unexpectedly reconnected: {offers_connected} -> {len(offer_requests)}")
+
+            race_hooks["mode_reconnect_required"] = True
+            cdp.evaluate(
+                """(() => {
+                  const sel = document.querySelector('#panel select');
+                  if (!sel) throw new Error('Windows resolution <select> not found');
+                  sel.value = '2560 × 1600';
+                  sel.dispatchEvent(new Event('change'));
+                })()""",
+                session_id,
+            )
+            wait_until(
+                lambda: len(offer_requests) == offers_connected + 1,
+                lambda: f"Expected fallback reconnect when reconnectRequired=true: offers={len(offer_requests)} expected={offers_connected + 1}",
+            )
+            race_hooks.pop("mode_reconnect_required", None)
 
             time.sleep(0.15)
 

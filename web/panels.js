@@ -355,7 +355,8 @@ export function installPanels({
         } else if (applied) {
           syncOpenDisplayPanel?.(updated);
         }
-        if (applied && (getHost().platform === 'windows' || !getCurrent()?.id)) return connect();
+        const connState = getCurrent()?.pc?.connectionState;
+        if (applied && (updated.reconnectRequired || !getCurrent()?.id || connState === 'failed' || connState === 'disconnected' || connState === 'closed')) return connect();
       };
       if (hostData.platform === 'windows') {
         disposeModes = windowsDisplayModes(modeHost, getDisplay(), modeChanged, () => getCurrent()?.id);

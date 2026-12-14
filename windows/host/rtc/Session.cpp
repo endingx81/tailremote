@@ -369,9 +369,11 @@ bool Session::updateStream(std::optional<int> fps, std::optional<int> cap, std::
 }
 
 bool Session::switchDisplay(Display display, std::optional<int> fps, std::optional<int> cap,
-                            std::optional<bool> showCursor) {
+                            std::optional<bool> showCursor,
+                            std::optional<std::string> expectedDisplayId) {
     std::lock_guard lock(negotiation_);
     if (closed_.load(std::memory_order_acquire) || !rateConfigured_) return false;
+    if (expectedDisplayId && display_.id != *expectedDisplayId && display_.id != display.id) return true;
     VideoPipeline* vp = nullptr;
     {
         std::lock_guard vlock(videoMutex_);
