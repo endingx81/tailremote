@@ -133,6 +133,14 @@ final class HostController {
 
     private static let supportedFrameRates = [30, 60, 90, 120]
 
+    func isSameDeviceRequest(_ req: HostRequest) -> Bool {
+        if req.local { return true }
+        if req.direct {
+            return DirectNetwork.isLocalPeerIP(req.clientIP)
+        }
+        return req.clientIP.map { access?.addresses.contains($0) == true } == true
+    }
+
     func handle(_ req: HostRequest) async -> HostResponse {
         do {
             let response: Any
@@ -160,7 +168,7 @@ final class HostController {
                     "name": deviceName,
                     "platform": "macos",
                     "url": access?.url.absoluteString as Any,
-                    "sameDevice": req.local || (!req.direct && req.clientIP.map { access?.addresses.contains($0) == true } == true),
+                    "sameDevice": isSameDeviceRequest(req),
                     "networkError": networkError as Any, "displayError": displayError as Any,
                     "screenRecording": permissions["screen"] ?? false,
                     "accessibility": permissions["control"] ?? false,
@@ -241,6 +249,14 @@ final class HostController {
                 _ = try await updateDirect(enabled: enabled, port: portValue, rotateToken: rotateToken)
                 response = directStatusPayload(includeToken: true)
             case ("POST", "/api/offer"):
+                if req.direct {
+                    guard directConfig.enabled, req.directToken == directConfig.token else {
+                        throw PlatformError("Direct access has expired.", status: 401)
+                    }
+                }
+                guard !isSameDeviceRequest(req) else {
+                    throw PlatformError("This is your own Mac. Choose another desktop from the TailRemote menu.", status: 409)
+                }
                 do {
                     PlatformPower.wakeDisplay()
                     let o = try JSONObject.decode(req.body)
@@ -275,9 +291,6 @@ final class HostController {
                     let hostIPs: [String]
                     let viewer: TSAccess.Node?
                     if req.direct {
-                        guard directConfig.enabled, req.directToken == directConfig.token else {
-                            throw PlatformError("Direct access has expired.", status: 401)
-                        }
                         guard let hostIP = DirectNetwork.resolveHostIP(hostHeader: req.hostHeader, clientIP: req.clientIP) else {
                             throw PlatformError("No active IPv4 interface available for Direct Network.", status: 500)
                         }
