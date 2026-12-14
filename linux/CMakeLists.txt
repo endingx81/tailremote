@@ -136,6 +136,7 @@ set(TR_LINUX_SOURCES
   src/panel/tr_panel_draw.c
   src/panel/tr_panel_render.c
   src/panel/tr_panel_actions.c
+  src/panel/tr_panel_browser.c
   src/panel/tr_panel_peer_actions.c
   src/panel/tr_panel_events.c
   src/panel/tr_panel_wayland.c
@@ -233,6 +234,17 @@ if(BUILD_TESTING)
   )
   target_link_libraries(test_update_check PRIVATE pthread m)
   add_test(NAME test_update_check COMMAND test_update_check)
+
+  add_executable(test_panel_browser
+    tests/test_panel_browser.c
+    src/panel/tr_panel_browser.c
+  )
+  target_include_directories(test_panel_browser PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_panel_browser PRIVATE _GNU_SOURCE)
+  target_compile_options(test_panel_browser PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME test_panel_browser COMMAND test_panel_browser)
 
   add_executable(test_wol
     tests/test_wol.c

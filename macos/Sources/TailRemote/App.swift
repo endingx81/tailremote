@@ -366,19 +366,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task { await openPeer(id: id, fallbackTitle: title) }
     }
 
-    nonisolated static let preferredChromeBundleIDs: [String] = [
-        "com.google.Chrome",
-        "com.google.Chrome.beta",
-        "com.google.Chrome.canary"
-    ]
-
     nonisolated static let chromiumAppModeBundleIDs: [String] = [
         "com.google.Chrome",
         "com.google.Chrome.beta",
+        "com.google.Chrome.dev",
         "com.google.Chrome.canary",
         "com.microsoft.edgemac",
-        "com.brave.Browser"
+        "com.microsoft.edgemac.Beta",
+        "com.microsoft.edgemac.Dev",
+        "com.microsoft.edgemac.Canary",
+        "com.brave.Browser",
+        "com.brave.Browser.beta",
+        "com.brave.Browser.nightly",
+        "org.chromium.Chromium",
+        "net.imput.helium",
+        "com.vivaldi.Vivaldi",
+        "com.vivaldi.Vivaldi.snapshot"
     ]
+
+    nonisolated static func isRecognizedChromiumAppModeBundleID(_ bundleID: String) -> Bool {
+        let lower = bundleID.lowercased()
+        return chromiumAppModeBundleIDs.contains { $0.lowercased() == lower }
+    }
 
     nonisolated static func resolveViewerAppModeTarget(
         for url: URL,
@@ -386,27 +395,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         defaultAppURL: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) },
         bundleIDForAppURL: (URL) -> String? = { Bundle(url: $0)?.bundleIdentifier }
     ) -> (appURL: URL, bundleID: String)? {
-        let defaultTarget: (appURL: URL, bundleID: String)? = {
-            guard let appURL = defaultAppURL(url),
-                  let bundleID = bundleIDForAppURL(appURL) else { return nil }
+        if let appURL = defaultAppURL(url),
+           let bundleID = bundleIDForAppURL(appURL),
+           isRecognizedChromiumAppModeBundleID(bundleID) {
             return (appURL, bundleID)
-        }()
-
-        // 1. If the user's default browser is already Google Chrome (any channel), use it.
-        if let defaultTarget, preferredChromeBundleIDs.contains(defaultTarget.bundleID) {
-            return defaultTarget
         }
-        // 2. Otherwise prioritize Google Chrome (stable, then beta/canary) when installed.
-        for candidateID in preferredChromeBundleIDs {
-            if let chromeURL = appURLForBundleID(candidateID),
-               let resolvedID = bundleIDForAppURL(chromeURL),
-               chromiumAppModeBundleIDs.contains(resolvedID) {
-                return (chromeURL, resolvedID)
+        for candidateID in chromiumAppModeBundleIDs {
+            if let appURL = appURLForBundleID(candidateID),
+               let resolvedID = bundleIDForAppURL(appURL),
+               isRecognizedChromiumAppModeBundleID(resolvedID) {
+                return (appURL, resolvedID)
             }
-        }
-        // 3. Fall back to the system default browser if it is Chromium-based.
-        if let defaultTarget, chromiumAppModeBundleIDs.contains(defaultTarget.bundleID) {
-            return defaultTarget
         }
         return nil
     }
@@ -468,9 +467,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .filter { !$0.isEmpty }
             .map { $0.lowercased() + " \u{00B7}" }
         guard !prefixes.isEmpty else { return false }
-        let bundleIDs = Self.chromiumAppModeBundleIDs + ["com.apple.Safari"]
         for app in NSWorkspace.shared.runningApplications {
-            guard let bid = app.bundleIdentifier, bundleIDs.contains(bid) else { continue }
+            guard let bid = app.bundleIdentifier,
+                  Self.isRecognizedChromiumAppModeBundleID(bid) || bid == "com.apple.Safari" else { continue }
             let axApp = AXUIElementCreateApplication(app.processIdentifier)
             if let windows = Self.axElements(axApp, kAXWindowsAttribute) {
                 for window in windows {
