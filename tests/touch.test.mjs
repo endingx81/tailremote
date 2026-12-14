@@ -521,8 +521,9 @@ test('createDesktopView handles fit vs actual pixel scaling and scroll offsets',
     addEventListener() {},
   };
   const extent = { hidden: true, style: {} };
+  let hostScale = 2;
 
-  const view = createDesktopView(stage, video, extent);
+  const view = createDesktopView(stage, video, extent, () => hostScale);
   assert.equal(stageClasses.contains('desktopView'), true);
   assert.equal(extent.hidden, false);
   assert.equal(view.viewMode, 'fit');
@@ -605,20 +606,46 @@ test('createDesktopView preserves physical pixel alignment across DPR, odd gutte
     addEventListener() {},
   };
   const extent = { hidden: true, style: {} };
-  const view = createDesktopView(stage, video, extent);
+  let hostScale = 1;
+  const view = createDesktopView(stage, video, extent, () => hostScale);
+  const viewResizeCb = resizeCb;
 
-  // Actual mode maps 1 decoded pixel to 1 physical pixel across DPR 2, 1, and 1.25
+  // Actual mode snaps dpr/hostScale to an integer physical pixel ratio
   view.setViewMode('actual');
-  assert.equal(view.frame.width, 960);
-  assert.equal(view.frame.height, 540);
-  globalThis.window.devicePixelRatio = 1;
-  resizeCb();
-  assert.equal(view.frame.width, 1920);
-  assert.equal(view.frame.height, 1080);
-  globalThis.window.devicePixelRatio = 1.25;
-  resizeCb();
-  assert.equal(view.frame.width, 1536);
-  assert.equal(view.frame.height, 864);
+  const cases = [
+    { dpr: 2, host: 1, pixelRatio: 2 },
+    { dpr: 2, host: 2, pixelRatio: 1 },
+    { dpr: 2, host: 1.25, pixelRatio: 2 },
+    { dpr: 2, host: 1.5, pixelRatio: 1 },
+    { dpr: 1, host: 1.25, pixelRatio: 1 },
+    { dpr: 1, host: 1.5, pixelRatio: 1 },
+    { dpr: 1, host: 2, pixelRatio: 1 },
+    { dpr: 1.5, host: 1, pixelRatio: 2 },
+    { dpr: 1.25, host: 1, pixelRatio: 1 },
+    { dpr: 2, host: 0, pixelRatio: 2 },
+    { dpr: 2, host: -1, pixelRatio: 2 },
+    { dpr: 2, host: Number.NaN, pixelRatio: 2 },
+  ];
+  for (const { dpr, host, pixelRatio } of cases) {
+    globalThis.window.devicePixelRatio = dpr;
+    hostScale = host;
+    viewResizeCb();
+    const expectedW = (1920 * pixelRatio) / dpr;
+    const expectedH = (1080 * pixelRatio) / dpr;
+    assert.ok(Math.abs(view.frame.width - expectedW) < 1e-6);
+    assert.ok(Math.abs(view.frame.height - expectedH) < 1e-6);
+    assert.ok(Math.abs(view.frame.width * dpr - Math.round(view.frame.width * dpr)) < 1e-6);
+    assert.ok(Math.abs(view.frame.height * dpr - Math.round(view.frame.height * dpr)) < 1e-6);
+  }
+
+  // Omitted getHostScale defaults to 1
+  globalThis.window.devicePixelRatio = 2;
+  const defaultVideo = { videoWidth: 1920, videoHeight: 1080, style: {}, addEventListener() {} };
+  const defaultView = createDesktopView(stage, defaultVideo, { hidden: true, style: {} });
+  defaultView.setViewMode('actual');
+  assert.equal(defaultView.frame.width, 1920);
+  assert.equal(defaultView.frame.height, 1080);
+  resizeCb = viewResizeCb;
 
   // Odd physical gutter snaps to integer physical pixel (0 offset for 1px gutter; 1px offset for 2px gutter)
   view.setViewMode('fit');

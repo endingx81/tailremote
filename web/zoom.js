@@ -256,7 +256,7 @@ export function createZoom(stage, video) {
 }
 
 
-export function createDesktopView(stage, video, extent) {
+export function createDesktopView(stage, video, extent, getHostScale) {
   let viewMode = 'fit';
   let viewport = { left: 0, top: 0, width: 0, height: 0 };
   let imageWidth = 0, imageHeight = 0, imageLeft = 0, imageTop = 0;
@@ -267,6 +267,12 @@ export function createDesktopView(stage, video, extent) {
 
   function currentDpr() {
     const raw = window.devicePixelRatio;
+    return Number.isFinite(raw) && raw > 0 ? raw : 1;
+  }
+
+  function currentHostScale() {
+    if (typeof getHostScale !== 'function') return 1;
+    const raw = Number(getHostScale());
     return Number.isFinite(raw) && raw > 0 ? raw : 1;
   }
 
@@ -319,7 +325,9 @@ export function createDesktopView(stage, video, extent) {
       applyLayout(0, 0, 0, 0);
       return;
     }
-    const scale = viewMode === 'actual' ? 1 / dpr : Math.min(width / videoWidth, height / videoHeight);
+    const scale = viewMode === 'actual'
+      ? Math.max(1, Math.round(dpr / currentHostScale())) / dpr
+      : Math.min(width / videoWidth, height / videoHeight);
     imageWidth = videoWidth * scale;
     imageHeight = videoHeight * scale;
     imageLeft = snapCenter(width, imageWidth, dpr);
