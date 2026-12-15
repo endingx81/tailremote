@@ -177,7 +177,7 @@ export function installPanels({
     panel.close();
   }
 
-  function openPanel(title, trigger) {
+  function openPanel(title, trigger, kind = '') {
     if (!getPrefs() || !getDisplay()) return false;
     if (panel.open && activeTrigger === trigger) {
       closePanel();
@@ -190,6 +190,8 @@ export function installPanels({
     syncDataSaverUi = null;
     syncOpenDisplayPanel = null;
     content.replaceChildren();
+    if (kind) panel.dataset.kind = kind;
+    else delete panel.dataset.kind;
     panel.setAttribute('aria-label', title);
     activeTrigger = trigger || null;
     if (activeTrigger) activeTrigger.setAttribute('aria-expanded', 'true');
@@ -200,6 +202,7 @@ export function installPanels({
 
   panel.addEventListener('close', () => {
     if (panel.open) return;
+    delete panel.dataset.kind;
     disposeModes();
     syncDataSaverUi = null;
     syncOpenDisplayPanel = null;
@@ -224,7 +227,7 @@ export function installPanels({
   });
 
   async function openDisplayPanel(trigger = $('displayButton')) {
-    if (!openPanel(t('toolbar.display'), trigger)) return;
+    if (!openPanel(t('toolbar.display'), trigger, 'display')) return;
     const listBox = el('div', null, 'displaySection');
     content.append(listBox);
 
