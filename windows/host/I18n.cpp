@@ -1,5 +1,8 @@
 #include "I18n.h"
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #endif
 #include <algorithm>
@@ -981,7 +984,7 @@ std::wstring toWide(std::string_view utf8) {
     if (utf8.empty()) return {};
 #ifdef _WIN32
     int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), int(utf8.size()), nullptr, 0);
-    std::wstring out(std::max(0, n), L'\0');
+    std::wstring out((std::max)(0, n), L'\0');
     if (n > 0) MultiByteToWideChar(CP_UTF8, 0, utf8.data(), int(utf8.size()), out.data(), n);
     return out;
 #else
@@ -1011,7 +1014,7 @@ std::string toUtf8(std::wstring_view wide) {
     if (wide.empty()) return {};
 #ifdef _WIN32
     int n = WideCharToMultiByte(CP_UTF8, 0, wide.data(), int(wide.size()), nullptr, 0, nullptr, nullptr);
-    std::string out(std::max(0, n), '\0');
+    std::string out((std::max)(0, n), '\0');
     if (n > 0) WideCharToMultiByte(CP_UTF8, 0, wide.data(), int(wide.size()), out.data(), n, nullptr, nullptr);
     return out;
 #else

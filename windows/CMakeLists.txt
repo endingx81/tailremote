@@ -214,6 +214,7 @@ if(TAILREMOTE_BUILD_TESTS)
 
   add_executable(test_i18n tests/test_i18n.cpp host/I18n.cpp)
   target_include_directories(test_i18n PRIVATE host)
+  target_compile_definitions(test_i18n PRIVATE NOMINMAX)
   add_test(NAME test_i18n COMMAND test_i18n)
 
   add_executable(test_capture_fit tests/test_capture_fit.cpp)
