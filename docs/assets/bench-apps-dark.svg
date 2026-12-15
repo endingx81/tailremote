@@ -28,27 +28,27 @@
   <text x="730" y="131" text-anchor="end" class="mono" font-size="15.5" font-weight="700" fill="#fbbf24">1 frz</text>
   <text x="30" y="173" class="sans" font-size="17" font-weight="600" fill="#e2e8f0">Parsec</text>
   <rect x="186" y="160" width="344" height="16" rx="8" fill="#1e2536"/>
-  <rect x="186" y="160" width="262.6" height="16" rx="8" fill="#f97316"/>
+  <rect x="186" y="160" width="262.6" height="16" rx="8" fill="#eab308"/>
   <text x="646" y="173" text-anchor="end" class="mono" font-size="16.5" font-weight="700" fill="#f8fafc">45.8 fps</text>
   <text x="730" y="173" text-anchor="end" class="mono" font-size="15.5" font-weight="700" fill="#f87171">11 frz</text>
   <text x="30" y="215" class="sans" font-size="17" font-weight="600" fill="#e2e8f0">RustDesk</text>
   <rect x="186" y="202" width="344" height="16" rx="8" fill="#1e2536"/>
-  <rect x="186" y="202" width="191.3" height="16" rx="8" fill="#f97316"/>
+  <rect x="186" y="202" width="191.3" height="16" rx="8" fill="#ef4444"/>
   <text x="646" y="215" text-anchor="end" class="mono" font-size="16.5" font-weight="700" fill="#f8fafc">33.4 fps</text>
-  <text x="730" y="215" text-anchor="end" class="mono" font-size="15.5" font-weight="700" fill="#fbbf24">2 frz</text>
+  <text x="730" y="215" text-anchor="end" class="mono" font-size="15.5" font-weight="700" fill="#fb923c">2 frz</text>
   <text x="30" y="257" class="sans" font-size="17" font-weight="600" fill="#e2e8f0">Windows RDP</text>
   <rect x="186" y="244" width="344" height="16" rx="8" fill="#1e2536"/>
-  <rect x="186" y="244" width="122.4" height="16" rx="8" fill="#ef4444"/>
+  <rect x="186" y="244" width="122.4" height="16" rx="8" fill="#dc2626"/>
   <text x="646" y="257" text-anchor="end" class="mono" font-size="16.5" font-weight="700" fill="#f8fafc">21.4 fps</text>
-  <text x="730" y="257" text-anchor="end" class="mono" font-size="15.5" font-weight="700" fill="#fbbf24">2 frz</text>
+  <text x="730" y="257" text-anchor="end" class="mono" font-size="15.5" font-weight="700" fill="#fb923c">2 frz</text>
   <text x="30" y="299" class="sans" font-size="17" font-weight="600" fill="#e2e8f0">TeamViewer</text>
   <rect x="186" y="286" width="344" height="16" rx="8" fill="#1e2536"/>
-  <rect x="186" y="286" width="77.3" height="16" rx="8" fill="#ef4444"/>
+  <rect x="186" y="286" width="77.3" height="16" rx="8" fill="#a855f7"/>
   <text x="646" y="299" text-anchor="end" class="mono" font-size="16.5" font-weight="700" fill="#f8fafc">13.5 fps</text>
-  <text x="730" y="299" text-anchor="end" class="mono" font-size="15.5" font-weight="700" fill="#fb923c">9 frz</text>
+  <text x="730" y="299" text-anchor="end" class="mono" font-size="15.5" font-weight="700" fill="#f87171">9 frz</text>
   <text x="30" y="341" class="sans" font-size="17" font-weight="600" fill="#e2e8f0">Chrome RD</text>
   <rect x="186" y="328" width="344" height="16" rx="8" fill="#1e2536"/>
-  <rect x="186" y="328" width="72.2" height="16" rx="8" fill="#ef4444"/>
+  <rect x="186" y="328" width="72.2" height="16" rx="8" fill="#a855f7"/>
   <text x="646" y="341" text-anchor="end" class="mono" font-size="16.5" font-weight="700" fill="#f8fafc">12.6 fps</text>
   <text x="730" y="341" text-anchor="end" class="mono" font-size="15.5" font-weight="700" fill="#f87171">12 frz</text>
   <text x="30" y="383" class="sans" font-size="17" font-weight="600" fill="#e2e8f0">AnyDesk</text>
