@@ -154,7 +154,7 @@ final class MediaEngine {
             if let framesEncoded = snap.framesEncoded { summary["framesEncoded"] = framesEncoded }
             if let fps = snap.fps { summary["fps"] = fps }
             if !session.direct, let viewerID = session.viewer?.ID,
-               let path = await TSAccess.connectionPath(for: viewerID) {
+               let path = TSAccess.connectionPath(for: viewerID, fallback: session.viewer?.networkPath) {
                 summary["networkPath"] = path
             }
             summaries.append(summary)
@@ -217,7 +217,11 @@ final class MediaEngine {
         do {
             // The opposite host can see this reservation before either side starts capture.
             if let viewer {
-                try await PeerDiscovery.checkControlDirection(viewer, switchDirection: switchDirection)
+                try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                    PeerDiscovery.checkControlDirection(viewer, switchDirection: switchDirection) { err in
+                        if let err { cont.resume(throwing: err) } else { cont.resume() }
+                    }
+                }
             }
             guard sessions[id] != nil else { throw MediaError("Session closed.") }
 
@@ -324,7 +328,7 @@ final class MediaEngine {
         var result = await session.transport.stats(includeExtended: includeExtended)
         guard sessions[sessionID] === session else { return nil }
         if !session.direct, let viewerID = session.viewer?.ID,
-           let path = await TSAccess.connectionPath(for: viewerID) {
+           let path = TSAccess.connectionPath(for: viewerID, fallback: session.viewer?.networkPath) {
             result["networkPath"] = path
         }
         #if !TAILREMOTE_RELEASE_APP

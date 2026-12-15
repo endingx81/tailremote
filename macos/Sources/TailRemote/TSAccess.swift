@@ -186,54 +186,78 @@ struct TSAccess: Sendable {
         return Link(hostIPs: hostIPs, viewer: viewer)
     }
 
-    static func link(from clientIP: String?) async throws -> Link {
-        try await Task.detached(priority: .userInitiated) {
-            let state = try status(executable())
-            guard let own = state.Self, let ips = own.TailscaleIPs, !ips.isEmpty else {
-                throw AccessError("Tailscale address unavailable.")
-            }
-            guard let clientIP, own.TailscaleIPs?.contains(clientIP) != true else {
-                throw PlatformError("This is your own Mac. Choose another desktop from the TailRemote menu.", status: 409)
-            }
-            guard let viewer = state.Peer?.values.first(where: { $0.TailscaleIPs?.contains(clientIP) == true }) else {
-                throw AccessError("Could not identify the viewing device on Tailscale.")
-            }
-            let hostIPs = ips.filter { !$0.contains(":") } + ips.filter { $0.contains(":") }
-            return Link(hostIPs: hostIPs, viewer: viewer)
-        }.value
+    static func linkSync(from clientIP: String?) throws -> Link {
+        let state = try status(executable())
+        guard let own = state.Self, let ips = own.TailscaleIPs, !ips.isEmpty else {
+            throw AccessError("Tailscale address unavailable.")
+        }
+        guard let clientIP, own.TailscaleIPs?.contains(clientIP) != true else {
+            throw PlatformError("This is your own Mac. Choose another desktop from the TailRemote menu.", status: 409)
+        }
+        guard let viewer = state.Peer?.values.first(where: { $0.TailscaleIPs?.contains(clientIP) == true }) else {
+            throw AccessError("Could not identify the viewing device on Tailscale.")
+        }
+        let hostIPs = ips.filter { !$0.contains(":") } + ips.filter { $0.contains(":") }
+        return Link(hostIPs: hostIPs, viewer: viewer)
     }
 
-    private actor PathCache {
+    static func link(from clientIP: String?, completion: @escaping @Sendable (Result<Link, Error>) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            completion(Result { try linkSync(from: clientIP) })
+        }
+    }
+
+    private final class PathCache: @unchecked Sendable {
+        private let lock = NSLock()
         private var fetchedAt: Date = .distantPast
+        private var refreshing = false
         private var paths: [String: String] = [:]
 
-        func path(for viewerID: String) async -> String? {
+        func path(for viewerID: String, fallback: String?) -> String? {
             let now = Date()
-            if now.timeIntervalSince(fetchedAt) >= 5 {
-                if let nodes = try? await TSAccess.peers() {
-                    var next: [String: String] = [:]
-                    for node in nodes {
-                        if let path = node.networkPath { next[node.ID] = path }
+            let (cached, shouldRefresh) = lock.withLock { () -> (String?, Bool) in
+                let hit = paths[viewerID]
+                if !refreshing && now.timeIntervalSince(fetchedAt) >= 5 {
+                    refreshing = true
+                    return (hit, true)
+                }
+                return (hit, false)
+            }
+            if shouldRefresh {
+                DispatchQueue.global(qos: .utility).async {
+                    let nodes = try? TSAccess.peersSync()
+                    self.lock.withLock {
+                        if let nodes {
+                            var next: [String: String] = [:]
+                            for node in nodes {
+                                if let path = node.networkPath { next[node.ID] = path }
+                            }
+                            self.paths = next
+                            self.fetchedAt = Date()
+                        }
+                        self.refreshing = false
                     }
-                    paths = next
-                    fetchedAt = Date()
                 }
             }
-            return paths[viewerID]
+            return cached ?? fallback
         }
     }
 
     private static let pathCache = PathCache()
 
-    static func connectionPath(for viewerID: String) async -> String? {
-        await pathCache.path(for: viewerID)
+    static func connectionPath(for viewerID: String, fallback: String? = nil) -> String? {
+        pathCache.path(for: viewerID, fallback: fallback)
     }
 
-    static func peers() async throws -> [Node] {
-        try await Task.detached(priority: .utility) {
-            let state = try status(executable())
-            return Array((state.Peer ?? [:]).values)
-        }.value
+    static func peersSync() throws -> [Node] {
+        let state = try status(executable())
+        return Array((state.Peer ?? [:]).values)
+    }
+
+    static func peers(completion: @escaping @Sendable (Result<[Node], Error>) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            completion(Result { try peersSync() })
+        }
     }
 
     static func validateStatus(data: Data) throws -> ValidatedStatus {

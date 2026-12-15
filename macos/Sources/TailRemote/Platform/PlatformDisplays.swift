@@ -282,12 +282,27 @@ final class PlatformDisplays {
         return next
     }
 
-    func restorePhysicalModes() async {
+    func restorePhysicalModes() {
         guard let originals = settings.originalModes, !originals.isEmpty else { return }
         for key in originals.keys where key != "virtual" {
-            if let id = resolve(key), id != monitor?.displayID {
-                try? await restoreMode(id, onlyIfUnchanged: true)
+            guard let id = resolve(key), id != monitor?.displayID,
+                  let current = CGDisplayCopyDisplayMode(id),
+                  let original = settings.originalModes?[key] else { continue }
+            if let applied = settings.appliedModes?[key], !applied.matches(current) {
+                var next = settings
+                next.originalModes?[key] = nil
+                next.appliedModes?[key] = nil
+                try? save(next)
+                continue
             }
+            if !original.matches(current) {
+                guard let target = original.restored(from: PlatformDisplayMode.available(on: id)) else { continue }
+                guard (try? PlatformDisplayMode.set(target, on: id)) != nil else { continue }
+            }
+            var next = settings
+            next.originalModes?[key] = nil
+            next.appliedModes?[key] = nil
+            try? save(next)
         }
     }
 

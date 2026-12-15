@@ -277,7 +277,7 @@ final class TSAccessTests: XCTestCase {
 
         let model = HubViewModel(
             host: host,
-            onSyncTailnet: { syncCalls += 1 },
+            onSyncTailnet: { done in syncCalls += 1; done() },
             onOpenPeer: { _ in },
             onPeersUpdated: { _ in },
             readRecent: { [:] }
@@ -288,7 +288,9 @@ final class TSAccessTests: XCTestCase {
             observingDiscovering.append(state.discovering)
         }
 
-        await model.refreshPeers(background: true)
+        await withCheckedContinuation { cont in
+            model.refreshPeers(background: true) { cont.resume() }
+        }
 
         XCTAssertEqual(syncCalls, 0)
         XCTAssertFalse(model.discovering)
@@ -309,10 +311,11 @@ final class TSAccessTests: XCTestCase {
         var modelRef: HubViewModel?
         let model = HubViewModel(
             host: host,
-            onSyncTailnet: {
+            onSyncTailnet: { done in
                 syncCalls += 1
                 if modelRef?.discovering == true { sawDiscoveringTrue = true }
                 if modelRef?.discoveryError == nil { sawNilErrorDuringSync = true }
+                done()
             },
             onOpenPeer: { _ in },
             onPeersUpdated: { _ in },
@@ -326,7 +329,9 @@ final class TSAccessTests: XCTestCase {
             if state.discovering { sawDiscoveringTrue = true }
         }
 
-        await model.refreshPeers(background: true)
+        await withCheckedContinuation { cont in
+            model.refreshPeers(background: true) { cont.resume() }
+        }
 
         XCTAssertEqual(syncCalls, 1)
         XCTAssertFalse(sawDiscoveringTrue)
@@ -347,9 +352,10 @@ final class TSAccessTests: XCTestCase {
         var modelRef: HubViewModel?
         let model = HubViewModel(
             host: host,
-            onSyncTailnet: {
+            onSyncTailnet: { done in
                 syncCalls += 1
                 if modelRef?.discovering == true { sawDiscoveringTrue = true }
+                done()
             },
             onOpenPeer: { _ in },
             onPeersUpdated: { _ in },
@@ -358,7 +364,9 @@ final class TSAccessTests: XCTestCase {
         modelRef = model
         model.directEnabled = true
 
-        await model.refreshPeers(background: false)
+        await withCheckedContinuation { cont in
+            model.refreshPeers(background: false) { cont.resume() }
+        }
 
         XCTAssertEqual(syncCalls, 1)
         XCTAssertTrue(sawDiscoveringTrue)

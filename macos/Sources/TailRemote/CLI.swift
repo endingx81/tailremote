@@ -194,43 +194,37 @@ enum TailRemoteCLI {
 
     @inline(never)
     private static func discoverPeerLines() -> (lines: [String], error: String?) {
-        let sem = DispatchSemaphore(value: 0)
-        var lines: [String] = []
-        var discoveryError: String?
-        Task {
-            do {
-                let nodes = try await TSAccess.peers()
-                let peers = try await PeerDiscovery.discover(recent: [:])
-                var byID: [String: TSAccess.Node] = [:]
-                for n in nodes { byID[n.ID] = n }
-                for peer in peers {
-                    let node = byID[peer.id]
-                    let url = node?.url?.absoluteString ?? ""
-                    var meta = ""
-                    if let os = node?.OS, !os.isEmpty { appendMeta(&meta, os) }
-                    appendMeta(&meta, peer.available ? "online" : "offline")
-                    if peer.available {
-                        let path = peer.networkPath ?? ""
-                        let ms = peer.latencyMs.map { String($0) + "ms" } ?? ""
-                        if !path.isEmpty && !ms.isEmpty {
-                            appendMeta(&meta, path + " " + ms)
-                        } else if !path.isEmpty {
-                            appendMeta(&meta, path)
-                        } else if !ms.isEmpty {
-                            appendMeta(&meta, ms)
-                        }
+        do {
+            let nodes = try TSAccess.peersSync()
+            let peers = try PeerDiscovery.discoverSync(recent: [:], nodes: nodes)
+            var byID: [String: TSAccess.Node] = [:]
+            for n in nodes { byID[n.ID] = n }
+            var lines: [String] = []
+            for peer in peers {
+                let node = byID[peer.id]
+                let url = node?.url?.absoluteString ?? ""
+                var meta = ""
+                if let os = node?.OS, !os.isEmpty { appendMeta(&meta, os) }
+                appendMeta(&meta, peer.available ? "online" : "offline")
+                if peer.available {
+                    let path = peer.networkPath ?? ""
+                    let ms = peer.latencyMs.map { String($0) + "ms" } ?? ""
+                    if !path.isEmpty && !ms.isEmpty {
+                        appendMeta(&meta, path + " " + ms)
+                    } else if !path.isEmpty {
+                        appendMeta(&meta, path)
+                    } else if !ms.isEmpty {
+                        appendMeta(&meta, ms)
                     }
-                    var summary = peer.name + " (" + meta + ")"
-                    if !url.isEmpty { summary += ": " + url }
-                    lines.append(summary)
                 }
-            } catch {
-                discoveryError = error.localizedDescription
+                var summary = peer.name + " (" + meta + ")"
+                if !url.isEmpty { summary += ": " + url }
+                lines.append(summary)
             }
-            sem.signal()
+            return (lines, nil)
+        } catch {
+            return ([], error.localizedDescription)
         }
-        sem.wait()
-        return (lines, discoveryError)
     }
 
     @inline(never)
@@ -401,38 +395,24 @@ enum TailRemoteCLI {
             return fail("No cached MAC address found for '" + target + "'. Run `tailremote status` while the peer is online first, or pass a MAC address (XX:XX:XX:XX:XX:XX).")
         }
 
-        let sem = DispatchSemaphore(value: 0)
-        var wakeResult: WakeResult?
-        var wakeError: String?
-        Task {
-            do {
-                let localLANs = WakeOnLAN.activeLANInterfaces()
-                let hasLocalMatch = targetInterfaces.contains {
-                    WakeOnLAN.matchesSubnet(interfaces: localLANs, subnet: $0.subnet, ip: $0.ip)
-                }
-                let onlinePeers = hasLocalMatch ? [] : ((try? await PeerDiscovery.discover(recent: [:])) ?? [])
-                wakeResult = try await WakeOnLAN.wakeInterfaces(
-                    targetInterfaces,
-                    broadcastOverride: broadcastOverride,
-                    onlinePeers: onlinePeers,
-                    localDeviceName: localName,
-                    localLANs: localLANs
-                )
-            } catch {
-                wakeError = error.localizedDescription
+        do {
+            let localLANs = WakeOnLAN.activeLANInterfaces()
+            let hasLocalMatch = targetInterfaces.contains {
+                WakeOnLAN.matchesSubnet(interfaces: localLANs, subnet: $0.subnet, ip: $0.ip)
             }
-            sem.signal()
-        }
-        sem.wait()
-
-        if let wakeError {
-            return fail(wakeError)
-        }
-        if let wakeResult {
+            let onlinePeers = hasLocalMatch ? [] : ((try? PeerDiscovery.discoverSync(recent: [:])) ?? [])
+            let wakeResult = try WakeOnLAN.wakeInterfaces(
+                targetInterfaces,
+                broadcastOverride: broadcastOverride,
+                onlinePeers: onlinePeers,
+                localDeviceName: localName,
+                localLANs: localLANs
+            )
             out("Wake packet sent via " + wakeResult.via + " (" + wakeResult.mac + ").")
             return 0
+        } catch {
+            return fail(error.localizedDescription)
         }
-        return failC("Could not send Wake-on-LAN packet.")
     }
 
     // MARK: - Helpers
