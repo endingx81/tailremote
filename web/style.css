@@ -438,6 +438,17 @@ body.view-mode {
   background: rgba(255, 255, 255, 0.14);
   margin: 0 2px;
 }
+#displaySwitcher, #displaySwitcherItems { display: inline-flex; align-items: center; gap: 3px; }
+#toolbar.has-quick-displays #displayButton { display: none; }
+#toolbar .disp-item { gap: 5px; padding: 6px 9px; font-variant-numeric: tabular-nums; color: rgba(244, 244, 245, 0.62); transition: opacity 0.14s ease, transform 0.14s ease; }
+#toolbar .disp-item .icon { opacity: 0.72; }
+#toolbar .disp-item.active { background: rgba(255, 255, 255, 0.14); color: #fff; font-weight: 560; }
+#toolbar .disp-item.active .icon { opacity: 1; }
+#toolbar .disp-item:hover:not(.active), #toolbar .disp-item:focus-visible:not(.active) { background: rgba(255, 255, 255, 0.08); color: rgba(244, 244, 245, 0.92); }
+#toolbar .disp-item:hover .icon, #toolbar .disp-item:focus-visible .icon { opacity: 0.94; }
+#toolbar .disp-more { width: 26px; padding: 6px 0; justify-content: center; color: rgba(244, 244, 245, 0.62); transition: opacity 0.14s ease, transform 0.14s ease; }
+#toolbar .disp-more .icon { width: 13px; height: 13px; }
+#toolbar .disp-item:active, #toolbar .disp-more:active { transform: scale(0.96); }
 #sound .icon-on,
 #sound[aria-pressed='true'] .icon-off,
 #full .icon-exit,
@@ -1537,7 +1548,6 @@ dialog select:hover {
   margin-top: 0;
 }
 .displaySection { display: flex; flex-direction: column; gap: 2px; }
-.displaySection .sectionLabel.first { margin-bottom: 4px; }
 .panelDivider {
   height: 1px;
   background: var(--line);
@@ -1548,7 +1558,7 @@ dialog select:hover {
   align-items: center;
   gap: 6px;
   border-radius: 10px;
-  padding: 2px 4px 2px 2px;
+  padding: 2px 4px;
   transition: background-color 0.14s ease;
 }
 .displayRow:not(.active):hover {
@@ -1566,20 +1576,11 @@ dialog select:hover {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 6px;
+  padding: 6px;
   border: 0 !important;
   background: transparent !important;
   text-align: left;
   border-radius: 8px;
-}
-.rowCheck {
-  width: 14px;
-  flex: none;
-  font-size: 13px;
-  font-weight: 700;
-  color: #60a5fa;
-  text-align: center;
 }
 .rowInfo {
   display: flex;
@@ -1645,7 +1646,7 @@ dialog select:hover {
 .addVirtualRow {
   width: 100%;
   margin-top: 6px;
-  padding: 7px 10px;
+  padding: 7px 9px;
   text-align: left;
   border: 1px dashed rgba(255, 255, 255, 0.14) !important;
   border-radius: 9px;
@@ -1695,7 +1696,7 @@ dialog select:hover {
 }
 .field > span { font-size: 13.5px; font-weight: 500; color: rgba(244, 244, 245, 0.9); }
 .controlsSection, .displayMode { display: flex; flex-direction: column; gap: 8px; }
-.controlsSection .field { padding: 0 4px 0 2px; min-height: 32px; }
+.controlsSection .field { padding: 0 4px 0 10px; min-height: 32px; }
 .controlsSection .segmented { display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(52px, 1fr); }
 .controlsSection .segmented button { text-align: center; }
 .controlsSection .sub { margin: 0; }
@@ -1878,6 +1879,8 @@ body:not(.touch-mode) .touch-only {
   #toolbar #qualityButton .icon {
     display: none;
   }
+  #toolbar .disp-item { padding: 8px 10px; }
+  #toolbar .disp-more { width: 34px; min-width: 34px; }
   #revealBar {
     top: max(8px, env(safe-area-inset-top));
     width: 84px;
@@ -1953,6 +1956,10 @@ body:not(.touch-mode) .touch-only {
   dialog button {
     min-height: 38px;
   }
+}
+@media (max-width: 639px) {
+  #toolbar.has-quick-displays #displaySwitcher { display: none; }
+  #toolbar.has-quick-displays #displayButton { display: inline-flex; }
 }
 #keyBar {
   position: fixed;

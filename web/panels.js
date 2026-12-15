@@ -223,8 +223,8 @@ export function installPanels({
     }
   });
 
-  $('displayButton').onclick = async () => {
-    if (!openPanel(t('toolbar.display'), $('displayButton'))) return;
+  async function openDisplayPanel(trigger = $('displayButton')) {
+    if (!openPanel(t('toolbar.display'), trigger)) return;
     const listBox = el('div', null, 'displaySection');
     content.append(listBox);
 
@@ -236,7 +236,7 @@ export function installPanels({
     };
 
     const renderDisplayList = (hostData) => {
-      const nodes = [el('div', t('panel.displays'), 'sectionLabel first')];
+      const nodes = [];
       const activeDisplay = getDisplay();
       for (const d of hostData.displays || []) {
         const isCurrent = d.id === activeDisplay?.id;
@@ -244,16 +244,14 @@ export function installPanels({
         const main = el('button', null, 'displayRowMain');
         main.type = 'button';
         main.disabled = isCurrent;
-        main.setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
-        const check = el('span', isCurrent ? '✓' : '', 'rowCheck');
-        check.setAttribute('aria-hidden', 'true');
+        if (isCurrent) main.setAttribute('aria-current', 'true');
         const info = el('span', null, 'rowInfo');
         const scaleText = Number((d.pixelWidth / d.width).toFixed(2)) + '×';
         info.append(
           el('span', d.name, 'rowTitle'),
           el('span', `${d.width} × ${d.height} · ${scaleText}`, 'rowMeta'),
         );
-        main.append(check, info);
+        main.append(info);
         main.onclick = () => {
           if (d.id === getDisplay()?.id) return;
           closePanel();
@@ -463,7 +461,8 @@ export function installPanels({
     if (displayChanged) {
       renderModeControls(latestHost);
     }
-  };
+  }
+  $('displayButton').onclick = () => openDisplayPanel($('displayButton'));
 
   function preference(key, value) {
     const prefs = getPrefs();
@@ -762,5 +761,5 @@ export function installPanels({
     if (current) readReceiver(current).catch((error) => (receiver.textContent = error.message));
   };
 
-  return { closePanel, refreshUpdate, setDataSaver };
+  return { closePanel, openDisplayPanel, refreshUpdate, setDataSaver };
 }

@@ -14,6 +14,7 @@
     <link rel="modulepreload" href="/api.js" />
     <link rel="modulepreload" href="/codec.js" />
     <link rel="modulepreload" href="/display-mode.js" />
+    <link rel="modulepreload" href="/display-switcher.js" />
     <link rel="modulepreload" href="/i18n.js" />
     <link rel="modulepreload" href="/input.js" />
     <link rel="modulepreload" href="/input-sender.js" />
@@ -180,6 +181,16 @@
           <span class="btnLabel" data-i18n="toolbar.display">Display</span>
           <span class="badgeDot" id="displayMismatchDot" hidden aria-hidden="true"></span>
         </button>
+        <div id="displaySwitcher" hidden>
+          <span class="divider" aria-hidden="true"></span>
+          <div id="displaySwitcherItems" role="group" aria-label="Displays" data-i18n-aria="panel.displays"></div>
+          <button type="button" id="displayMoreButton" class="disp-more" aria-haspopup="dialog" aria-expanded="false" aria-label="Display &amp; resolution" data-i18n-aria="toolbar.displayTitle" title="Display &amp; resolution" data-i18n-title="toolbar.displayTitle">
+            <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.25 6.25 8 10l3.75-3.75" />
+            </svg>
+          </button>
+          <span class="divider" aria-hidden="true"></span>
+        </div>
         <button id="qualityButton" aria-haspopup="dialog" aria-expanded="false">
           <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M2.5 4.5h7m2.5 0h1.5M2.5 11.5h1.5m2.5 0h7" />

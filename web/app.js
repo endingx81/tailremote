@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import { viewerMatchTarget } from './display-mode.js';
+import { installDisplaySwitcher } from './display-switcher.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
 import { installInput } from './input.js';
@@ -90,7 +91,7 @@ function startViewer() {
   const stage = $('stage');
   const toolbar = $('toolbar');
   const panel = $('panel');
-  let host, display, prefs, input, panels, transfer;
+  let host, display, prefs, input, panels, transfer, displaySwitcher;
   let hideTimer;
   let viewerHz = 60;
   let selectionGeneration = 0;
@@ -103,6 +104,7 @@ function startViewer() {
   const setDisplay = (next) => {
     display = next;
     syncCursorBaked();
+    displaySwitcher?.refresh();
   };
   const getPrefs = () => prefs;
   const getCurrent = () => current;
@@ -301,6 +303,7 @@ function startViewer() {
     stopSession();
     display = null;
     syncCursorBaked();
+    displaySwitcher?.refresh();
     prefs = null;
     setSuppressAutoReconnect(true);
     try {
@@ -397,6 +400,7 @@ function startViewer() {
     if (!touchViewer) zoom.setViewMode(prefs.view);
     setLabel('displayButton', display.name);
     $('displayButton').title = t('toolbar.displayTitle');
+    displaySwitcher?.refresh();
     refreshBadges();
     refreshTouchMode();
     refreshSound();
@@ -463,6 +467,7 @@ function startViewer() {
             stopSession();
             display = null;
             syncCursorBaked();
+            displaySwitcher?.refresh();
             prefs = null;
             setSuppressAutoReconnect(true);
             showConnection(t('conn.noDisplay'), true);
@@ -595,7 +600,10 @@ function startViewer() {
     phoneViewer,
     input,
     getHost,
-    setHost: (next) => { host = next; },
+    setHost: (next) => {
+      host = next;
+      displaySwitcher?.refresh();
+    },
     getDisplay,
     setDisplay,
     getPrefs,
@@ -616,6 +624,19 @@ function startViewer() {
     onHostUpdate: receiveHostUpdate,
     onCodecChange: resetHevcAutoFallback,
     showToast: (msg, ms) => transfer.showToast(msg, ms),
+  });
+  displaySwitcher = installDisplaySwitcher({
+    toolbar,
+    container: $('displaySwitcher'),
+    items: $('displaySwitcherItems'),
+    moreButton: $('displayMoreButton'),
+    getHost,
+    getDisplay,
+    phoneViewer,
+    onSelectDisplay: (nextDisplay) => selectDisplay(nextDisplay, true),
+    onOpenPanel: (trigger) => panels.openDisplayPanel(trigger),
+    onClosePanel: () => panels.closePanel(),
+    getMoreLabel: () => t('toolbar.displayTitle'),
   });
   const { refreshTouchMode } = installMobileUI({
     touchViewer,
@@ -640,6 +661,7 @@ function startViewer() {
       setLabel('displayButton', display.name);
       $('displayButton').title = t('toolbar.displayTitle');
     }
+    displaySwitcher?.refresh();
     refreshBadges();
     if (prefs) refreshSound();
     refreshPin();
