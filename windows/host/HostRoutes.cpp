@@ -230,13 +230,15 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, const bool& test,
                .set("refreshRate", d.refreshRate).set("primary", d.primary).set("isVirtual", false)
                .set("gpu", d.gpu).set("hdr", d.hdr);
         }
+        const auto vddState = vdd::queryDriverState();
         payload.set("connections", static_cast<uint64_t>(sessions.size()))
                .set("networkError", net.error)
                .set("launchAtLogin", launchAtLogin())
                .set("remoteUnlock", serviceInstalled())
                .set("displayModes", physicalModes)
                .set("virtualDisplays", physicalModes)
-               .set("virtualDisplayDriverInstalled", vdd::isDriverInstalled());
+               .set("virtualDisplayDriverInstalled", vddState != vdd::DriverState::NotInstalled)
+               .set("virtualDisplayDriverDisabled", vddState == vdd::DriverState::Disabled);
         auto sessArr = payload.addArr("sessions");
         for (const auto& [sid, active] : sessions) {
             auto d = active.session->diagnostics();
