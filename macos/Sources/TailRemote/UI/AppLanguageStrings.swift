@@ -25,7 +25,7 @@ extension AppLanguage {
 
     // English-only technical/backend errors (AppLanguage.t falls back to "en" automatically).
     private static let englishOnlyStrings: [String: String] = [
-        "direct.noInterface": "No active IPv4 interface",
+        "direct.noInterface": "No active network connection",
         "devices.errorTitle": "Could not load devices",
         "update.checkFailedTitle": "Update check failed",
         "alert.openFailed": "Could not open {name}",

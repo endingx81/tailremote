@@ -254,7 +254,7 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
                                                     l->direct_addr.y + l->direct_addr.h * 0.5, pal->fg_secondary);
                 }
             } else {
-                tr_panel_draw_text_box(g, cr, "No local network interface found",
+                tr_panel_draw_text_box(g, cr, "No active network connection",
                                        l->direct_addr.x, l->direct_addr.y,
                                        l->direct_addr.w, l->direct_addr.h, &f_hint, pal->fg_muted);
             }

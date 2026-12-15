@@ -504,11 +504,11 @@ export function initOverlay({
       if (hostUpdating || getCurrent() !== session || $('connection').hidden || $('connection').classList.contains('failed')) return;
       const sub = $('connectionSub');
       if (ice !== 'connected' && ice !== 'completed') {
-        sub.textContent = t('conn.diagIce', { state: ice });
+        sub.textContent = t('conn.diagIce');
       } else if (pkts === 0) {
         sub.textContent = t('conn.diagNoVideo');
       } else {
-        sub.textContent = t('conn.diagDecode', { pkts, decoded });
+        sub.textContent = t('conn.diagDecode');
       }
       sub.hidden = false;
       const host = getHost();

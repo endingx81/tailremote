@@ -1,4 +1,4 @@
-export const I18N_VERSION = '3398bc0db166';
+export const I18N_VERSION = '71447acfe6fd';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -54,9 +54,9 @@ const EN_DICT = {
   "ai.copied": "Copied · Paste to AI",
   "conn.enableDataSaver": "Enable Data Saver",
   "conn.tryH264": "Switch to H.264",
-  "conn.diagIce": "ICE {state} · waiting for peer connection…",
-  "conn.diagNoVideo": "ICE connected · waiting for first video frame…",
-  "conn.diagDecode": "ICE connected · {pkts} pkts received, {decoded} decoded",
+  "conn.diagIce": "Connecting to host…",
+  "conn.diagNoVideo": "Connected · waiting for video…",
+  "conn.diagDecode": "Connected · starting video…",
   "conn.addVirtual": "Add virtual display",
   "conn.sameDevice": "This is your own desktop. Choose another desktop from the TailRemote menu.",
   "conn.displayGone": "This display is no longer connected.",
@@ -75,7 +75,7 @@ const EN_DICT = {
   "toolbar.display": "Display",
   "toolbar.displayTitle": "Display & resolution",
   "toolbar.stream": "Stream",
-  "toolbar.streamTitle": "Stream bitrate, frame rate & diagnostics",
+  "toolbar.streamTitle": "Stream & connection",
   "toolbar.sound": "Sound",
   "toolbar.mute": "Mute remote sound",
   "toolbar.unmute": "Unmute remote sound",
