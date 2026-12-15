@@ -164,6 +164,18 @@ export async function readInboundVideoDiag(pc) {
   return null;
 }
 
+async function readDecodedFrames(pc) {
+  try {
+    const stats = await pc.getStats();
+    recordRtcStats(stats, pc);
+    for (const r of stats.values()) {
+      if (r.type === 'inbound-rtp' && (r.kind === 'video' || r.mediaType === 'video'))
+        return typeof r.framesDecoded === 'number' ? r.framesDecoded : null;
+    }
+  } catch {}
+  return null;
+}
+
 export let current;
 export let lastIceState = 'none';
 export let lastConnState = 'none';
