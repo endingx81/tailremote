@@ -170,6 +170,7 @@ add_executable(TailRemote WIN32
   installer/Installer.cpp
   installer/InstallerCore.cpp
   installer/InstallerPayload.cpp
+  installer/InstallerWorker.cpp
   installer/LzmaBcj.c
 )
 tv_add_version_rc(TailRemote "TailRemote" "TailRemote" "TailRemote.exe")
@@ -267,8 +268,12 @@ if(TAILREMOTE_BUILD_TESTS)
   target_include_directories(test_browser_select PRIVATE panel)
   add_test(NAME test_browser_select COMMAND test_browser_select)
 
+  add_executable(test_setup_error tests/test_setup_error.cpp)
+  target_include_directories(test_setup_error PRIVATE host)
+  add_test(NAME test_setup_error COMMAND test_setup_error)
+
   if(MSVC)
-    foreach(_tv_test test_json test_capture_fit test_software_fallback test_software_pipeline test_transfer_path test_miniqr test_tailopus test_lzma_bcj test_wake_on_lan test_direct_network test_input test_virtual_display_mode test_tailnet_serve test_browser_select)
+    foreach(_tv_test test_json test_capture_fit test_software_fallback test_software_pipeline test_transfer_path test_miniqr test_tailopus test_lzma_bcj test_wake_on_lan test_direct_network test_input test_virtual_display_mode test_tailnet_serve test_browser_select test_setup_error)
       target_compile_options(${_tv_test} PRIVATE /utf-8)
     endforeach()
   endif()

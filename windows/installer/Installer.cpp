@@ -1,5 +1,6 @@
 #include "I18n.h"
 #include "InstallerInternal.h"
+#include "SetupError.h"
 #include "updater/Updater.h"
 #include "WinFs.h"
 #include <windows.h>
@@ -179,17 +180,19 @@ void fillGradientButton(float x, float y, float w, float h, float r, COLORREF to
 }
 
 void drawText(const std::wstring &txt, IDWriteTextFormat *fmt, float x, float y, float w, float h,
-              COLORREF col, DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING) {
+              COLORREF col, DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING, bool wrap = false) {
     if (!fmt || txt.empty() || w <= 0 || h <= 0) return;
     ComPtr<IDWriteTextLayout> lo;
     if (FAILED(gDW->CreateTextLayout(txt.c_str(), UINT32(txt.size()), fmt, w, h, &lo))) return;
     lo->SetTextAlignment(align);
     lo->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    lo->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-    DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-    ComPtr<IDWriteInlineObject> ell;
-    gDW->CreateEllipsisTrimmingSign(fmt, &ell);
-    lo->SetTrimming(&trim, ell.Get());
+    lo->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+    if (!wrap) {
+        DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        ComPtr<IDWriteInlineObject> ell;
+        gDW->CreateEllipsisTrimmingSign(fmt, &ell);
+        lo->SetTrimming(&trim, ell.Get());
+    }
     auto br = makeBrush(col);
     gRT->DrawTextLayout(D2D1::Point2F(x, y), lo.Get(), br.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
@@ -311,29 +314,6 @@ void pickInstallFolder() {
     }
 }
 
-std::wstring quoteWin32Arg(const std::wstring &arg) {
-    std::wstring out = L"\"";
-    for (size_t i = 0; i < arg.size(); ++i) {
-        size_t bs = 0;
-        while (i < arg.size() && arg[i] == L'\\') {
-            ++bs;
-            ++i;
-        }
-        if (i == arg.size()) {
-            out.append(bs * 2, L'\\');
-            break;
-        } else if (arg[i] == L'"') {
-            out.append(bs * 2 + 1, L'\\');
-            out.push_back(L'"');
-        } else {
-            out.append(bs, L'\\');
-            out.push_back(arg[i]);
-        }
-    }
-    out.push_back(L'"');
-    return out;
-}
-
 bool isUserHostRunning() {
     auto checkMutex = [](const wchar_t *name) {
         HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, name);
@@ -366,34 +346,11 @@ void startWork() {
         bool ok = false;
         std::wstring err;
         if (isElevated()) {
-            ok = uninstall ? performUninstall(err) : performInstall(dir, svc, desk, err);
+            uint32_t code = 0;
+            ok = uninstall ? performUninstall(err, &code) : performInstall(dir, svc, desk, err, &code);
+            if (!ok && err.empty() && code != 0) err = tv::formatSetupError(code);
         } else {
-            // Re-launch self elevated for the actual privileged install/uninstall step
-            std::wstring params = L"--setup --parent-pid " + std::to_wstring(GetCurrentProcessId());
-            if (!gSetupExe.empty()) params += L" --setup-exe " + quoteWin32Arg(gSetupExe);
-            if (!gPayloadDir.empty()) params += L" --payload-dir " + quoteWin32Arg(gPayloadDir);
-            params += uninstall
-                ? L" --run-uninstall"
-                : (L" --run-install " + quoteWin32Arg(dir) + L" " + (svc ? L"1 " : L"0 ") + (desk ? L"1" : L"0"));
-            SHELLEXECUTEINFOW sei{sizeof sei};
-            sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-            sei.hwnd = owner;
-            sei.lpVerb = L"runas";
-            auto exe = selfPath();
-            sei.lpFile = exe.c_str();
-            sei.lpParameters = params.c_str();
-            sei.nShow = SW_HIDE;
-            if (!ShellExecuteExW(&sei)) {
-                DWORD code = GetLastError();
-                err = (code == ERROR_CANCELLED) ? L"CANCELLED" : L"Administrator approval required.";
-            } else if (sei.hProcess) {
-                WaitForSingleObject(sei.hProcess, 120000);
-                DWORD code = 1;
-                GetExitCodeProcess(sei.hProcess, &code);
-                CloseHandle(sei.hProcess);
-                ok = (code == 0);
-                if (!ok) err = L"Setup operation failed (code " + std::to_wstring(code) + L").";
-            }
+            ok = runElevatedSetupWorker(owner, uninstall, dir, svc, desk, err);
         }
         auto *errPtr = err.empty() ? nullptr : new std::wstring(err);
         if (!PostMessageW(owner, kInstallDoneMsg, ok ? 1 : 0, reinterpret_cast<LPARAM>(errPtr)))
@@ -460,8 +417,8 @@ void paintWindow() {
             drawText(msg, gFmtSemi.Get(), pxf(48.0f), pxf(158.0f), float(cw) - pxf(96.0f), pxf(26.0f), cGood,
                      DWRITE_TEXT_ALIGNMENT_CENTER);
         } else if (gState == State::Error) {
-            drawText(gErrorMsg, gFmtRegular.Get(), pxf(48.0f), pxf(158.0f), float(cw) - pxf(96.0f), pxf(26.0f), cWarn,
-                     DWRITE_TEXT_ALIGNMENT_CENTER);
+            drawText(gErrorMsg, gFmtRegular.Get(), pxf(48.0f), pxf(116.0f), float(cw) - pxf(96.0f), pxf(112.0f), cWarn,
+                     DWRITE_TEXT_ALIGNMENT_CENTER, true);
         }
 
         gRT->EndDraw();
@@ -698,102 +655,11 @@ int installer::runInstaller(HINSTANCE instance, int show) {
     gVersion = i18n::toWide(tv::updater::currentVersion());
     gInstallDir = defaultInstallDir();
 
-    int argc = 0;
-    bool silent = false;
-    bool openPanelAfterSilent = false;
-    std::optional<bool> silentRemoteUnlock;
-    bool runInstallWorker = false, runUninstallWorker = false;
-    std::wstring workerDir = gInstallDir;
-    bool workerSvc = true, workerDesk = false;
-    bool fromBootstrap = false;
-    bool gotSetupExe = false;
-    bool gotPayloadDir = false;
-    if (LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
-        auto ieq = [](const wchar_t* a, const wchar_t* b) { return _wcsicmp(a, b) == 0; };
-        for (int i = 1; i < argc; ++i) {
-            std::wstring_view arg(argv[i]);
-            if (arg == L"--setup") continue;
-            else if (arg == L"--from-bootstrap" && i <= 2) fromBootstrap = true;
-            else if (arg == L"--setup-exe" && i + 1 < argc) {
-                ++i;
-                if (!gotSetupExe) { gSetupExe = argv[i]; gotSetupExe = true; }
-            } else if (arg == L"--payload-dir" && i + 1 < argc) {
-                ++i;
-                if (!gotPayloadDir) { gPayloadDir = argv[i]; gotPayloadDir = true; }
-            } else if (arg == L"--parent-pid" && i + 1 < argc) {
-                ++i;
-                if (!fromBootstrap) gSetupUiPid = wcstoul(argv[i], nullptr, 10);
-            } else if (arg == L"--uninstall") gMode = Mode::Uninstall;
-            else if (ieq(argv[i], L"/VERYSILENT") || ieq(argv[i], L"/SILENT") ||
-                     ieq(argv[i], L"/S") || ieq(argv[i], L"/quiet") || ieq(argv[i], L"/q") ||
-                     ieq(argv[i], L"--silent")) silent = true;
-            else if (arg == L"--open-panel") openPanelAfterSilent = true;
-            else if (arg == L"--remote-unlock") silentRemoteUnlock = true;
-            else if (arg == L"--no-remote-unlock") silentRemoteUnlock = false;
-            else if (arg == L"--lang" && i + 1 < argc) gLang = i18n::resolveLanguage(i18n::toUtf8(argv[++i]));
-            else if (arg == L"--run-uninstall" && !fromBootstrap) runUninstallWorker = true;
-            else if (arg == L"--run-install" && !fromBootstrap) {
-                runInstallWorker = true;
-                if (i + 1 < argc) workerDir = argv[++i];
-                if (i + 1 < argc) workerSvc = (std::wstring_view(argv[++i]) == L"1");
-                if (i + 1 < argc) workerDesk = (std::wstring_view(argv[++i]) == L"1");
-            }
-        }
-        LocalFree(argv);
-    }
-
-    if (runInstallWorker) {
-        std::wstring err;
-        bool ok = performInstall(workerDir, workerSvc, workerDesk, err);
+    InstallerLaunchArgs args = parseInstallerCommandLine(gInstallDir, gLang);
+    if (args.uninstall) gMode = Mode::Uninstall;
+    if (auto rc = runInstallerWorkerOrSilent(args, gInstallDir)) {
         CoUninitialize();
-        return ok ? 0 : 1;
-    }
-    if (runUninstallWorker) {
-        std::wstring err;
-        bool ok = performUninstall(err);
-        CoUninitialize();
-        return ok ? 0 : 1;
-    }
-    if (silent) {
-        if (!isElevated()) {
-            SHELLEXECUTEINFOW sei{sizeof sei};
-            sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-            sei.lpVerb = L"runas";
-            auto exe = selfPath();
-            sei.lpFile = exe.c_str();
-            std::wstring elevParams = L"--setup --parent-pid " + std::to_wstring(GetCurrentProcessId());
-            if (!gSetupExe.empty()) elevParams += L" --setup-exe " + quoteWin32Arg(gSetupExe);
-            if (!gPayloadDir.empty()) elevParams += L" --payload-dir " + quoteWin32Arg(gPayloadDir);
-            elevParams += gMode == Mode::Uninstall ? L" --uninstall /VERYSILENT" : L" /VERYSILENT";
-            if (gMode == Mode::Install) {
-                if (openPanelAfterSilent) elevParams += L" --open-panel";
-                if (silentRemoteUnlock.has_value())
-                    elevParams += *silentRemoteUnlock ? L" --remote-unlock" : L" --no-remote-unlock";
-            }
-            sei.lpParameters = elevParams.c_str();
-            sei.nShow = SW_HIDE;
-            if (!ShellExecuteExW(&sei)) { CoUninitialize(); return 1; }
-            DWORD code = 1;
-            if (sei.hProcess) {
-                WaitForSingleObject(sei.hProcess, 120000);
-                GetExitCodeProcess(sei.hProcess, &code);
-                CloseHandle(sei.hProcess);
-            }
-            CoUninitialize();
-            return int(code);
-        }
-        std::wstring err;
-        bool installSvc = silentRemoteUnlock.value_or(isServiceInstalled());
-        bool ok = gMode == Mode::Uninstall ? performUninstall(err)
-                                           : performInstall(gInstallDir, installSvc, false, err);
-        if (ok && gMode == Mode::Install) {
-            auto app = tv::fs::join(gInstallDir, L"TailRemote.exe");
-            if (tv::fs::exists(app))
-                ShellExecuteW(nullptr, L"open", app.c_str(), openPanelAfterSilent ? nullptr : L"--tray",
-                              gInstallDir.c_str(), SW_SHOWNORMAL);
-        }
-        CoUninitialize();
-        return ok ? 0 : 1;
+        return *rc;
     }
 
     WNDCLASSW wc{};

@@ -83,7 +83,7 @@ static bool sanitizeTarPathStrict(const std::string &raw, std::wstring &relOut) 
 }
 
 static bool extractTarStrict(const uint8_t *data, size_t size, const std::wstring &stageDir,
-                             std::wstring &errOut) {
+                             std::wstring &errOut, DWORD *winErrOut = nullptr) {
     size_t off = 0;
     std::string paxPath, gnuName;
     std::optional<uint64_t> paxSize;
@@ -206,18 +206,32 @@ static bool extractTarStrict(const uint8_t *data, size_t size, const std::wstrin
         }
         auto outPath = fs::join(stageDir, relPath);
         if (type == '5') {
-            if (!fs::createDirectories(outPath)) { errOut = L"Could not create staged directory."; return false; }
+            if (!fs::createDirectories(outPath)) {
+                if (winErrOut) *winErrOut = GetLastError();
+                errOut = L"Could not create staged directory.";
+                return false;
+            }
         } else {
-            if (!fs::createDirectories(fs::parentPath(outPath))) { errOut = L"Could not create staged parent directory."; return false; }
+            if (!fs::createDirectories(fs::parentPath(outPath))) {
+                if (winErrOut) *winErrOut = GetLastError();
+                errOut = L"Could not create staged parent directory.";
+                return false;
+            }
             HANDLE f = CreateFileW(outPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                                    FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (f == INVALID_HANDLE_VALUE) { errOut = L"Could not write staged file."; return false; }
+            if (f == INVALID_HANDLE_VALUE) {
+                if (winErrOut) *winErrOut = GetLastError();
+                errOut = L"Could not write staged file.";
+                return false;
+            }
             size_t writtenTotal = 0;
             while (writtenTotal < static_cast<size_t>(entryLen)) {
                 DWORD chunk = static_cast<DWORD>(std::min<size_t>(static_cast<size_t>(entryLen) - writtenTotal, 1024u * 1024u));
                 DWORD written = 0;
                 if (!WriteFile(f, data + dataOff + writtenTotal, chunk, &written, nullptr) || written != chunk) {
+                    const DWORD writeErr = GetLastError();
                     CloseHandle(f);
+                    if (winErrOut) *winErrOut = writeErr ? writeErr : ERROR_WRITE_FAULT;
                     errOut = L"Failed writing staged payload file.";
                     return false;
                 }
@@ -235,11 +249,15 @@ static bool extractTarStrict(const uint8_t *data, size_t size, const std::wstrin
 }
 
 bool extractProtectedPayloadFromSetupExe(const std::wstring &setupExePath,
-                                                std::wstring &stageDirOut,
-                                                std::wstring &errOut) {
+                                         std::wstring &stageDirOut,
+                                         std::wstring &errOut,
+                                         DWORD *winErrOut) {
+    if (winErrOut) *winErrOut = 0;
     HMODULE mod = LoadLibraryExW(setupExePath.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
     if (!mod) {
-        errOut = L"Could not open installer package (err " + std::to_wstring(GetLastError()) + L").";
+        DWORD err = GetLastError();
+        if (winErrOut) *winErrOut = err;
+        errOut = L"Could not open installer package (err " + std::to_wstring(err) + L").";
         return false;
     }
     struct ModuleGuard {
@@ -280,20 +298,23 @@ bool extractProtectedPayloadFromSetupExe(const std::wstring &setupExePath,
                      static_cast<uint64_t>(qpc.QuadPart) ^ static_cast<uint64_t>(GetTickCount64());
     std::wstring stageDir;
     bool created = false;
+    DWORD createErr = 0;
     for (uint64_t attempt = 0; attempt < 32; ++attempt) {
         stageDir = fs::join(tmp, L"TailRemote-elev-" + std::to_wstring(nonce + attempt * 0x9E3779B97F4A7C15ULL));
         if (CreateDirectoryW(stageDir.c_str(), nullptr)) {
             created = true;
             break;
         }
-        if (GetLastError() != ERROR_ALREADY_EXISTS) break;
+        createErr = GetLastError();
+        if (createErr != ERROR_ALREADY_EXISTS) break;
     }
     if (!created) {
+        if (winErrOut) *winErrOut = createErr;
         errOut = L"Could not create protected staging directory.";
         return false;
     }
-    if (!hardenInstallDirAcl(stageDir, errOut) ||
-        !extractTarStrict(tarData.data(), actualSize, stageDir, errOut)) {
+    if (!hardenInstallDirAcl(stageDir, errOut, winErrOut) ||
+        !extractTarStrict(tarData.data(), actualSize, stageDir, errOut, winErrOut)) {
         fs::removeAll(stageDir);
         return false;
     }
