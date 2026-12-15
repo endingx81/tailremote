@@ -32,6 +32,7 @@ extension AppLanguage {
         "alert.checkTailscale": "Check that both devices are connected to Tailscale.",
         "ai.directFailed": "Direct network couldn’t start on this port.",
         "ai.tailscaleFailed": "Tailscale connection hit an unexpected issue.",
+        "tailscale.tunRequired": "Tailscale requires TUN mode (userspace unsupported).",
         "ai.updateFailed": "Couldn’t complete the update.",
     ]
 

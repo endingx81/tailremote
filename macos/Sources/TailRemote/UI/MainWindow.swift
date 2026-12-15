@@ -317,9 +317,12 @@ final class HubViewController: NSViewController {
             peersCard.isHidden = true
             clearPeerRowsIfNeeded()
             let showAI = !AITroubleshoot.isSimpleTailscalePrerequisite(error)
+            let tunRequired = error == TSAccess.AccessError.tunRequired.errorDescription
             emptyIconView.image = HubTheme.symbolImage("wifi.exclamationmark", size: 22, weight: .regular)
             emptyTitleLabel.stringValue = lang.t("devices.errorTitle")
-            emptySubtitleLabel.stringValue = showAI ? lang.t("ai.tailscaleFailed") : error
+            emptySubtitleLabel.stringValue = tunRequired
+                ? lang.t("tailscale.tunRequired")
+                : (showAI ? lang.t("ai.tailscaleFailed") : error)
             emptyAICopyButton.isHidden = !showAI
             if showAI {
                 configureAICopyButton(emptyAICopyButton, copied: state.aiCopiedTarget == .discovery, lang: lang)

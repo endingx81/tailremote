@@ -22,6 +22,9 @@ struct TSAccess: Sendable {
         }
 
         static let reconnecting = AccessError("Tailscale is reconnecting...", isTransient: true)
+        static let tunRequired = AccessError(
+            "Tailscale userspace networking (TUN=false) is not supported. Enable Tailscale TUN mode (or use Tailscale.app), or use Direct Network."
+        )
     }
 
     struct ValidatedStatus: Sendable {
@@ -117,6 +120,7 @@ struct TSAccess: Sendable {
 
     private struct State {
         let BackendState: String
+        let TUN: Bool?
         let `Self`: Node?
         let Peer: [String: Node]?
         let CertDomains: [String]?
@@ -127,6 +131,7 @@ struct TSAccess: Sendable {
                 throw AccessError("Unexpected Tailscale status output.")
             }
             self.BackendState = backendState
+            self.TUN = JSONObject.bool(dict, "TUN")
             self.`Self` = (dict["Self"] as? [String: Any]).flatMap(Node.init(dictionary:))
             if let rawPeers = dict["Peer"] as? [String: Any] {
                 var parsed: [String: Node] = [:]
@@ -268,6 +273,9 @@ struct TSAccess: Sendable {
         guard state.BackendState == "Running" else {
             throw AccessError("Connect to Tailscale.")
         }
+        guard state.TUN != false else {
+            throw AccessError.tunRequired
+        }
         guard let node = state.Self, let addresses = node.TailscaleIPs,
               !addresses.isEmpty, let url = node.url, let host = url.host else {
             throw AccessError("A Tailscale address and DNS name are required for HTTPS.")
@@ -362,7 +370,10 @@ struct TSAccess: Sendable {
     }
 
     private static func configure() throws -> TSAccess {
-        let cli = try executable()
+        try configure(cli: executable())
+    }
+
+    static func configure(cli: String) throws -> TSAccess {
         let validated = try validateStatus(data: run(cli, ["status", "--json"]))
         let authority = "\(validated.host):\(remotePort)"
         let config = try JSONObject.decode(run(cli, ["serve", "status", "--json"]))
