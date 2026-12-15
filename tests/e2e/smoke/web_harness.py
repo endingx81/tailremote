@@ -84,6 +84,7 @@ def launch_chrome(chrome_path: str, profile_dir: Path) -> tuple[subprocess.Popen
         "--no-default-browser-check",
         f"--user-data-dir={profile_dir}",
         "--remote-debugging-port=0",
+        "--lang=en-US",
         "--window-size=1280,900",
     ]
     if platform.system() == "Linux":
