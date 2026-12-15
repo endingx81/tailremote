@@ -668,17 +668,17 @@ export function initSession({
       else if (hevcAutoFallback && prefs.codec === 'auto') request.preferredCodec = 'H264';
       if (offerMeta?.hevcLevel) request.hevcLevel = offerMeta.hevcLevel;
       if (switchDirection) request.switchDirection = true;
+      const dpr = window.devicePixelRatio || 1;
+      const rawW = Math.floor(Math.round((screen?.width || 0) * dpr) / 2) * 2;
+      const rawH = Math.floor(Math.round((screen?.height || 0) * dpr) / 2) * 2;
       if (touchViewer) {
-        request.maxWidth = 3840;
-        request.maxHeight = 2160;
-      } else {
-        const dpr = window.devicePixelRatio || 1;
-        const maxW = Math.floor(Math.round((screen?.width || 0) * dpr) / 2) * 2;
-        const maxH = Math.floor(Math.round((screen?.height || 0) * dpr) / 2) * 2;
-        if (Number.isFinite(maxW) && Number.isFinite(maxH) && maxW >= 320 && maxH >= 320) {
-          request.maxWidth = maxW;
-          request.maxHeight = maxH;
-        }
+        const longEdge = Number.isFinite(rawW) && Number.isFinite(rawH) ? Math.max(rawW, rawH) : 0;
+        const shortEdge = Number.isFinite(rawW) && Number.isFinite(rawH) ? Math.min(rawW, rawH) : 0;
+        request.maxWidth = Math.min(3840, Math.max(1920, longEdge || 1920));
+        request.maxHeight = Math.min(2160, Math.max(1080, shortEdge || 1080));
+      } else if (Number.isFinite(rawW) && Number.isFinite(rawH) && rawW >= 320 && rawH >= 320) {
+        request.maxWidth = rawW;
+        request.maxHeight = rawH;
       }
       const answer = await api('/api/offer', 'POST', request);
       session.id = answer.sessionID;
