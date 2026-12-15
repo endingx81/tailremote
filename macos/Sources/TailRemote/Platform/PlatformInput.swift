@@ -167,7 +167,9 @@ final class PlatformInputSession: NSObject {
         guard let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         switch message["type"] as? String {
         case "pointer":
-            guard let point = point(from: message),
+            guard let nx = message["x"] as? Double,
+                  let ny = message["y"] as? Double,
+                  let point = point(normalizedX: nx, normalizedY: ny),
                   let action = message["action"] as? String else { return }
             let buttons = message["buttons"] as? Int ?? 0
             let seq = (message["seq"] as? Int).flatMap { $0 > 0 ? UInt32(truncatingIfNeeded: $0) : nil } ?? 0
@@ -178,7 +180,7 @@ final class PlatformInputSession: NSObject {
                     hasPointerSeq = true
                 }
             }
-            lastPointerLocation = point
+            let previousLocation = lastPointerLocation
             let buttonNumber: Int64
             let type: CGEventType
             if action == "move" {
@@ -198,7 +200,33 @@ final class PlatformInputSession: NSObject {
                      : mapped == 1 ? (down ? .rightMouseDown : .rightMouseUp)
                      : (down ? .otherMouseDown : .otherMouseUp)
             }
-            guard let event = Self.makeMouseEvent(type: type, point: point, cgButtonNumber: buttonNumber) else { return }
+            let eventPoint: CGPoint
+            let deltaX: Int64
+            let deltaY: Int64
+            if type == .mouseMoved {
+                let resolved = Self.resolvePointerMove(
+                    point: point,
+                    normalizedX: nx,
+                    normalizedY: ny,
+                    previous: previousLocation,
+                    bounds: bounds
+                )
+                eventPoint = resolved.point
+                deltaX = resolved.deltaX
+                deltaY = resolved.deltaY
+            } else {
+                eventPoint = point
+                deltaX = 0
+                deltaY = 0
+            }
+            lastPointerLocation = eventPoint
+            guard let event = Self.makeMouseEvent(
+                type: type,
+                point: eventPoint,
+                cgButtonNumber: buttonNumber,
+                deltaX: deltaX,
+                deltaY: deltaY
+            ) else { return }
             if action != "move" {
                 if action == "down" {
                     if !buttonsDown.contains(buttonNumber) { buttonsDown.append(buttonNumber) }
@@ -270,15 +298,43 @@ final class PlatformInputSession: NSObject {
                 lastPointerSeq = seq
                 hasPointerSeq = true
             }
-            guard let point = point(normalizedX: Double(xRaw) / 65535.0, normalizedY: Double(yRaw) / 65535.0) else { return }
-            lastPointerLocation = point
+            let nx = Double(xRaw) / 65535.0
+            let ny = Double(yRaw) / 65535.0
+            guard let point = point(normalizedX: nx, normalizedY: ny) else { return }
+            let previousLocation = lastPointerLocation
             let buttonNumber: Int64
             let type: CGEventType
             if buttonsDown.contains(0) { (buttonNumber, type) = (0, .leftMouseDragged) }
             else if buttonsDown.contains(1) { (buttonNumber, type) = (1, .rightMouseDragged) }
             else if let other = buttonsDown.first(where: { $0 >= 2 }) { (buttonNumber, type) = (other, .otherMouseDragged) }
             else { (buttonNumber, type) = (0, .mouseMoved) }
-            guard let event = Self.makeMouseEvent(type: type, point: point, cgButtonNumber: buttonNumber) else { return }
+            let eventPoint: CGPoint
+            let deltaX: Int64
+            let deltaY: Int64
+            if type == .mouseMoved {
+                let resolved = Self.resolvePointerMove(
+                    point: point,
+                    normalizedX: nx,
+                    normalizedY: ny,
+                    previous: previousLocation,
+                    bounds: bounds
+                )
+                eventPoint = resolved.point
+                deltaX = resolved.deltaX
+                deltaY = resolved.deltaY
+            } else {
+                eventPoint = point
+                deltaX = 0
+                deltaY = 0
+            }
+            lastPointerLocation = eventPoint
+            guard let event = Self.makeMouseEvent(
+                type: type,
+                point: eventPoint,
+                cgButtonNumber: buttonNumber,
+                deltaX: deltaX,
+                deltaY: deltaY
+            ) else { return }
             event.flags = flags(fromBits: Int(mods))
             postEvent(event)
 
@@ -289,7 +345,9 @@ final class PlatformInputSession: NSObject {
                     hasPointerSeq = true
                 }
             }
-            guard let point = point(normalizedX: Double(xRaw) / 65535.0, normalizedY: Double(yRaw) / 65535.0) else { return }
+            let nx = Double(xRaw) / 65535.0
+            let ny = Double(yRaw) / 65535.0
+            guard let point = point(normalizedX: nx, normalizedY: ny) else { return }
             lastPointerLocation = point
             guard let buttonNumber = Self.cgButtonNumber(for: Int(buttonCode)) else { return }
             let type: CGEventType = buttonNumber == 0 ? (down ? .leftMouseDown : .leftMouseUp)
@@ -318,7 +376,9 @@ final class PlatformInputSession: NSObject {
         case .wheel(let mods, let isPixel, let hasCoords, let xRaw, let yRaw, let dx, let dy):
             let location: CGPoint?
             if hasCoords {
-                guard let point = point(normalizedX: Double(xRaw) / 65535.0, normalizedY: Double(yRaw) / 65535.0) else { return }
+                let nx = Double(xRaw) / 65535.0
+            let ny = Double(yRaw) / 65535.0
+            guard let point = point(normalizedX: nx, normalizedY: ny) else { return }
                 lastPointerLocation = point
                 location = point
             } else {
@@ -349,11 +409,55 @@ final class PlatformInputSession: NSObject {
         }
     }
 
-    private static func makeMouseEvent(type: CGEventType, point: CGPoint, cgButtonNumber: Int64) -> CGEvent? {
+    static func resolvePointerMove(
+        point: CGPoint,
+        normalizedX: Double,
+        normalizedY: Double,
+        previous: CGPoint?,
+        bounds: CGRect
+    ) -> (point: CGPoint, deltaX: Int64, deltaY: Int64) {
+        var resolved = point
+        let atLeft = !bounds.isEmpty && normalizedX <= 0
+        let atRight = !bounds.isEmpty && !atLeft && normalizedX >= 1
+        let atBottom = !bounds.isEmpty && normalizedY >= 1
+        if atLeft {
+            resolved.x = bounds.minX
+        } else if atRight {
+            resolved.x = bounds.maxX - 1
+        }
+        if atBottom {
+            resolved.y = bounds.maxY - 1
+        }
+        var dx: Int64 = previous.map { Int64((resolved.x - $0.x).rounded()) } ?? 0
+        var dy: Int64 = previous.map { Int64((resolved.y - $0.y).rounded()) } ?? 0
+        if atLeft {
+            dx = min(dx, -4)
+        } else if atRight {
+            dx = max(dx, 4)
+        }
+        if atBottom {
+            dy = max(dy, 4)
+        }
+        return (resolved, dx, dy)
+    }
+
+    private static func makeMouseEvent(
+        type: CGEventType,
+        point: CGPoint,
+        cgButtonNumber: Int64,
+        deltaX: Int64 = 0,
+        deltaY: Int64 = 0
+    ) -> CGEvent? {
         let button: CGMouseButton = cgButtonNumber == 0 ? .left : cgButtonNumber == 1 ? .right : .center
         guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return nil }
         if cgButtonNumber >= 2 {
             event.setIntegerValueField(.mouseEventButtonNumber, value: cgButtonNumber)
+        }
+        if deltaX != 0 {
+            event.setIntegerValueField(.mouseEventDeltaX, value: deltaX)
+        }
+        if deltaY != 0 {
+            event.setIntegerValueField(.mouseEventDeltaY, value: deltaY)
         }
         return event
     }

@@ -760,3 +760,15 @@ test('macOS Safari Cmd+V routes focus to contenteditable paste catcher without r
     else delete globalThis.navigator;
   }
 });
+
+test('installInput normalizes outermost right and bottom pixels to exact 1.0', () => {
+  const { sent, dispatchWindow } = createStageHarness();
+  dispatchWindow('mousemove', { clientX: 0, clientY: 0 });
+  dispatchWindow('mousemove', { clientX: 1279, clientY: 719 });
+  dispatchWindow('mousemove', { clientX: 1279.5, clientY: 719.5 });
+  dispatchWindow('mousemove', { clientX: 1280, clientY: 720 });
+  assert.equal(sent.length, 3);
+  assert.deepEqual({ x: sent[0].x, y: sent[0].y }, { x: 0, y: 0 });
+  assert.deepEqual({ x: sent[1].x, y: sent[1].y }, { x: 1, y: 1 });
+  assert.deepEqual({ x: sent[2].x, y: sent[2].y }, { x: 1, y: 1 });
+});
