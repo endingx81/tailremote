@@ -366,14 +366,165 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task { await openPeer(id: id, fallbackTitle: title) }
     }
 
-    private let viewerLauncher = ViewerBrowserLauncher()
+    nonisolated static let chromiumAppModeBundleIDs: [String] = [
+        "com.google.Chrome",
+        "com.google.Chrome.beta",
+        "com.google.Chrome.dev",
+        "com.google.Chrome.canary",
+        "com.microsoft.edgemac",
+        "com.microsoft.edgemac.Beta",
+        "com.microsoft.edgemac.Dev",
+        "com.microsoft.edgemac.Canary",
+        "com.brave.Browser",
+        "com.brave.Browser.beta",
+        "com.brave.Browser.nightly",
+        "org.chromium.Chromium",
+        "net.imput.helium",
+        "com.vivaldi.Vivaldi",
+        "com.vivaldi.Vivaldi.snapshot"
+    ]
+
+    nonisolated static func isRecognizedChromiumAppModeBundleID(_ bundleID: String) -> Bool {
+        let lower = bundleID.lowercased()
+        return chromiumAppModeBundleIDs.contains { $0.lowercased() == lower }
+    }
+
+    nonisolated static func resolveViewerAppModeTarget(
+        for url: URL,
+        appURLForBundleID: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) },
+        defaultAppURL: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) },
+        bundleIDForAppURL: (URL) -> String? = { Bundle(url: $0)?.bundleIdentifier }
+    ) -> (appURL: URL, bundleID: String)? {
+        if let appURL = defaultAppURL(url),
+           let bundleID = bundleIDForAppURL(appURL),
+           isRecognizedChromiumAppModeBundleID(bundleID) {
+            return (appURL, bundleID)
+        }
+        for candidateID in chromiumAppModeBundleIDs {
+            if let appURL = appURLForBundleID(candidateID),
+               let resolvedID = bundleIDForAppURL(appURL),
+               isRecognizedChromiumAppModeBundleID(resolvedID) {
+                return (appURL, resolvedID)
+            }
+        }
+        return nil
+    }
+
+    private static let windowMenuTitles = [
+        "Window", "窗口", "視窗", "ウィンドウ", "윈도우",
+        "Fenster", "Fenêtre", "Ventana", "Finestra", "Janela",
+        "Окно", "Okno", "Venster", "Fönster", "Vindue", "Ikkuna", "Pencere"
+    ]
+
+    private static func axString(_ el: AXUIElement, _ attr: String) -> String? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, attr as CFString, &ref) == .success else { return nil }
+        return ref as? String
+    }
+
+    private static func axElements(_ el: AXUIElement, _ attr: String) -> [AXUIElement]? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, attr as CFString, &ref) == .success else { return nil }
+        return ref as? [AXUIElement]
+    }
+
+    private static func matchesViewerTitle(_ title: String, prefixes: [String]) -> Bool {
+        let lower = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard lower.contains("tailremote") else { return false }
+        return prefixes.contains { lower.hasPrefix($0) }
+    }
+
+    private func focusViewerWindowViaWindowMenu(axApp: AXUIElement, app: NSRunningApplication, prefixes: [String]) -> Bool {
+        var menuBarRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
+              let menuBarRef,
+              let barItems = Self.axElements(menuBarRef as! AXUIElement, kAXChildrenAttribute),
+              !barItems.isEmpty else { return false }
+
+        let windowBarItem = barItems.first { item in
+            Self.axString(item, kAXTitleAttribute).map { Self.windowMenuTitles.contains($0) } ?? false
+        } ?? (barItems.count >= 2 ? barItems[barItems.count - 2] : nil)
+        guard let windowBarItem,
+              let windowMenu = Self.axElements(windowBarItem, kAXChildrenAttribute)?.first,
+              let menuItems = Self.axElements(windowMenu, kAXChildrenAttribute) else { return false }
+
+        for item in menuItems {
+            guard let title = Self.axString(item, kAXTitleAttribute),
+                  Self.matchesViewerTitle(title, prefixes: prefixes) else { continue }
+            if let children = Self.axElements(item, kAXChildrenAttribute), !children.isEmpty { continue }
+            if AXUIElementPerformAction(item, kAXPressAction as CFString) == .success {
+                app.activate(options: [.activateIgnoringOtherApps])
+                return true
+            }
+        }
+        return false
+    }
+
+    private func focusExistingViewerWindow(peerName: String, host: String?) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let prefixes = [peerName, host]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .map { $0.lowercased() + " \u{00B7}" }
+        guard !prefixes.isEmpty else { return false }
+        for app in NSWorkspace.shared.runningApplications {
+            guard let bid = app.bundleIdentifier,
+                  Self.isRecognizedChromiumAppModeBundleID(bid) || bid == "com.apple.Safari" else { continue }
+            let axApp = AXUIElementCreateApplication(app.processIdentifier)
+            if let windows = Self.axElements(axApp, kAXWindowsAttribute) {
+                for window in windows {
+                    guard let title = Self.axString(window, kAXTitleAttribute),
+                          Self.matchesViewerTitle(title, prefixes: prefixes) else { continue }
+                    var minRef: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minRef) == .success,
+                       (minRef as? Bool) == true {
+                        _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                    }
+                    _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                    app.activate(options: [.activateIgnoringOtherApps])
+                    return true
+                }
+            }
+            // Check the app's Window menu for windows in fullscreen Spaces.
+            if focusViewerWindowViaWindowMenu(axApp: axApp, app: app, prefixes: prefixes) {
+                return true
+            }
+        }
+        return false
+    }
+
     private var openingPeerIDs: [String] = [] {
         didSet { hubModel?.connectingPeerIDs = openingPeerIDs }
     }
     private weak var hubModel: HubViewModel?
 
     private func openViewerURL(_ url: URL, peerName: String) async -> (opened: Bool, focusedExisting: Bool) {
-        await viewerLauncher.open(url, peerName: peerName)
+        if focusExistingViewerWindow(peerName: peerName, host: url.host) {
+            return (true, true)
+        }
+        if let target = Self.resolveViewerAppModeTarget(for: url),
+           let bundle = Bundle(url: target.appURL) {
+            // Launch Chromium's executable directly when running; otherwise open via LaunchServices.
+            let isRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleID).isEmpty
+            if isRunning, let executable = bundle.executableURL {
+                let proc = Process()
+                proc.executableURL = executable
+                proc.arguments = ["--app=\(url.absoluteString)"]
+                proc.standardOutput = FileHandle.nullDevice
+                proc.standardError = FileHandle.nullDevice
+                if (try? proc.run()) != nil {
+                    return (true, false)
+                }
+            } else {
+                let config = NSWorkspace.OpenConfiguration()
+                config.arguments = ["--app=\(url.absoluteString)"]
+                config.activates = true
+                if (try? await NSWorkspace.shared.openApplication(at: target.appURL, configuration: config)) != nil {
+                    return (true, false)
+                }
+            }
+        }
+        return (NSWorkspace.shared.open(url), false)
     }
 
     private func openPeer(id: String, fallbackTitle: String) async {
