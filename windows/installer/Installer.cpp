@@ -12,9 +12,11 @@
 #include <shobjidl.h>
 #include <d2d1.h>
 #include <dwrite.h>
+#include <wincodec.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cwchar>
 #include <optional>
 #include <thread>
@@ -53,6 +55,9 @@ bool gDark = false, gHighContrast = false;
 COLORREF cBg, cCard, cLine, cInk, cMuted, cAccent, cAccentText, cTint, cBtnHover, cGood, cWarn;
 ComPtr<ID2D1Factory> gD2D;
 ComPtr<ID2D1DCRenderTarget> gRT;
+ComPtr<ID2D1Bitmap> gBrandBmp;
+UINT gBrandBmpPx = 0;
+bool gBrandBmpFailed = false;
 ComPtr<IDWriteFactory> gDW;
 ComPtr<IDWriteTextFormat> gFmtTitle, gFmtSub, gFmtRegular, gFmtSemi, gFmtSmall, gFmtMono;
 int px(int n) { return MulDiv(n, gDpi * gTextScale, 9600); }
@@ -76,6 +81,13 @@ ComPtr<ID2D1StrokeStyle> roundStroke() {
         D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
     gD2D->CreateStrokeStyle(props, nullptr, 0, &st);
     return st;
+}
+
+void discardResources() {
+    gBrandBmp.Reset();
+    gBrandBmpPx = 0;
+    gBrandBmpFailed = false;
+    gRT.Reset();
 }
 
 void ensureD2D() {
@@ -197,7 +209,70 @@ void drawText(const std::wstring &txt, IDWriteTextFormat *fmt, float x, float y,
     gRT->DrawTextLayout(D2D1::Point2F(x, y), lo.Get(), br.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
+ComPtr<ID2D1Bitmap> loadBrandBitmap(UINT targetPx) {
+    if (!gRT || targetPx == 0) return {};
+    HMODULE mod = GetModuleHandleW(nullptr);
+    HRSRC grpRes = FindResourceW(mod, MAKEINTRESOURCEW(101), RT_GROUP_ICON);
+    if (!grpRes) return {};
+    HGLOBAL grpMem = LoadResource(mod, grpRes);
+    if (!grpMem) return {};
+    auto *grpBytes = static_cast<PBYTE>(LockResource(grpMem));
+    DWORD grpSize = SizeofResource(mod, grpRes);
+    if (!grpBytes || grpSize < 6) return {};
+    const uint16_t idCount = static_cast<uint16_t>(grpBytes[4]) | (static_cast<uint16_t>(grpBytes[5]) << 8);
+    if (idCount == 0 || grpSize < 6u + static_cast<size_t>(idCount) * 14u) return {};
+    int iconId = LookupIconIdFromDirectoryEx(grpBytes, TRUE, 256, 256, LR_DEFAULTCOLOR);
+    if (iconId <= 0) return {};
+    HRSRC iconRes = FindResourceW(mod, MAKEINTRESOURCEW(iconId), RT_ICON);
+    if (!iconRes) return {};
+    HGLOBAL iconMem = LoadResource(mod, iconRes);
+    if (!iconMem) return {};
+    auto *iconBytes = static_cast<BYTE *>(LockResource(iconMem));
+    DWORD iconSize = SizeofResource(mod, iconRes);
+    if (!iconBytes || iconSize < 8) return {};
+
+    ComPtr<IWICImagingFactory> factory;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))))
+        return {};
+    ComPtr<IWICStream> stream;
+    if (FAILED(factory->CreateStream(&stream)) || FAILED(stream->InitializeFromMemory(iconBytes, iconSize)))
+        return {};
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    if (FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder)) ||
+        FAILED(decoder->GetFrame(0, &frame)))
+        return {};
+    ComPtr<IWICFormatConverter> converter;
+    if (FAILED(factory->CreateFormatConverter(&converter)) ||
+        FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
+                                     nullptr, 0.0, WICBitmapPaletteTypeCustom)))
+        return {};
+    ComPtr<IWICBitmapScaler> scaler;
+    if (FAILED(factory->CreateBitmapScaler(&scaler)) ||
+        FAILED(scaler->Initialize(converter.Get(), targetPx, targetPx, WICBitmapInterpolationModeHighQualityCubic)))
+        return {};
+    ComPtr<ID2D1Bitmap> bmp;
+    auto props = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    if (FAILED(gRT->CreateBitmapFromWicBitmap(scaler.Get(), &props, &bmp)))
+        return {};
+    return bmp;
+}
+
 void drawBrandIcon(float x, float y, float w, float h) {
+    UINT targetPx = static_cast<UINT>(std::clamp<int>(static_cast<int>(std::lround(std::max(w, h))), 16, 256));
+    if (gBrandBmpPx != targetPx) {
+        gBrandBmp.Reset();
+        gBrandBmpPx = targetPx;
+        gBrandBmpFailed = false;
+    }
+    if (!gBrandBmp && !gBrandBmpFailed) {
+        gBrandBmp = loadBrandBitmap(targetPx);
+        gBrandBmpFailed = !gBrandBmp;
+    }
+    if (gBrandBmp) {
+        gRT->DrawBitmap(gBrandBmp.Get(), D2D1::RectF(x, y, x + w, y + h), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        return;
+    }
     fillGradientButton(x, y, w, h, pxf(10.0f), RGB(60, 132, 246), RGB(44, 114, 238));
     float cx = x + w * 0.5f, cy = y + h * 0.5f;
     auto br = makeBrush(cAccentText);
@@ -421,7 +496,7 @@ void paintWindow() {
                      DWRITE_TEXT_ALIGNMENT_CENTER, true);
         }
 
-        gRT->EndDraw();
+        if (gRT->EndDraw() == D2DERR_RECREATE_TARGET) discardResources();
     }
 
     BitBlt(dc, 0, 0, cw, ch, mem, 0, 0, SRCCOPY);
@@ -507,7 +582,7 @@ void drawButtonItem(const DRAWITEMSTRUCT &d) {
                  DWRITE_TEXT_ALIGNMENT_CENTER);
     }
 
-    gRT->EndDraw();
+    if (gRT->EndDraw() == D2DERR_RECREATE_TARGET) discardResources();
     BitBlt(d.hDC, r.left, r.top, bw, bh, mem, 0, 0, SRCCOPY);
     SelectObject(mem, oldBmp);
     DeleteObject(bmp);
@@ -641,6 +716,7 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         break;
     }
     case WM_DESTROY:
+        discardResources();
         PostQuitMessage(0);
         return 0;
     }
@@ -698,8 +774,9 @@ int installer::runInstaller(HINSTANCE instance, int show) {
             DispatchMessageW(&msg);
         }
     }
+    discardResources();
     gFmtTitle.Reset(); gFmtSub.Reset(); gFmtRegular.Reset(); gFmtSemi.Reset(); gFmtSmall.Reset(); gFmtMono.Reset();
-    gRT.Reset(); gDW.Reset(); gD2D.Reset();
+    gDW.Reset(); gD2D.Reset();
     CoUninitialize();
     return 0;
 }
