@@ -21,6 +21,24 @@ function el(tag, text, css) {
   return n;
 }
 
+function rowIconSvg(d) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.75');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', d);
+  svg.append(path);
+  return svg;
+}
+
 function segmentedField(parent, label, choices, selected, onChange) {
   const row = el('div', null, 'field');
   const group = el('div', null, 'segmented');
@@ -243,19 +261,12 @@ export function installPanels({
         };
 
         const actions = el('div', null, 'displayRowActions');
-        const link = el('a', '↗', 'rowIconBtn');
-        link.href = '/display/' + encodeURIComponent(d.id);
-        link.target = '_blank';
-        link.rel = 'noopener';
-        link.title = t('panel.openNewTab');
-        link.setAttribute('aria-label', t('panel.openNamedNewTab', { name: d.name }));
-        actions.append(link);
-
         if (d.isVirtual) {
-          const remove = el('button', '×', 'rowIconBtn danger');
+          const remove = el('button', null, 'rowIconBtn danger');
           remove.type = 'button';
           remove.title = t('panel.removeVirtual');
           remove.setAttribute('aria-label', t('panel.removeVirtual'));
+          remove.append(rowIconSvg('M4.5 4.5l7 7M11.5 4.5l-7 7'));
           remove.onclick = async () => {
             clearDisplayError();
             remove.disabled = true;
@@ -282,6 +293,15 @@ export function installPanels({
           };
           actions.append(remove);
         }
+
+        const link = el('a', null, 'rowIconBtn');
+        link.href = '/display/' + encodeURIComponent(d.id);
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.title = t('panel.openNewTab');
+        link.setAttribute('aria-label', t('panel.openNamedNewTab', { name: d.name }));
+        link.append(rowIconSvg('M5.5 4.5h6v6M11.5 4.5l-7 7'));
+        actions.append(link);
         row.append(main, actions);
         nodes.push(row);
       }
