@@ -122,6 +122,8 @@ set(TR_LINUX_SOURCES
   src/encoder/tr_encoder.c
   src/tr_input_wayland.c
   src/tr_input_keyboard.c
+  src/input/tr_input_xkb.c
+  src/input/tr_input_hypr.c
   src/tr_clipboard_wayland.c
   src/tr_wayland_dnd.c
   src/tr_wayland_dnd_protocol.c
@@ -203,6 +205,24 @@ if(BUILD_TESTING)
   )
   target_compile_options(test_input_keymap PRIVATE -Wall -Wextra -Werror)
   add_test(NAME test_input_keymap COMMAND test_input_keymap)
+
+  add_executable(test_input_xkb
+    tests/test_input_xkb.c
+    src/input/tr_input_xkb.c
+    src/input/tr_input_hypr.c
+    src/tr_json.c
+  )
+  target_include_directories(test_input_xkb PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_input_xkb PRIVATE _GNU_SOURCE)
+  target_compile_options(test_input_xkb PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_input_xkb PRIVATE dl)
+  add_test(NAME test_input_xkb COMMAND test_input_xkb)
 
   add_executable(test_proc
     tests/test_proc.c
