@@ -1,0 +1,532 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { installInput } from '../web/input.js';
+import { installMobileUI } from '../web/mobile-ui.js';
+import { createClipboardHarness } from './clipboard-harness.mjs';
+
+const APPLE_NAV = {
+  platform: 'MacIntel',
+  userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
+};
+
+function createHarness(extraOpts = {}) {
+  const { nav = APPLE_NAV, ...inputOpts } = extraOpts;
+  Object.defineProperty(globalThis, 'navigator', { value: nav, configurable: true });
+  const stageListeners = new Map();
+  const windowListeners = new Map();
+  const add = (map, type, fn) => {
+    if (!map.has(type)) map.set(type, new Set());
+    map.get(type).add(fn);
+  };
+  const emit = (map, type, event) => {
+    for (const fn of map.get(type) ?? []) fn(event);
+  };
+
+  const body = { tagName: 'BODY' };
+  const documentElement = { tagName: 'HTML' };
+  const connection = { id: 'connection', hidden: true };
+  const panel = { id: 'panel', open: false };
+  const elements = new Map([
+    ['connection', connection],
+    ['panel', panel],
+  ]);
+
+  const children = [];
+  let stage;
+  let stageFocusCount = 0;
+
+  globalThis.window = {
+    innerWidth: 1280,
+    innerHeight: 720,
+    addEventListener: (type, fn) => add(windowListeners, type, fn),
+    removeEventListener() {},
+  };
+  globalThis.document = {
+    hidden: false,
+    body,
+    documentElement,
+    activeElement: null,
+    getElementById: (id) => elements.get(id) ?? null,
+    addEventListener() {},
+    removeEventListener() {},
+    createElement() {
+      const elListeners = new Map();
+      const el = {
+        style: {},
+        textContent: '',
+        setAttribute() {},
+        addEventListener: (type, fn) => add(elListeners, type, fn),
+        focus() {
+          const prev = globalThis.document.activeElement;
+          globalThis.document.activeElement = el;
+          if (prev === stage) emit(stageListeners, 'blur');
+        },
+      };
+      return el;
+    },
+  };
+  globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+  globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+
+  stage = {
+    id: 'stage',
+    style: {},
+    children,
+    classList: { toggle() {}, add() {}, remove() {} },
+    addEventListener: (type, fn) => add(stageListeners, type, fn),
+    removeEventListener() {},
+    setPointerCapture() {},
+    releasePointerCapture() {},
+    hasPointerCapture: () => false,
+    focus() {
+      stageFocusCount++;
+      globalThis.document.activeElement = stage;
+    },
+    append(...nodes) { children.push(...nodes); },
+    contains: (node) => node === stage || children.includes(node),
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }),
+  };
+  elements.set('stage', stage);
+  globalThis.document.activeElement = stage;
+
+  const sent = [];
+  const input = installInput({
+    stage,
+    zoom: {
+      frame: { left: 0, top: 0, width: 1280, height: 720 },
+      viewport: { left: 0, top: 0, right: 1280, bottom: 720, width: 1280, height: 720 },
+      scale: 1,
+      isZoomed: false,
+      view: { scale: 1, frame: { left: 0, top: 0, width: 1280, height: 720 } },
+      clientToRemote: () => ({ x: 0.5, y: 0.5 }),
+      clientToFrame: () => ({ x: 0.5, y: 0.5 }),
+    },
+    touchViewer: false,
+    touchCursor: null,
+    softKeyboard: { addEventListener() {}, focus() {}, blur() {}, value: '' },
+    send: (msg) => sent.push(msg),
+    mode: () => 'direct',
+    ...inputOpts,
+  });
+
+  function makeKeyEvent(type, props) {
+    let prevented = false;
+    const event = {
+      type,
+      target: stage,
+      code: '',
+      key: '',
+      keyCode: 0,
+      isComposing: false,
+      repeat: false,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      defaultPrevented: false,
+      preventDefault() {
+        prevented = true;
+        event.defaultPrevented = true;
+      },
+      ...props,
+    };
+    return { event, get prevented() { return prevented; } };
+  }
+
+  function dispatchStageKey(type, props) {
+    const ev = makeKeyEvent(type, props);
+    emit(stageListeners, type, ev.event);
+    return ev;
+  }
+
+  function dispatchWindowKey(type, props = {}) {
+    const ev = makeKeyEvent(type, { target: body, ...props });
+    emit(windowListeners, type, ev.event);
+    return ev;
+  }
+
+  function dispatchPaste() {
+    emit(windowListeners, 'paste', {
+      preventDefault() {},
+      clipboardData: { files: [], items: [], getData: () => '' },
+    });
+  }
+
+  return {
+    input,
+    sent,
+    stage,
+    body,
+    connection,
+    panel,
+    elements,
+    get stageFocusCount() { return stageFocusCount; },
+    dispatchStageKey,
+    dispatchWindowKey,
+    dispatchPaste,
+  };
+}
+
+const keyFrames = (sent) =>
+  sent.filter((m) => m.type === 'key').map(({ action, code, modifiers, repeat }) => ({
+    action,
+    code,
+    modifiers,
+    repeat,
+  }));
+
+test('repeated Cmd+ArrowRight and Cmd+Enter with omitted keyup emit balanced releases on Meta up', () => {
+  const { sent, dispatchStageKey } = createHarness();
+  for (const code of ['ArrowRight', 'ArrowRight', 'Enter']) {
+    dispatchStageKey('keydown', { code: 'MetaLeft', metaKey: true });
+    dispatchStageKey('keydown', { code, metaKey: true });
+    dispatchStageKey('keyup', { code: 'MetaLeft', metaKey: false });
+  }
+  assert.deepEqual(keyFrames(sent), [
+    { action: 'down', code: 'MetaLeft', modifiers: 8, repeat: false },
+    { action: 'down', code: 'ArrowRight', modifiers: 8, repeat: false },
+    { action: 'up', code: 'ArrowRight', modifiers: 8, repeat: false },
+    { action: 'up', code: 'MetaLeft', modifiers: 0, repeat: false },
+    { action: 'down', code: 'MetaLeft', modifiers: 8, repeat: false },
+    { action: 'down', code: 'ArrowRight', modifiers: 8, repeat: false },
+    { action: 'up', code: 'ArrowRight', modifiers: 8, repeat: false },
+    { action: 'up', code: 'MetaLeft', modifiers: 0, repeat: false },
+    { action: 'down', code: 'MetaLeft', modifiers: 8, repeat: false },
+    { action: 'down', code: 'Enter', modifiers: 8, repeat: false },
+    { action: 'up', code: 'Enter', modifiers: 8, repeat: false },
+    { action: 'up', code: 'MetaLeft', modifiers: 0, repeat: false },
+  ]);
+});
+
+test('repeated and chained shortcuts while keeping MetaLeft held flush prior orphan before next down', () => {
+  const { sent, dispatchStageKey } = createHarness();
+  dispatchStageKey('keydown', { code: 'MetaLeft', metaKey: true });
+  dispatchStageKey('keydown', { code: 'ArrowRight', metaKey: true });
+  dispatchStageKey('keydown', { code: 'ArrowRight', metaKey: true });
+  dispatchStageKey('keydown', { code: 'ArrowLeft', metaKey: true });
+  dispatchStageKey('keyup', { code: 'MetaLeft', metaKey: false });
+
+  assert.deepEqual(keyFrames(sent), [
+    { action: 'down', code: 'MetaLeft', modifiers: 8, repeat: false },
+    { action: 'down', code: 'ArrowRight', modifiers: 8, repeat: false },
+    { action: 'up', code: 'ArrowRight', modifiers: 8, repeat: false },
+    { action: 'down', code: 'ArrowRight', modifiers: 8, repeat: false },
+    { action: 'up', code: 'ArrowRight', modifiers: 8, repeat: false },
+    { action: 'down', code: 'ArrowLeft', modifiers: 8, repeat: false },
+    { action: 'up', code: 'ArrowLeft', modifiers: 8, repeat: false },
+    { action: 'up', code: 'MetaLeft', modifiers: 0, repeat: false },
+  ]);
+});
+
+test('genuine held-key repeats do not synthesize spurious keyup frames', () => {
+  const { sent, dispatchStageKey } = createHarness();
+  dispatchStageKey('keydown', { code: 'ArrowRight' });
+  dispatchStageKey('keydown', { code: 'ArrowRight', repeat: true });
+  dispatchStageKey('keyup', { code: 'ArrowRight' });
+
+  dispatchStageKey('keydown', { code: 'MetaLeft', metaKey: true });
+  dispatchStageKey('keydown', { code: 'ArrowRight', metaKey: true });
+  dispatchStageKey('keydown', { code: 'ArrowRight', metaKey: true, repeat: true });
+  dispatchStageKey('keyup', { code: 'MetaLeft', metaKey: false });
+
+  assert.deepEqual(keyFrames(sent), [
+    { action: 'down', code: 'ArrowRight', modifiers: 0, repeat: false },
+    { action: 'down', code: 'ArrowRight', modifiers: 0, repeat: true },
+    { action: 'up', code: 'ArrowRight', modifiers: 0, repeat: false },
+    { action: 'down', code: 'MetaLeft', modifiers: 8, repeat: false },
+    { action: 'down', code: 'ArrowRight', modifiers: 8, repeat: false },
+    { action: 'down', code: 'ArrowRight', modifiers: 8, repeat: true },
+    { action: 'up', code: 'ArrowRight', modifiers: 8, repeat: false },
+    { action: 'up', code: 'MetaLeft', modifiers: 0, repeat: false },
+  ]);
+});
+
+test('desktop rollover late keyup after Meta release does not emit duplicate wire keyup', () => {
+  const { sent, dispatchStageKey } = createHarness();
+  dispatchStageKey('keydown', { code: 'MetaLeft', metaKey: true });
+  dispatchStageKey('keydown', { code: 'ArrowRight', metaKey: true });
+  dispatchStageKey('keyup', { code: 'MetaLeft', metaKey: false });
+  dispatchStageKey('keyup', { code: 'ArrowRight', metaKey: false });
+
+  assert.deepEqual(keyFrames(sent), [
+    { action: 'down', code: 'MetaLeft', modifiers: 8, repeat: false },
+    { action: 'down', code: 'ArrowRight', modifiers: 8, repeat: false },
+    { action: 'up', code: 'ArrowRight', modifiers: 8, repeat: false },
+    { action: 'up', code: 'MetaLeft', modifiers: 0, repeat: false },
+  ]);
+});
+
+test('both Meta keys held only flush orphan shortcut key when the final Meta key releases', () => {
+  const { sent, dispatchStageKey } = createHarness();
+  dispatchStageKey('keydown', { code: 'MetaLeft', metaKey: true });
+  dispatchStageKey('keydown', { code: 'MetaRight', metaKey: true });
+  dispatchStageKey('keydown', { code: 'ArrowRight', metaKey: true });
+  dispatchStageKey('keyup', { code: 'MetaLeft', metaKey: true });
+  dispatchStageKey('keyup', { code: 'MetaRight', metaKey: false });
+
+  assert.deepEqual(keyFrames(sent), [
+    { action: 'down', code: 'MetaLeft', modifiers: 8, repeat: false },
+    { action: 'down', code: 'MetaRight', modifiers: 8, repeat: false },
+    { action: 'down', code: 'ArrowRight', modifiers: 8, repeat: false },
+    { action: 'up', code: 'MetaLeft', modifiers: 8, repeat: false },
+    { action: 'up', code: 'ArrowRight', modifiers: 8, repeat: false },
+    { action: 'up', code: 'MetaRight', modifiers: 0, repeat: false },
+  ]);
+});
+
+test('co-held modifiers and pre-Meta keys (including repeats under Meta) stay held across Meta release', () => {
+  const { sent, dispatchStageKey } = createHarness();
+  dispatchStageKey('keydown', { code: 'ShiftLeft', shiftKey: true });
+  dispatchStageKey('keydown', { code: 'KeyW', shiftKey: true });
+  dispatchStageKey('keydown', { code: 'MetaLeft', shiftKey: true, metaKey: true });
+  dispatchStageKey('keydown', { code: 'KeyW', shiftKey: true, metaKey: true, repeat: true });
+  dispatchStageKey('keydown', { code: 'ArrowRight', shiftKey: true, metaKey: true });
+  dispatchStageKey('keyup', { code: 'MetaLeft', shiftKey: true, metaKey: false });
+  dispatchStageKey('keyup', { code: 'KeyW', shiftKey: true });
+  dispatchStageKey('keyup', { code: 'ShiftLeft', shiftKey: false });
+
+  assert.deepEqual(keyFrames(sent), [
+    { action: 'down', code: 'ShiftLeft', modifiers: 1, repeat: false },
+    { action: 'down', code: 'KeyW', modifiers: 1, repeat: false },
+    { action: 'down', code: 'MetaLeft', modifiers: 9, repeat: false },
+    { action: 'down', code: 'KeyW', modifiers: 9, repeat: true },
+    { action: 'down', code: 'ArrowRight', modifiers: 9, repeat: false },
+    { action: 'up', code: 'ArrowRight', modifiers: 9, repeat: false },
+    { action: 'up', code: 'MetaLeft', modifiers: 1, repeat: false },
+    { action: 'up', code: 'KeyW', modifiers: 1, repeat: false },
+    { action: 'up', code: 'ShiftLeft', modifiers: 0, repeat: false },
+  ]);
+});
+
+test('async Cmd+V paste with omitted KeyV keyup releases KeyV before MetaLeft on success and cancel', async () => {
+  let allowPaste = true;
+  let resolveGate;
+  const { sent, dispatchStageKey, dispatchPaste } = createHarness({
+    onBeforePaste: () => new Promise((resolve) => {
+      resolveGate = () => resolve(allowPaste);
+    }),
+  });
+
+  dispatchStageKey('keydown', { code: 'MetaLeft', metaKey: true });
+  dispatchStageKey('keydown', { code: 'KeyV', metaKey: true });
+  dispatchPaste();
+  dispatchStageKey('keyup', { code: 'MetaLeft', metaKey: false });
+  await new Promise((r) => setTimeout(r, 5));
+  resolveGate();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.deepEqual(keyFrames(sent), [
+    { action: 'down', code: 'MetaLeft', modifiers: 8, repeat: false },
+    { action: 'down', code: 'KeyV', modifiers: 8, repeat: false },
+    { action: 'up', code: 'KeyV', modifiers: 8, repeat: false },
+    { action: 'up', code: 'MetaLeft', modifiers: 0, repeat: false },
+  ]);
+
+  sent.length = 0;
+  allowPaste = false;
+  dispatchStageKey('keydown', { code: 'MetaLeft', metaKey: true });
+  dispatchStageKey('keydown', { code: 'KeyV', metaKey: true });
+  dispatchPaste();
+  dispatchStageKey('keyup', { code: 'MetaLeft', metaKey: false });
+  await new Promise((r) => setTimeout(r, 5));
+  resolveGate();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.deepEqual(keyFrames(sent), [
+    { action: 'down', code: 'MetaLeft', modifiers: 8, repeat: false },
+    { action: 'up', code: 'MetaLeft', modifiers: 0, repeat: false },
+  ]);
+});
+
+test('latched soft MetaLeft does not interfere with keyCombo or regular hardware keys', () => {
+  const { input, sent, dispatchStageKey } = createHarness();
+  input.toggleModifier('MetaLeft');
+  input.keyCombo('MetaLeft', 'ArrowRight');
+  dispatchStageKey('keydown', { code: 'KeyA' });
+  dispatchStageKey('keyup', { code: 'KeyA' });
+
+  assert.deepEqual(keyFrames(sent), [
+    { action: 'down', code: 'MetaLeft', modifiers: 8, repeat: false },
+    { action: 'down', code: 'ArrowRight', modifiers: 8, repeat: false },
+    { action: 'up', code: 'ArrowRight', modifiers: 8, repeat: false },
+    { action: 'up', code: 'MetaLeft', modifiers: 0, repeat: false },
+    { action: 'down', code: 'KeyA', modifiers: 0, repeat: false },
+    { action: 'up', code: 'KeyA', modifiers: 0, repeat: false },
+  ]);
+});
+
+test('unclaimed-focus window fallback refocuses stage and blocks overlays or focused controls', () => {
+  const h = createHarness();
+  globalThis.document.activeElement = h.body;
+
+  // Unclaimed focus on body while connected -> focuses stage and forwards shortcut.
+  h.dispatchWindowKey('keydown', { code: 'MetaLeft', metaKey: true });
+  assert.equal(globalThis.document.activeElement, h.stage);
+  assert.equal(h.stageFocusCount, 1);
+
+  // Events targeting stage or its child (pasteCatcher) are never double-handled by window fallback.
+  h.dispatchWindowKey('keydown', { target: h.stage, code: 'ArrowRight', metaKey: true });
+  assert.equal(keyFrames(h.sent).length, 1);
+
+  // Blocked when connection overlay is visible.
+  globalThis.document.activeElement = h.body;
+  h.connection.hidden = false;
+  h.dispatchWindowKey('keydown', { code: 'KeyA' });
+  assert.equal(globalThis.document.activeElement, h.body);
+  h.connection.hidden = true;
+
+  // Blocked when settings panel is open.
+  h.panel.open = true;
+  h.dispatchWindowKey('keydown', { code: 'KeyB' });
+  assert.equal(globalThis.document.activeElement, h.body);
+  h.panel.open = false;
+
+  // Blocked when a button or input holds focus.
+  const button = { tagName: 'BUTTON' };
+  globalThis.document.activeElement = button;
+  h.dispatchWindowKey('keydown', { target: button, code: 'Space' });
+  assert.equal(globalThis.document.activeElement, button);
+  assert.equal(keyFrames(h.sent).length, 1);
+});
+
+test('mobile UI mouseButton and keyBar hideBtn restore stage focus only when overlays are closed', () => {
+  let stageFocuses = 0;
+  const stage = { focus() { stageFocuses++; } };
+  const panel = { open: false };
+  const connection = { hidden: true };
+  const mouseButton = { setAttribute() {}, onclick: null };
+  const keyBar = {
+    hidden: true,
+    innerHTML: '',
+    style: { setProperty() {} },
+    children: [],
+    replaceChildren(...nodes) { this.children = [...nodes]; },
+    append(...nodes) { this.children.push(...nodes); },
+  };
+  const softListeners = new Map();
+  const softKeyboard = {
+    addEventListener(type, fn) { softListeners.set(type, fn); },
+  };
+  const mouseDock = {
+    hidden: false,
+    classList: { toggle() {}, remove() {}, add() {} },
+    style: { setProperty() {} },
+    querySelectorAll: () => [],
+  };
+  const byId = { stage, panel, connection, keyBar, softKeyboard, mouseDock, mouseButton };
+  globalThis.document = {
+    getElementById: (id) => byId[id] ?? null,
+    createElement(tag) {
+      return {
+        tagName: tag.toUpperCase(),
+        className: '',
+        textContent: '',
+        type: '',
+        children: [],
+        classList: { toggle() {}, add() {}, remove() {} },
+        setAttribute() {},
+        addEventListener() {},
+        append(...nodes) { this.children.push(...nodes); },
+      };
+    },
+  };
+  globalThis.window = { innerWidth: 1024, innerHeight: 768, addEventListener() {}, scrollTo() {} };
+
+  const prefs = { touch: 'direct' };
+  installMobileUI({
+    touchViewer: true,
+    input: {
+      isSoftKeyboardOpen: () => false,
+      closeSoftKeyboard() {},
+      showCursor() {},
+      syncCursor() {},
+      hasModifier: () => false,
+      toggleModifier() {},
+      keyTap() {},
+      keyCombo() {},
+      mouseButtonDown() {},
+      mouseButtonUp() {},
+      dragTrackpad() {},
+      scroll() {},
+    },
+    zoom: { setKeyboardInset() {} },
+    getPrefs: () => prefs,
+    getHost: () => ({ platform: 'linux' }),
+    save() {},
+    mouseButton,
+    t: (k) => k,
+    $: (id) => byId[id] ?? null,
+  });
+
+  mouseButton.onclick();
+  assert.equal(stageFocuses, 1);
+
+  panel.open = true;
+  mouseButton.onclick();
+  assert.equal(stageFocuses, 1);
+  panel.open = false;
+
+  const origSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = () => 0;
+  try {
+    softListeners.get('focus')();
+    const botRow = keyBar.children[1];
+    const hideBtn = botRow.children[botRow.children.length - 1];
+    hideBtn.onclick();
+    assert.equal(stageFocuses, 2);
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+  }
+});
+
+test('non-Apple clients preserve overlapping keys held under Meta without synthetic keyup', () => {
+  const { sent, dispatchStageKey } = createHarness({
+    nav: { platform: 'Win32', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+  });
+  dispatchStageKey('keydown', { code: 'MetaLeft', metaKey: true });
+  dispatchStageKey('keydown', { code: 'KeyA', metaKey: true });
+  dispatchStageKey('keydown', { code: 'KeyB', metaKey: true });
+  dispatchStageKey('keyup', { code: 'KeyA', metaKey: true });
+  dispatchStageKey('keyup', { code: 'KeyB', metaKey: true });
+  dispatchStageKey('keyup', { code: 'MetaLeft', metaKey: false });
+
+  assert.deepEqual(keyFrames(sent), [
+    { action: 'down', code: 'MetaLeft', modifiers: 8, repeat: false },
+    { action: 'down', code: 'KeyA', modifiers: 8, repeat: false },
+    { action: 'down', code: 'KeyB', modifiers: 8, repeat: false },
+    { action: 'up', code: 'KeyA', modifiers: 8, repeat: false },
+    { action: 'up', code: 'KeyB', modifiers: 8, repeat: false },
+    { action: 'up', code: 'MetaLeft', modifiers: 0, repeat: false },
+  ]);
+});
+
+test('dismissing a transfer toast restores stage focus only when connection and panel overlays are closed', () => {
+  const h = createClipboardHarness();
+  const connection = { id: 'connection', hidden: false };
+  const panel = { id: 'panel', open: false };
+  const origGet = globalThis.document.getElementById;
+  globalThis.document.getElementById = (id) => {
+    if (id === 'connection') return connection;
+    if (id === 'panel') return panel;
+    return origGet(id);
+  };
+  const dismiss = origGet('transferToastDismiss');
+
+  // Connection overlay visible -> must NOT focus stage.
+  dismiss.focus();
+  dismiss.onclick();
+  assert.notEqual(globalThis.document.activeElement, h.stage);
+
+  // Settings panel open -> must NOT focus stage.
+  connection.hidden = true;
+  panel.open = true;
+  dismiss.focus();
+  dismiss.onclick();
+  assert.notEqual(globalThis.document.activeElement, h.stage);
+
+  // Connected and panel closed -> restores stage focus.
+  panel.open = false;
+  dismiss.focus();
+  dismiss.onclick();
+  assert.equal(globalThis.document.activeElement, h.stage);
+});

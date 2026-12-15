@@ -15,6 +15,7 @@ const modifierBits = {
   MetaRight: 8,
 };
 const buttonBits = [1, 4, 2, 8, 16];
+const isMetaCode = (code) => code === 'MetaLeft' || code === 'MetaRight';
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
 export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, onBeforePaste, onRemoteClipboardAction }) {
@@ -94,9 +95,11 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       else if (generation === inputGeneration) onCancel?.();
     });
   }
-  const isMacClient =
+  const isAppleClient =
     typeof navigator !== 'undefined' &&
-    /Mac/i.test(navigator.platform || navigator.userAgent || '') &&
+    /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+  const isMacClient =
+    isAppleClient &&
     !/iPhone|iPad|iPod/i.test(navigator.userAgent || '');
   let pasteCatcher = null;
   let capturingPaste = false;
@@ -143,8 +146,19 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   let lastClick = { button: -1, count: 0 };
   const held = new Set();
   const wireHeld = new Set();
+  const metaChordKeys = new Set();
   const pendingModReleases = new Map();
   const { latched } = state;
+  const hasPhysicalMeta = () => held.has('MetaLeft') || held.has('MetaRight');
+  function flushMetaChordKeys(mods) {
+    if (!metaChordKeys.size) return;
+    const codes = [...metaChordKeys];
+    metaChordKeys.clear();
+    for (const code of codes) {
+      held.delete(code);
+      key('up', code, mods, false);
+    }
+  }
   let onModifiersChange = null;
   function wireModMask() {
     let mask = 0;
@@ -390,9 +404,16 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       if (!event.repeat) sendSas();
       return;
     }
+    const isMod = Boolean(modifierBits[event.code]);
+    const mods = eventModifiers(event);
+    if (down && isAppleClient) {
+      if (!isMod && !event.repeat && metaChordKeys.size) flushMetaChordKeys(mods);
+      if (!isMod && !held.has(event.code) && (event.metaKey || hasPhysicalMeta())) {
+        metaChordKeys.add(event.code);
+      }
+    }
     if (down && !event.repeat && onBeforePaste && event.code === 'KeyV' &&
         ((event.metaKey && !event.shiftKey) || event.ctrlKey) && !event.altKey) {
-      const mods = eventModifiers(event);
       const isNativePaste = isMacClient
         ? (event.metaKey && !event.ctrlKey && !event.shiftKey)
         : (event.ctrlKey && !event.metaKey);
@@ -440,12 +461,34 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       held.add(event.code);
     } else {
       held.delete(event.code);
+      if (metaChordKeys.size) {
+        if (isMetaCode(event.code)) {
+          if (!hasPhysicalMeta()) flushMetaChordKeys(mods);
+        } else {
+          metaChordKeys.delete(event.code);
+        }
+      }
       if (latched.delete(event.code)) onModifiersChange?.();
     }
-    key(down ? 'down' : 'up', event.code, eventModifiers(event), event.repeat);
+    key(down ? 'down' : 'up', event.code, mods, event.repeat);
+  }
+  const isUnclaimedFocus = (node) =>
+    !node || node === window || node === document ||
+    node === document.body || node === document.documentElement;
+  function fallbackHardwareKey(event) {
+    if (event.defaultPrevented || !event.code || event.code === 'Unidentified') return;
+    if (!isUnclaimedFocus(document.activeElement) || !isUnclaimedFocus(event.target)) return;
+    const conn = document.getElementById?.('connection');
+    if (conn && !conn.hidden) return;
+    const panel = document.getElementById?.('panel');
+    if (panel?.open) return;
+    if (event.type === 'keydown') stage.focus?.({ preventScroll: true });
+    hardwareKey(event);
   }
   stage.addEventListener('keydown', hardwareKey);
   stage.addEventListener('keyup', hardwareKey);
+  window.addEventListener('keydown', fallbackHardwareKey);
+  window.addEventListener('keyup', fallbackHardwareKey);
   window.addEventListener('paste', (event) => {
     if (!onBeforePaste || !pendingPaste) return;
     if (document.activeElement !== stage && !stage.contains(document.activeElement)) return;
@@ -501,6 +544,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     for (const code of [...wireHeld]) emitKey('up', code, 0);
     held.clear();
     wireHeld.clear();
+    metaChordKeys.clear();
     latched.clear();
     pendingModReleases.clear();
     if (hadLatched) onModifiersChange?.();
@@ -527,6 +571,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     const hadLatched = latched.size > 0;
     held.clear();
     wireHeld.clear();
+    metaChordKeys.clear();
     latched.clear();
     pendingModReleases.clear();
     if (hadLatched) onModifiersChange?.();

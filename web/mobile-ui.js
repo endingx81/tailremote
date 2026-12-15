@@ -72,6 +72,9 @@ export function installMobileUI({
     prefs.touch = prefs.touch === 'direct' ? 'trackpad' : 'direct';
     save();
     refreshTouchMode();
+    if (!$('panel')?.open && $('connection')?.hidden !== false) {
+      $('stage')?.focus?.({ preventScroll: true });
+    }
   };
 
   for (const btn of mouseDock.querySelectorAll('[data-mouse-btn]')) {
@@ -395,6 +398,9 @@ export function installMobileUI({
       keyBar.hidden = true;
       zoom?.setKeyboardInset?.(0);
       refreshTouchMode();
+      if (!$('panel')?.open && $('connection')?.hidden !== false) {
+        $('stage')?.focus?.({ preventScroll: true });
+      }
     };
     botRow.append(hideBtn);
     keyBar.append(topRow, botRow);

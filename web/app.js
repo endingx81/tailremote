@@ -172,6 +172,14 @@ function startViewer() {
     $('qualityButton').title = t('toolbar.streamTitle');
   }
 
+  function restoreStageFocus(expectedEl) {
+    if (panel.open || !$('connection').hidden) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement || active === expectedEl) {
+      stage.focus({ preventScroll: true });
+    }
+  }
+
   function refreshSound() {
     if (!prefs) return;
     const active = prefs.audio && !video.muted;
@@ -188,7 +196,10 @@ function startViewer() {
     save();
     video.muted = !enable;
     refreshSound();
-    if (!enable) return;
+    if (!enable) {
+      restoreStageFocus($('sound'));
+      return;
+    }
     const sound = $('sound');
     sound.title = t('toolbar.sound');
     const playing = video.play().then(() => null, (error) => error);
@@ -215,6 +226,7 @@ function startViewer() {
       sound.title = error.message;
     } finally {
       if (current === session) sound.disabled = false;
+      restoreStageFocus(sound);
     }
   };
 
@@ -273,6 +285,7 @@ function startViewer() {
     toolbarPinned = !toolbarPinned;
     localStorage.setItem('tailremote.pinBar', toolbarPinned ? '1' : '0');
     refreshPin();
+    restoreStageFocus($('pinBarButton'));
   };
   function reveal(delay = 2400) {
     toolbar.classList.remove('collapsed');
@@ -517,7 +530,10 @@ function startViewer() {
     getTransfer: () => transfer,
   });
 
-  $('revealBar').onclick = () => reveal();
+  $('revealBar').onclick = (e) => {
+    reveal();
+    if (e?.detail > 0) restoreStageFocus($('revealBar'));
+  };
   $('switchDirection').onclick = () => connect(true);
   $('keepDirection').onclick = () => showConnection(t('conn.kept'), true);
   $('reconnect').onclick = load;

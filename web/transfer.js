@@ -123,9 +123,10 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
   }
 
   function restoreStageFocus() {
+    if ($('panel')?.open || $('connection')?.hidden === false) return;
     const active = document.activeElement;
     const toast = $('transferToast');
-    if (!active || active === document.body || toast?.contains?.(active)) {
+    if (!active || active === document.body || active === document.documentElement || toast?.contains?.(active)) {
       stage?.focus?.({ preventScroll: true });
     }
   }
@@ -263,9 +264,8 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
   }
 
   $('transferToastDismiss').onclick = () => {
-    const wasSurface = surfaceOpen;
-    hideTransferToast();
-    if (wasSurface) restoreStageFocus();
+    hideTransferToast({ restoreFocus: true });
+    restoreStageFocus();
   };
 
   const clipboard = installClipboard({
