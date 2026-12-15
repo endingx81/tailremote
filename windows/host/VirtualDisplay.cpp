@@ -449,7 +449,7 @@ bool writeSettingsXml(int monitorCount, int customWidth, int customHeight, std::
     {
         HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (f == INVALID_HANDLE_VALUE) {
-            error = "Cannot write C:\\VirtualDisplayDriver\\vdd_settings.xml (permission denied)";
+            error = "Could not update the virtual display settings.";
             return false;
         }
         size_t done = 0;
@@ -466,13 +466,13 @@ bool writeSettingsXml(int monitorCount, int customWidth, int customHeight, std::
         CloseHandle(f);
         if (!ok) {
             fs::removePath(tmp);
-            error = "Failed to flush vdd_settings.xml";
+            error = "Could not update the virtual display settings.";
             return false;
         }
     }
     if (!MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         fs::removePath(tmp);
-        error = "Could not replace vdd_settings.xml";
+        error = "Could not update the virtual display settings.";
         return false;
     }
     return true;
@@ -485,7 +485,7 @@ bool setVirtualDisplay(int width, int height, bool hiDPI, std::string& error) {
         return false;
     }
     if (driverState == DriverState::Disabled) {
-        error = "Virtual Display Driver is disabled in Device Manager. Enable it under Display adapters and try again.";
+        error = "Virtual display is disabled on this PC.";
         return false;
     }
     int pxW = std::clamp(width * (hiDPI ? 2 : 1), 640, 5120);
@@ -532,9 +532,7 @@ bool setVirtualDisplay(int width, int height, bool hiDPI, std::string& error) {
     bool sawDevice = false;
     if (!waitAndApplyVirtualDisplayMode(pxW, pxH, 10000, reloaded, hadAttachedBeforeReload && reloaded, sawDevice, preferredHz)) {
         restorePhysicalModes(savedPhysical);
-        error = sawDevice
-            ? "Failed to apply display mode after reloading virtual display driver."
-            : "Virtual display did not appear after reloading driver.";
+        error = "Could not update the virtual display.";
         return false;
     }
     restorePhysicalModes(savedPhysical);

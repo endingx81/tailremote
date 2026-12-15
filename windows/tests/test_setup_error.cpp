@@ -103,19 +103,49 @@ void testPackUnpack() {
 
 void testFormatSetupError() {
     using namespace tv;
-    CHECK(formatSetupError(packSetupError(SetupStage::CopyFiles, 32u)) ==
-          L"File copy failed (Windows error 32).");
-    CHECK(formatSetupError(packSetupError(SetupStage::ServiceConfig, 2u)) ==
-          L"Files installed, but Remote Unlock service configuration failed (Windows error 2).");
-    CHECK(formatSetupError(packSetupError(SetupStage::ServiceStart, 1053u)) ==
-          L"Files installed, but Remote Unlock service startup failed (Windows error 1053).");
-    CHECK(formatSetupError(packSetupError(SetupStage::ServiceRemove, 5u)) ==
-          L"Remote Unlock service removal failed (Windows error 5).");
-    CHECK(formatSetupError(packSetupError(SetupStage::HardenPermissions, 5u)) ==
-          L"Install directory permission setup failed (Windows error 5).");
+    CHECK(formatSetupError(packSetupError(SetupStage::InvalidInstallDir, 0u)) ==
+          L"Choose a different install folder.");
     CHECK(formatSetupError(packSetupError(SetupStage::ExtractPayload, 0u)) ==
-          L"Payload extraction failed.");
-    CHECK(formatSetupError(1u) == L"Setup operation failed (code 1).");
+          L"Could not unpack the installer files.");
+    CHECK(formatSetupError(packSetupError(SetupStage::PrepareInstallDir, 5u)) ==
+          L"Could not prepare the install folder.");
+    CHECK(formatSetupError(packSetupError(SetupStage::HardenPermissions, 5u)) ==
+          L"Could not set up the install folder.");
+    CHECK(formatSetupError(packSetupError(SetupStage::CopyFiles, 32u)) ==
+          L"Could not copy all files. Close TailRemote and try again.");
+    CHECK(formatSetupError(packSetupError(SetupStage::ServiceOpenScm, 5u)) ==
+          L"TailRemote was installed, but Remote Unlock could not be set up.");
+    CHECK(formatSetupError(packSetupError(SetupStage::ServiceConfig, 2u)) ==
+          L"TailRemote was installed, but Remote Unlock could not be set up.");
+    CHECK(formatSetupError(packSetupError(SetupStage::ServiceLaunch, 5u)) ==
+          L"TailRemote was installed, but Remote Unlock could not be set up.");
+    CHECK(formatSetupError(packSetupError(SetupStage::ServiceStart, 1053u)) ==
+          L"TailRemote was installed, but Remote Unlock could not start.");
+    CHECK(formatSetupError(packSetupError(SetupStage::ServiceRemove, 5u)) ==
+          L"Could not remove Remote Unlock.");
+    CHECK(formatSetupError(packSetupError(SetupStage::Uninstall, 5u)) ==
+          L"Uninstall could not be completed.");
+    CHECK(formatSetupError(1u) == L"Installation could not be completed.");
+    CHECK(formatSetupError(1u, true) == L"Uninstall could not be completed.");
+
+    const SetupStage stages[] = {
+        SetupStage::InvalidInstallDir, SetupStage::ExtractPayload, SetupStage::PrepareInstallDir,
+        SetupStage::HardenPermissions, SetupStage::CopyFiles,      SetupStage::ServiceOpenScm,
+        SetupStage::ServiceConfig,     SetupStage::ServiceStart,   SetupStage::ServiceLaunch,
+        SetupStage::ServiceRemove,     SetupStage::Uninstall,
+    };
+    for (SetupStage st : stages) {
+        const std::wstring msg = formatSetupError(packSetupError(st, 1053u));
+        CHECK(msg.find(L"Windows error") == std::wstring::npos);
+        CHECK(msg.find(L"code ") == std::wstring::npos);
+        CHECK(msg.find(L"1053") == std::wstring::npos);
+    }
+
+    CHECK(formatSetupDiagnostic(packSetupError(SetupStage::CopyFiles, 32u)) == "stage=copy_files win32=32");
+    CHECK(formatSetupDiagnostic(packSetupError(SetupStage::ServiceConfig, 2u)) == "stage=service_config win32=2");
+    CHECK(formatSetupDiagnostic(packSetupError(SetupStage::ServiceStart, 1053u)) == "stage=service_start win32=1053");
+    CHECK(formatSetupDiagnostic(packSetupError(SetupStage::ExtractPayload, 0u)) == "stage=extract_payload");
+    CHECK(formatSetupDiagnostic(1u) == "code=1");
 }
 
 void testServiceFlowMatrix() {

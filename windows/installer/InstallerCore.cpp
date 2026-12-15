@@ -94,12 +94,12 @@ static bool isRegisteredInstallDir(const std::wstring &candidate) {
 
 bool isSafeInstallDir(const std::wstring &dir, std::wstring &errOut) {
     if (dir.empty() || !fs::isAbsolute(dir)) {
-        errOut = L"Please choose a valid absolute install folder.";
+        errOut = L"Please choose a valid install folder.";
         return false;
     }
     auto norm = fs::normalize(dir);
     if (fs::isRootPath(norm)) {
-        errOut = L"Cannot install directly into a drive root.";
+        errOut = L"Choose a folder inside the drive.";
         return false;
     }
     if (!fs::exists(norm)) return true;
@@ -302,8 +302,7 @@ bool hardenInstallDirAcl(const std::wstring &targetDir, std::wstring &errOut, DW
             L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)", SDDL_REVISION_1, &sd, nullptr)) {
         DWORD err = GetLastError();
         if (winErrOut) *winErrOut = err;
-        errOut = L"Could not build security descriptor for install directory (err " +
-                 std::to_wstring(err) + L").";
+        errOut = L"Could not set up the install folder.";
         return false;
     }
 
@@ -325,7 +324,7 @@ bool hardenInstallDirAcl(const std::wstring &targetDir, std::wstring &errOut, DW
     LocalFree(sd);
     if (!ok) {
         if (winErrOut) *winErrOut = secErr;
-        errOut = L"Could not secure install directory permissions (err " + std::to_wstring(secErr) + L").";
+        errOut = L"Could not set up the install folder.";
         return false;
     }
     return true;
@@ -403,14 +402,14 @@ bool performInstall(const std::wstring &targetDirStr, bool installService, bool 
 
     if (hasReparsePoint(sourceRoot)) {
         cleanupOwned();
-        errOut = L"Refusing to install from a symlinked staging directory.";
+        errOut = L"Could not unpack the installer files.";
         return failStage(tv::SetupStage::ExtractPayload);
     }
     if (fs::exists(fs::join(fs::join(sourceRoot, L"TailRemote"), L"TailRemote.exe")))
         sourceRoot = fs::join(sourceRoot, L"TailRemote");
     if (hasReparsePoint(sourceRoot) || !fs::exists(fs::join(sourceRoot, L"TailRemote.exe"))) {
         cleanupOwned();
-        errOut = L"Installer payload directory does not contain TailRemote.exe.";
+        errOut = L"The installer files are incomplete.";
         return failStage(tv::SetupStage::ExtractPayload, ERROR_FILE_NOT_FOUND);
     }
 
@@ -419,7 +418,7 @@ bool performInstall(const std::wstring &targetDirStr, bool installService, bool 
     if (!fs::createDirectories(targetDir) || hasReparsePoint(targetDir)) {
         DWORD dirErr = GetLastError();
         cleanupOwned();
-        errOut = L"Could not create install directory.";
+        errOut = L"Could not prepare the install folder.";
         return failStage(tv::SetupStage::PrepareInstallDir, dirErr);
     }
 
@@ -443,7 +442,7 @@ bool performInstall(const std::wstring &targetDirStr, bool installService, bool 
     DWORD enumFailErr = 0;
     const bool enumOk = fs::forEachRecursive(sourceRoot, [&](const fs::DirEntry &entry) {
         if (entry.isReparsePoint()) {
-            errOut = L"Refusing to copy symlink/reparse point from payload.";
+            errOut = L"Could not unpack the installer files.";
             copyOk = false;
             return false;
         }
@@ -462,8 +461,7 @@ bool performInstall(const std::wstring &targetDirStr, bool installService, bool 
         }
         if (!copied) {
             copyFailErr = lastCopyErr;
-            errOut = L"Could not copy " + entry.relPath +
-                     (lastCopyErr ? (L" (Windows error " + std::to_wstring(lastCopyErr) + L").") : L".");
+            errOut = L"Could not copy all files. Close TailRemote and try again.";
             copyOk = false;
             return false;
         }
@@ -472,7 +470,7 @@ bool performInstall(const std::wstring &targetDirStr, bool installService, bool 
     }, &enumFailErr);
     if (!copyOk || !enumOk) {
         DWORD enumErr = copyFailErr ? copyFailErr : enumFailErr;
-        if (errOut.empty()) errOut = L"Could not enumerate payload directory.";
+        if (errOut.empty()) errOut = L"Could not read the installer files.";
         cleanupOwned();
         return failStage(tv::SetupStage::CopyFiles, enumErr);
     }

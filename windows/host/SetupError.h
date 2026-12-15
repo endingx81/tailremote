@@ -44,53 +44,65 @@ constexpr bool isPackedSetupError(uint32_t code) noexcept {
            unpackSetupStage(code) != SetupStage::None;
 }
 
-inline std::wstring formatSetupError(uint32_t code) {
-    if (!isPackedSetupError(code)) {
-        return L"Setup operation failed (code " + std::to_wstring(code) + L").";
+constexpr const char* setupStageName(SetupStage stage) noexcept {
+    switch (stage) {
+    case SetupStage::InvalidInstallDir: return "invalid_install_dir";
+    case SetupStage::ExtractPayload:    return "extract_payload";
+    case SetupStage::PrepareInstallDir: return "prepare_install_dir";
+    case SetupStage::HardenPermissions: return "harden_permissions";
+    case SetupStage::CopyFiles:         return "copy_files";
+    case SetupStage::ServiceOpenScm:    return "service_open_scm";
+    case SetupStage::ServiceConfig:     return "service_config";
+    case SetupStage::ServiceStart:      return "service_start";
+    case SetupStage::ServiceLaunch:     return "service_launch";
+    case SetupStage::ServiceRemove:     return "service_remove";
+    case SetupStage::Uninstall:         return "uninstall";
+    case SetupStage::None:              return "none";
     }
-    const wchar_t* prefix = L"Setup operation failed";
+    return "unknown";
+}
+
+inline std::string formatSetupDiagnostic(uint32_t code) {
+    if (!isPackedSetupError(code)) {
+        return "code=" + std::to_string(code);
+    }
+    std::string out = std::string("stage=") + setupStageName(unpackSetupStage(code));
+    const uint32_t winErr = unpackSetupWinErr(code);
+    if (winErr != 0) {
+        out += " win32=" + std::to_string(winErr);
+    }
+    return out;
+}
+
+inline std::wstring formatSetupError(uint32_t code, bool uninstall = false) {
+    if (!isPackedSetupError(code)) {
+        return uninstall ? L"Uninstall could not be completed." : L"Installation could not be completed.";
+    }
     switch (unpackSetupStage(code)) {
     case SetupStage::InvalidInstallDir:
-        prefix = L"Invalid install folder";
-        break;
+        return L"Choose a different install folder.";
     case SetupStage::ExtractPayload:
-        prefix = L"Payload extraction failed";
-        break;
+        return L"Could not unpack the installer files.";
     case SetupStage::PrepareInstallDir:
-        prefix = L"Install directory setup failed";
-        break;
+        return L"Could not prepare the install folder.";
     case SetupStage::HardenPermissions:
-        prefix = L"Install directory permission setup failed";
-        break;
+        return L"Could not set up the install folder.";
     case SetupStage::CopyFiles:
-        prefix = L"File copy failed";
-        break;
+        return L"Could not copy all files. Close TailRemote and try again.";
     case SetupStage::ServiceOpenScm:
-        prefix = L"Files installed, but service manager access failed";
-        break;
     case SetupStage::ServiceConfig:
-        prefix = L"Files installed, but Remote Unlock service configuration failed";
-        break;
-    case SetupStage::ServiceStart:
-        prefix = L"Files installed, but Remote Unlock service startup failed";
-        break;
     case SetupStage::ServiceLaunch:
-        prefix = L"Files installed, but Remote Unlock service helper launch failed";
-        break;
+        return L"TailRemote was installed, but Remote Unlock could not be set up.";
+    case SetupStage::ServiceStart:
+        return L"TailRemote was installed, but Remote Unlock could not start.";
     case SetupStage::ServiceRemove:
-        prefix = L"Remote Unlock service removal failed";
-        break;
+        return L"Could not remove Remote Unlock.";
     case SetupStage::Uninstall:
-        prefix = L"Uninstall failed";
-        break;
+        return L"Uninstall could not be completed.";
     case SetupStage::None:
         break;
     }
-    const uint32_t winErr = unpackSetupWinErr(code);
-    if (winErr != 0) {
-        return std::wstring(prefix) + L" (Windows error " + std::to_wstring(winErr) + L").";
-    }
-    return std::wstring(prefix) + L".";
+    return uninstall ? L"Uninstall could not be completed." : L"Installation could not be completed.";
 }
 
 struct ServiceStatusInfo {

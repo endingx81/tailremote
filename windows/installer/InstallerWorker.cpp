@@ -161,7 +161,7 @@ bool runElevatedSetupWorker(HWND owner, bool uninstall, const std::wstring &dir,
         return false;
     }
     if (!sei.hProcess) {
-        errOut = L"Setup operation failed.";
+        errOut = uninstall ? L"Uninstall could not be completed." : L"Installation could not be completed.";
         return false;
     }
     DWORD wait = WaitForSingleObject(sei.hProcess, 120000);
@@ -171,15 +171,15 @@ bool runElevatedSetupWorker(HWND owner, bool uninstall, const std::wstring &dir,
     }
     CloseHandle(sei.hProcess);
     if (wait == WAIT_TIMEOUT) {
-        errOut = L"Setup operation timed out.";
+        errOut = uninstall ? L"Uninstall timed out." : L"Installation timed out.";
         return false;
     }
     if (wait != WAIT_OBJECT_0) {
-        errOut = L"Setup operation failed.";
+        errOut = uninstall ? L"Uninstall could not be completed." : L"Installation could not be completed.";
         return false;
     }
     if (code != 0) {
-        errOut = tv::formatSetupError(code);
+        errOut = tv::formatSetupError(code, uninstall);
         return false;
     }
     return true;

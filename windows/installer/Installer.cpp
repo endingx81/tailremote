@@ -348,7 +348,7 @@ void startWork() {
         if (isElevated()) {
             uint32_t code = 0;
             ok = uninstall ? performUninstall(err, &code) : performInstall(dir, svc, desk, err, &code);
-            if (!ok && err.empty() && code != 0) err = tv::formatSetupError(code);
+            if (!ok && err.empty() && code != 0) err = tv::formatSetupError(code, uninstall);
         } else {
             ok = runElevatedSetupWorker(owner, uninstall, dir, svc, desk, err);
         }
@@ -572,7 +572,7 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
             gState = State::Ready;
         } else {
             gState = State::Error;
-            gErrorMsg = err ? *err : L"Operation failed.";
+            gErrorMsg = err ? *err : (gMode == Mode::Uninstall ? L"Uninstall could not be completed." : L"Installation could not be completed.");
         }
         layoutControls();
         return 0;
