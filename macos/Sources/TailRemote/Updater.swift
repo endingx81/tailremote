@@ -633,94 +633,55 @@ extension AppUpdater {
         relaunchExecutable: String = "/usr/bin/open"
     ) throws -> Process {
         let script = """
-        PID="$1"
-        NEW_APP="$2"
-        TARGET_APP="$3"
-        STAGE_DIR="$4"
-        RELAUNCH_BIN="$5"
-
-        cleanup_stage() {
-          case "$STAGE_DIR" in
-            /*)
-              base=$(/usr/bin/basename -- "$STAGE_DIR" 2>/dev/null || true)
-              case "$base" in
-                TailRemote-Update-*)
-                  if [ "$STAGE_DIR" != "/" ] && [ "$STAGE_DIR" != "$TARGET_APP" ] && [ -d "$STAGE_DIR" ] && [ ! -L "$STAGE_DIR" ]; then
-                    /bin/rm -rf -- "$STAGE_DIR" 2>/dev/null || true
-                  fi
-                  ;;
-              esac
-              ;;
-          esac
+        PID="$1";NEW_APP="$2";TARGET_APP="$3";STAGE_DIR="$4";RELAUNCH_BIN="$5"
+        cleanup_stage(){
+        case "$STAGE_DIR" in /*)
+        base=$(/usr/bin/basename -- "$STAGE_DIR" 2>/dev/null || true)
+        case "$base" in TailRemote-Update-*)
+        [ "$STAGE_DIR" != "/" ] && [ "$STAGE_DIR" != "$TARGET_APP" ] && [ -d "$STAGE_DIR" ] && [ ! -L "$STAGE_DIR" ] && /bin/rm -rf -- "$STAGE_DIR" 2>/dev/null || true
+        ;;esac;;esac
         }
-
-        validate_app() {
-          app="$1"
-          case "$app" in
-            /*.app) ;;
-            *) return 1 ;;
-          esac
-          base=$(/usr/bin/basename -- "$app" 2>/dev/null || true)
-          [ "$base" != ".app" ] || return 1
-          [ -d "$app" ] && [ ! -L "$app" ] || return 1
-          [ -d "$app/Contents" ] && [ ! -L "$app/Contents" ] || return 1
-          [ -d "$app/Contents/MacOS" ] && [ ! -L "$app/Contents/MacOS" ] || return 1
-          plist="$app/Contents/Info.plist"
-          [ -f "$plist" ] && [ ! -L "$plist" ] || return 1
-          bid=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$plist" 2>/dev/null) || return 1
-          [ "$bid" = "com.reddawn.tailremote" ] || return 1
-          ptype=$(/usr/libexec/PlistBuddy -c "Print :CFBundlePackageType" "$plist" 2>/dev/null) || return 1
-          [ "$ptype" = "APPL" ] || return 1
-          exec_name=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$plist" 2>/dev/null) || return 1
-          case "$exec_name" in
-            ""|"."|".."|*/*) return 1 ;;
-          esac
-          [ -f "$app/Contents/MacOS/$exec_name" ] && [ ! -L "$app/Contents/MacOS/$exec_name" ] || return 1
-          return 0
+        validate_app(){
+        app="$1"
+        case "$app" in /*.app);;*)return 1;;esac
+        base=$(/usr/bin/basename -- "$app" 2>/dev/null || true)
+        [ "$base" != ".app" ] || return 1
+        [ -d "$app" ] && [ ! -L "$app" ] || return 1
+        [ -d "$app/Contents" ] && [ ! -L "$app/Contents" ] || return 1
+        [ -d "$app/Contents/MacOS" ] && [ ! -L "$app/Contents/MacOS" ] || return 1
+        plist="$app/Contents/Info.plist"
+        [ -f "$plist" ] && [ ! -L "$plist" ] || return 1
+        bid=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$plist" 2>/dev/null) || return 1
+        [ "$bid" = "com.reddawn.tailremote" ] || return 1
+        ptype=$(/usr/libexec/PlistBuddy -c "Print :CFBundlePackageType" "$plist" 2>/dev/null) || return 1
+        [ "$ptype" = "APPL" ] || return 1
+        exec_name=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$plist" 2>/dev/null) || return 1
+        case "$exec_name" in ""|"."|".."|*/*)return 1;;esac
+        [ -f "$app/Contents/MacOS/$exec_name" ] && [ ! -L "$app/Contents/MacOS/$exec_name" ] || return 1
+        return 0
         }
-
-        case "$PID" in
-          ""|*[!0-9]*) cleanup_stage; exit 1 ;;
-        esac
-        if [ "$PID" -le 0 ] 2>/dev/null; then
-          cleanup_stage
-          exit 1
-        fi
-
+        case "$PID" in ""|*[!0-9]*)cleanup_stage;exit 1;;esac
+        [ "$PID" -le 0 ] 2>/dev/null && { cleanup_stage;exit 1; }
         wait_ticks=0
         while /bin/kill -0 "$PID" 2>/dev/null; do
-          wait_ticks=$((wait_ticks + 1))
-          if [ "$wait_ticks" -ge 150 ]; then
-            cleanup_stage
-            exit 1
-          fi
-          /bin/sleep 0.2
+        wait_ticks=$((wait_ticks + 1))
+        [ "$wait_ticks" -ge 150 ] && { cleanup_stage;exit 1; }
+        /bin/sleep 0.2
         done
-
-        if ! validate_app "$TARGET_APP" || ! validate_app "$NEW_APP"; then
-          cleanup_stage
-          exit 1
-        fi
-
+        if ! validate_app "$TARGET_APP" || ! validate_app "$NEW_APP"; then cleanup_stage;exit 1; fi
         STAGED_NEXT="${TARGET_APP%.app}.new-$$-$(/usr/bin/uuidgen).app"
         BACKUP="${TARGET_APP}.backup-$$-$(/usr/bin/uuidgen)"
         if [ ! -e "$STAGED_NEXT" ] && [ ! -L "$STAGED_NEXT" ] && [ ! -e "$BACKUP" ] && [ ! -L "$BACKUP" ]; then
-          if /usr/bin/ditto "$NEW_APP" "$STAGED_NEXT" 2>/dev/null && validate_app "$STAGED_NEXT"; then
-            if /bin/mv -- "$TARGET_APP" "$BACKUP" 2>/dev/null; then
-              if [ ! -e "$TARGET_APP" ] && [ ! -L "$TARGET_APP" ] && /bin/mv -- "$STAGED_NEXT" "$TARGET_APP" 2>/dev/null; then
-                if "$RELAUNCH_BIN" "$TARGET_APP"; then
-                  /bin/rm -rf -- "$BACKUP"
-                  cleanup_stage
-                  exit 0
-                fi
-                /bin/rm -rf -- "$TARGET_APP"
-              fi
-              if [ ! -e "$TARGET_APP" ] && [ ! -L "$TARGET_APP" ]; then
-                /bin/mv -- "$BACKUP" "$TARGET_APP" 2>/dev/null || true
-              fi
-            fi
-          fi
-          /bin/rm -rf -- "$STAGED_NEXT" 2>/dev/null || true
+        if /usr/bin/ditto "$NEW_APP" "$STAGED_NEXT" 2>/dev/null && validate_app "$STAGED_NEXT"; then
+        if /bin/mv -- "$TARGET_APP" "$BACKUP" 2>/dev/null; then
+        if [ ! -e "$TARGET_APP" ] && [ ! -L "$TARGET_APP" ] && /bin/mv -- "$STAGED_NEXT" "$TARGET_APP" 2>/dev/null; then
+        if "$RELAUNCH_BIN" "$TARGET_APP"; then /bin/rm -rf -- "$BACKUP";cleanup_stage;exit 0; fi
+        /bin/rm -rf -- "$TARGET_APP"
+        fi
+        [ ! -e "$TARGET_APP" ] && [ ! -L "$TARGET_APP" ] && /bin/mv -- "$BACKUP" "$TARGET_APP" 2>/dev/null || true
+        fi
+        fi
+        /bin/rm -rf -- "$STAGED_NEXT" 2>/dev/null || true
         fi
         "$RELAUNCH_BIN" "$TARGET_APP" 2>/dev/null || true
         cleanup_stage
