@@ -42,10 +42,18 @@ tr_input_t *tr_input_create_for_display(const char *display_id);
 void tr_input_set_output(tr_input_t *in, const char *display_id);
 void tr_input_destroy(tr_input_t *in);
 
+typedef enum {
+    TR_MAGNIFY_BEGIN  = 0,
+    TR_MAGNIFY_CHANGE = 1,
+    TR_MAGNIFY_END    = 2,
+} tr_magnify_phase_t;
+
 /* Mouse & keyboard injection over Wayland virtual pointer/keyboard protocols (zero-root). */
 void tr_input_mouse_move(tr_input_t *in, double norm_x, double norm_y);
 void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down);
 void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy);
+void tr_input_magnify(tr_input_t *in, tr_magnify_phase_t phase,
+                      bool has_pos, double norm_x, double norm_y, double amount);
 void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods);
 void tr_input_release_all(tr_input_t *in);
 

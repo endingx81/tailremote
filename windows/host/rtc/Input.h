@@ -21,8 +21,11 @@ private:
     void mouse(DWORD flags, LONG x = 0, LONG y = 0, DWORD data = 0);
     void mouseButton(uint8_t button, bool down);
     void sendKey(uint8_t encoded, bool up);
+    bool isKeyHeld(uint8_t encoded) const;
+    void releaseMagnifyCtrl();
     void handleKey(std::string_view code, bool down);
     void handleWheel(double dxRaw, double dyRaw);
+    void handleMagnify(std::string_view phase, bool hasPos, double x, double y, double amount);
     void releaseLocked();
 
     RECT bounds_;
@@ -36,5 +39,8 @@ private:
     bool closed_ = false;
     double wheelX_ = 0.0;
     double wheelY_ = 0.0;
+    bool magnifyActive_ = false;
+    bool magnifySynthCtrl_ = false;
+    double magnifyAccum_ = 0.0;
 };
 }

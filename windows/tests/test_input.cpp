@@ -734,6 +734,50 @@ void testFractionalWheelAndClose() {
     CHECK(sink.events.empty());
 }
 
+void testMagnify() {
+    RecordedSink sink;
+    Input input(RECT{0, 0, 1920, 1080}, &RecordedSink::callback, &sink);
+    auto isCtrl = [](const INPUT& ev, bool up) {
+        return ev.type == INPUT_KEYBOARD && ev.ki.wScan == 0x1D &&
+               ev.ki.dwFlags == (KEYEVENTF_SCANCODE | (up ? KEYEVENTF_KEYUP : 0u));
+    };
+    auto isWheel = [](const INPUT& ev, LONG d) {
+        return ev.type == INPUT_MOUSE && ev.mi.dwFlags == MOUSEEVENTF_WHEEL && static_cast<LONG>(ev.mi.mouseData) == d;
+    };
+    input.receive(R"({"type":"magnify","phase":"begin","x":0.5,"y":0.5,"amount":0})");
+    CHECK(sink.events.size() == 2 && (sink.events[0].mi.dwFlags & MOUSEEVENTF_MOVE) && isCtrl(sink.events[1], false));
+    sink.clear(); input.receive(R"({"type":"magnify","phase":"change","x":0.5,"y":0.5,"amount":0.001})");
+    CHECK(sink.events.size() == 1 && (sink.events[0].mi.dwFlags & MOUSEEVENTF_MOVE));
+    sink.clear(); input.receive(R"({"type":"magnify","phase":"change","amount":0.001})");
+    CHECK(sink.events.size() == 1 && isWheel(sink.events[0], 1));
+    sink.clear(); input.receive(R"({"type":"magnify","phase":"change","amount":-0.1})");
+    CHECK(sink.events.size() == 1 && isWheel(sink.events[0], -60));
+    sink.clear(); input.receive(R"({"type":"magnify","phase":"change","amount":999})");
+    CHECK(sink.events.size() == 1 && isWheel(sink.events[0], 2000));
+    sink.clear(); input.receive(R"({"type":"magnify","phase":"end","x":0.5,"y":0.5,"amount":0})");
+    CHECK(sink.events.size() == 1 && isCtrl(sink.events[0], true));
+    sink.clear(); input.receive(R"({"type":"magnify","phase":"end"})");
+    CHECK(sink.events.empty());
+    input.receive(makeJsonKey(true, "ControlLeft"));
+    sink.clear();
+    input.receive(R"({"type":"magnify","phase":"begin","amount":0})");
+    input.receive(R"({"type":"magnify","phase":"change","amount":0.1})");
+    input.receive(R"({"type":"magnify","phase":"end"})");
+    CHECK(sink.events.size() == 1 && isWheel(sink.events[0], 60));
+    input.receive(makeJsonKey(false, "ControlLeft"));
+    input.receive(R"({"type":"magnify","phase":"begin","amount":0})");
+    input.receive(makeJsonKey(true, "ControlLeft"));
+    sink.clear(); input.receive(R"({"type":"magnify","phase":"end"})");
+    CHECK(sink.events.empty());
+    input.receive(makeJsonKey(false, "ControlLeft"));
+    input.receive(R"({"type":"magnify","phase":"begin","amount":0})");
+    sink.clear(); input.release();
+    CHECK(sink.events.size() == 1 && isCtrl(sink.events[0], true));
+    input.receive(R"({"type":"magnify","phase":"begin","amount":0})");
+    sink.clear(); input.close();
+    CHECK(sink.events.size() == 1 && isCtrl(sink.events[0], true));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -742,6 +786,7 @@ int main(int argc, char** argv) {
     testMouseButtonsAndXButtons();
     testLayoutTranslationMatrix();
     testFractionalWheelAndClose();
+    testMagnify();
     if (argc > 1 && std::strcmp(argv[1], "--live") == 0) {
         testLiveSendInput();
         std::printf("PASS test_input + --live (%d checks)\n", g_checks);

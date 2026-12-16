@@ -8,9 +8,11 @@
 
 namespace tv {
 namespace {
+constexpr uint8_t kControlLeftScan = 0x1Du;
 constexpr uint8_t kPauseSlot = 0x45u;
 constexpr uint8_t kHangulSlot = 0x7Fu;
 constexpr uint8_t kHanjaSlot = 0xFFu;
+constexpr double kMagnifyWheelScale = 600.0;
 
 void syncDesktop(bool force = false) {
     thread_local auto lastSync = std::chrono::steady_clock::time_point{};
@@ -111,6 +113,20 @@ LONG normCoord(double norm, LONG lo, LONG hi, int origin, int extent) {
     const double pixel = lo + std::clamp(norm, 0., 1.) * (hi - lo - 1);
     return LONG(std::clamp((pixel - GetSystemMetrics(origin)) * 65535. / std::max(1, GetSystemMetrics(extent) - 1), 0., 65535.));
 }
+LONG stepAxis(double& acc, double delta) {
+    constexpr double kEps = 1e-5;
+    const double clamped = std::clamp(delta, -2000.0, 2000.0);
+    if ((acc > 0.0 && clamped < 0.0) || (acc < 0.0 && clamped > 0.0)) {
+        acc = 0.0;
+    }
+    acc = std::clamp(acc + clamped, -2000.0, 2000.0);
+    const auto whole = static_cast<LONG>(std::trunc(acc + (acc >= 0.0 ? kEps : -kEps)));
+    if (whole != 0) {
+        acc -= static_cast<double>(whole);
+        if (std::abs(acc) < kEps) acc = 0.0;
+    }
+    return whole;
+}
 }
 void Input::sendInputs(UINT count, INPUT* events) {
     if (sink_) {
@@ -152,12 +168,26 @@ void Input::sendKey(uint8_t encoded, bool up) {
     }
     sendInputs(1, &e);
 }
+bool Input::isKeyHeld(uint8_t encoded) const {
+    return (keys_[encoded >> 6u] & (1ULL << (encoded & 63u))) != 0;
+}
+void Input::releaseMagnifyCtrl() {
+    if (magnifySynthCtrl_) {
+        magnifySynthCtrl_ = false;
+        if (!isKeyHeld(kControlLeftScan)) {
+            sendKey(kControlLeftScan, true);
+        }
+    }
+}
 void Input::handleKey(std::string_view code, bool down) {
     const uint8_t encoded = scanCode(code);
     if (!encoded) return;
     const uint64_t bit = 1ULL << (encoded & 63u);
     uint64_t& word = keys_[encoded >> 6u];
     if (down) {
+        if (encoded == kControlLeftScan && magnifySynthCtrl_) {
+            magnifySynthCtrl_ = false;
+        }
         sendKey(encoded, false);
         word |= bit;
     } else if (word & bit) {
@@ -167,24 +197,37 @@ void Input::handleKey(std::string_view code, bool down) {
 }
 void Input::handleWheel(double dxRaw, double dyRaw) {
     if (!std::isfinite(dxRaw) || !std::isfinite(dyRaw)) return;
-    auto stepAxis = [](double& acc, double delta) -> LONG {
-        constexpr double kEps = 1e-5;
-        const double clamped = std::clamp(delta, -2000.0, 2000.0);
-        if ((acc > 0.0 && clamped < 0.0) || (acc < 0.0 && clamped > 0.0)) {
-            acc = 0.0;
-        }
-        acc = std::clamp(acc + clamped, -2000.0, 2000.0);
-        const auto whole = static_cast<LONG>(std::trunc(acc + (acc >= 0.0 ? kEps : -kEps)));
-        if (whole != 0) {
-            acc -= static_cast<double>(whole);
-            if (std::abs(acc) < kEps) acc = 0.0;
-        }
-        return whole;
-    };
     const LONG dy = stepAxis(wheelY_, -dyRaw);
     const LONG dx = stepAxis(wheelX_, dxRaw);
     if (dy) mouse(MOUSEEVENTF_WHEEL, 0, 0, static_cast<DWORD>(dy));
     if (dx) mouse(MOUSEEVENTF_HWHEEL, 0, 0, static_cast<DWORD>(dx));
+}
+void Input::handleMagnify(std::string_view phase, bool hasPos, double x, double y, double amount) {
+    if (phase == "end") {
+        releaseMagnifyCtrl();
+        magnifyActive_ = false;
+        magnifyAccum_ = 0.0;
+        return;
+    }
+    if (phase != "begin" && phase != "change") return;
+    if (hasPos && std::isfinite(x) && std::isfinite(y)) {
+        mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+            normCoord(x, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
+            normCoord(y, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
+    }
+    if (phase == "begin") {
+        magnifyAccum_ = 0.0;
+    }
+    magnifyActive_ = true;
+    if (!magnifySynthCtrl_ && !isKeyHeld(kControlLeftScan)) {
+        sendKey(kControlLeftScan, false);
+        magnifySynthCtrl_ = true;
+    }
+    if (std::isfinite(amount) && amount != 0.0) {
+        const double scaled = std::clamp(amount, -4.0, 4.0) * kMagnifyWheelScale;
+        const LONG delta = stepAxis(magnifyAccum_, scaled);
+        if (delta) mouse(MOUSEEVENTF_WHEEL, 0, 0, static_cast<DWORD>(delta));
+    }
 }
 void Input::receiveBinary(const uint8_t* data, size_t len) {
     if (!data || len == 0) return;
@@ -313,6 +356,10 @@ void Input::receive(std::string_view message) {
         } else if (action == "down" || action == "up") {
             mouseButton(static_cast<uint8_t>(button), action == "down");
         }
+    } else if (type == "magnify") {
+        auto xv = e["x"], yv = e["y"];
+        const bool hasPos = xv.isNum() && yv.isNum();
+        handleMagnify(e.str("phase"), hasPos, hasPos ? xv.num() : 0.0, hasPos ? yv.num() : 0.0, e.num("amount", 0.0));
     }
 }
 void Input::releaseLocked() {
@@ -323,12 +370,15 @@ void Input::releaseLocked() {
             if (bits & 1ULL) sendKey(static_cast<uint8_t>(w * 64u + b), true);
         }
     }
+    releaseMagnifyCtrl();
     for (unsigned btn = 0; btn < kMouseButtonCount; ++btn) {
         if (buttons_ & (1u << btn)) mouse(upFlags[btn], 0, 0, buttonData[btn]);
     }
     buttons_ = 0;
     wheelX_ = 0.0;
     wheelY_ = 0.0;
+    magnifyActive_ = false;
+    magnifyAccum_ = 0.0;
 }
 void Input::release() {
     std::lock_guard lock(mutex_);
