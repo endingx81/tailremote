@@ -72,8 +72,6 @@ if(MSVC)
   target_link_options(media PUBLIC $<$<NOT:$<CONFIG:Debug>>:/NODEFAULTLIB:libucrt.lib>)
 endif()
 target_link_libraries(media PUBLIC $<$<NOT:$<CONFIG:Debug>>:ucrt.lib> advapi32 d3d11 d3dcompiler dxgi shcore windowsapp mfplat mfuuid ole32 oleaut32)
-add_executable(tailremote-probe EXCLUDE_FROM_ALL host/probe.cpp)
-target_link_libraries(tailremote-probe PRIVATE media)
 
 set(TAILRTC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(TAILRTC_DTLS_SERVER_ONLY ON CACHE BOOL "" FORCE)

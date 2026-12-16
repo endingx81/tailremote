@@ -572,7 +572,7 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
     }
 
     if (strcmp(req->method, "GET") == 0 && strcmp(req->path, "/api/files/download") == 0) {
-        tr_host_handle_download(host, conn, req);
+        tailhttp_send_error(conn, 404, "File is no longer available.", NULL, false);
         return;
     }
 

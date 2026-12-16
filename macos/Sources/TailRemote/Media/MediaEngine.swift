@@ -191,13 +191,9 @@ final class MediaEngine {
         let transport = try backend.makeSession()
         let capture = MediaCapture(transport: transport)
         #if !TAILREMOTE_RELEASE_APP
-        var eventLogPath: String?
-        if trace, let directory = FrameTrace.directory {
+        if trace, FrameTrace.directory != nil {
             capture.trace = FrameTrace(file: id + ".capture.csv", columns: "ptsMs,callbackMs,returnedMs,status,displayMs")
-            eventLogPath = directory.appendingPathComponent(id + ".rtc").path
         }
-        #else
-        let eventLogPath: String? = nil
         #endif
         let session = ActiveSession(
             transport: transport,
@@ -242,7 +238,6 @@ final class MediaEngine {
                 audio: audio,
                 hostIPs: hostIPs,
                 direct: direct,
-                traceEventLogPath: eventLogPath,
                 fixedBenchmarkBitrateBps: fixedRateBps
             )
             let result = try await transport.negotiateOffer(options) { limits in

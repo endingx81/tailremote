@@ -569,7 +569,6 @@ struct tailrtc_s {
     uint32_t available_outgoing_bitrate_bps;
     uint32_t target_bitrate_bps;
     tailrtc_video_codec_t negotiated_codec;
-    uint8_t negotiated_h264_pt;
     uint8_t negotiated_video_pt;
     uint8_t negotiated_rtx_pt;
     uint8_t negotiated_twcc_ext_id;

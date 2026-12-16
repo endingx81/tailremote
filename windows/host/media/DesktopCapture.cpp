@@ -86,6 +86,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
     if (softwareGdiFallback_) {
         return captureSoftwareGdi(timeout, showCursor, err);
     }
+    const bool secureActive = isSecureDesktopActive();
     if (monitorCapture_) {
         const ULONGLONG now = GetTickCount64();
         if (now >= nextHdrCheckAt_) {
@@ -98,7 +99,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
                 sdrWhiteScale_ = querySdrWhiteScale(displayName_);
             }
         }
-        if (!isSecureDesktopActive()) {
+        if (!secureActive) {
             secureDupDeadline_ = 0;
             if ((usingFallbackAdapter_ || gdiSecureFallback_) && checkThreadInputDesktop().mismatch) {
                 return CaptureResult::DesktopSwitch;
@@ -133,7 +134,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
     };
     if (wgcBridge_) {
         cursorEmbedded_ = false;
-        if (!isSecureDesktopActive()) {
+        if (!secureActive) {
             bool convErr = false;
             auto result = wgcBridge_->read(timeout, showCursor, [this, &convErr, err](auto* texture) {
                 if (!convert(texture, err)) { convErr = true; return false; }
@@ -165,15 +166,15 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
         if (readErr) {
             if (!monitorCapture_) return CaptureResult::Error;
             if (device_->GetDeviceRemovedReason() != S_OK) return CaptureResult::Recreate;
-        } else if (!monitorCapture_ || (!isSecureDesktopActive() &&
+        } else if (!monitorCapture_ || (!secureActive &&
             (!firstWgcFrameBy_ || GetTickCount64() < firstWgcFrameBy_))) {
             return CaptureResult::Timeout;
         }
         graphics_.reset();
         firstWgcFrameBy_ = 0;
-        if (!isSecureDesktopActive() && openBridge(showCursor)) return CaptureResult::Timeout;
+        if (!secureActive && openBridge(showCursor)) return CaptureResult::Timeout;
     }
-    if (monitorCapture_ && !bridgeUnsupported_ && !isSecureDesktopActive()) {
+    if (monitorCapture_ && !bridgeUnsupported_ && !secureActive) {
         const ULONGLONG now = GetTickCount64();
         if (now >= nextBridgeRetryAt_) {
             nextBridgeRetryAt_ = now + 2000;
