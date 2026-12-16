@@ -275,20 +275,23 @@ static void test_terminal_launch_fallthrough(void) {
     CHECK(mkdtemp(tmpdir) != NULL);
 
     char xdg_path[256];
+    char ghostty_path[256];
     char foot_path[256];
     char marker_path[256];
     snprintf(xdg_path, sizeof(xdg_path), "%s/xdg-terminal-exec", tmpdir);
+    snprintf(ghostty_path, sizeof(ghostty_path), "%s/ghostty", tmpdir);
     snprintf(foot_path, sizeof(foot_path), "%s/foot", tmpdir);
     snprintf(marker_path, sizeof(marker_path), "%s/launched", tmpdir);
 
-    /* Fake xdg-terminal-exec that immediately exits 1 ("No valid terminal entry") */
+    /* Fake xdg-terminal-exec and ghostty that immediately exit 1 */
     write_exec_script(xdg_path, "#!/bin/sh\nexit 1\n");
+    write_exec_script(ghostty_path, "#!/bin/sh\nexit 1\n");
 
     const char *orig_path = getenv("PATH");
     char *saved_path = orig_path ? strdup(orig_path) : NULL;
     CHECK(setenv("PATH", tmpdir, 1) == 0);
 
-    /* With only failing xdg-terminal-exec in PATH, returns false so wl-copy fallback runs */
+    /* With only failing xdg-terminal-exec and ghostty in PATH, returns false so wl-copy fallback runs */
     CHECK(!tr_update_launch_terminal("2.2.0", NULL));
 
     /* Adding a working fallback terminal lets launch fall through and succeed */
@@ -315,6 +318,7 @@ static void test_terminal_launch_fallthrough(void) {
     }
     (void)unlink(marker_path);
     (void)unlink(foot_path);
+    (void)unlink(ghostty_path);
     (void)unlink(xdg_path);
     (void)rmdir(tmpdir);
 }

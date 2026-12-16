@@ -370,8 +370,7 @@ bool tr_update_launch_terminal(const char *latest_version, const char *pkg_url) 
         if (!tr_proc_find_in_path(k_terms[i])) continue;
         const char *argv[8];
         if (!tr_update_build_terminal_argv(k_terms[i], cmd, script, argv)) continue;
-        int early_exit_ms = (strcmp(k_terms[i], "xdg-terminal-exec") == 0) ? 150 : 0;
-        if (tr_proc_spawn_detached_check(argv, NULL, early_exit_ms) == 0) {
+        if (tr_proc_spawn_detached_check(argv, NULL, 250) == 0) {
             return true;
         }
     }
