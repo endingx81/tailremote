@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        TailRemote maintains a clean-room codebase: no PRs, code patches, or implementations are needed. Clear use cases, minimal test cases, diagnostics, and design directions are encouraged.
+        TailRemote maintains a clean-room codebase: PRs, code patches, and external implementations are neither needed nor accepted (you are free to do whatever you want in your own fork, just do not promote it here). Clear use cases, minimal test cases, diagnostics, and design directions are welcome.
         Please do not open requests for new languages or localizations: new languages are added based on tailremote.com traffic once a region crosses the threshold.
   - type: textarea
     id: problem

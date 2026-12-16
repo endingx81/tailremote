@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        TailRemote maintains a clean-room codebase: no PRs, code patches, diffs, or implementations are needed. Clear reproduction steps, minimal test cases, redacted diagnostics, and desired behavior are always welcome.
+        TailRemote maintains a clean-room codebase: PRs, code patches, diffs, and external implementations are neither needed nor accepted (you are free to do whatever you want in your own fork, just do not promote it here). Clear reproduction steps, minimal test cases, redacted diagnostics, and desired behavior are always welcome.
   - type: dropdown
     id: host_os
     attributes:
