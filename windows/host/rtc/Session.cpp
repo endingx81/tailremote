@@ -10,6 +10,9 @@
 
 namespace tv {
 namespace {
+constexpr int kMinBitrateBps = 300000;
+constexpr int kDefaultBweStartBps = 4000000;
+
 std::string toUpperAscii(std::string s) {
     for (auto& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     return s;
@@ -42,8 +45,9 @@ bool Rtc::ensureHevcSupported() {
 
 Session::Session(Rtc& rtc, Display display, int fps, int maxBitrate, bool showCursor)
     : rtc_(rtc), display_(std::move(display)), input_(display_.bounds),
-      fps_(fps), maxBitrate_(maxBitrate), maxBitrateAtomic_(maxBitrate),
-      lastTargetBitrate_(std::min(4000000, std::max(300000, maxBitrate))),
+      fps_(fps), maxBitrate_(maxBitrate),
+      maxBitrateLimit_(std::max(kMinBitrateBps, maxBitrate)),
+      lastTargetBitrate_(std::min(kDefaultBweStartBps, std::max(kMinBitrateBps, maxBitrate))),
       displayId_(display_.id) {
     double width = display_.bounds.right - display_.bounds.left;
     double height = display_.bounds.bottom - display_.bounds.top;
@@ -115,16 +119,22 @@ void Session::onRequestKeyframeCb(void* ud) {
 
 void Session::onTargetBitrateCb(void* ud, uint32_t bps) {
     auto* self = static_cast<Session*>(ud);
-    const int cap = std::max(300000, self->maxBitrateAtomic_.load(std::memory_order_relaxed));
-    const int clamped = std::clamp(static_cast<int>(bps), 300000, cap);
-    const int prev = self->lastTargetBitrate_.exchange(clamped, std::memory_order_relaxed);
-    const int effectivePrev = std::min(prev, cap);
-    if (tr_pacer_bitrate_dropped(effectivePrev, clamped)) {
-        http::globalTransferPacer().noteCongestion();
+    bool dropped = false;
+    {
+        std::lock_guard lock(self->videoMutex_);
+        const int cap = std::max(kMinBitrateBps, self->maxBitrateLimit_);
+        const int clamped = static_cast<int>(std::clamp<uint32_t>(
+            bps, static_cast<uint32_t>(kMinBitrateBps), static_cast<uint32_t>(cap)));
+        const int effectivePrev = std::min(self->lastTargetBitrate_, cap);
+        self->lastTargetBitrate_ = clamped;
+        self->hasTransportTarget_ = true;
+        dropped = tr_pacer_bitrate_dropped(effectivePrev, clamped);
+        if (self->video_) {
+            self->video_->setTargetBitrate(clamped);
+        }
     }
-    std::lock_guard lock(self->videoMutex_);
-    if (self->video_) {
-        self->video_->setTargetBitrate(clamped);
+    if (dropped) {
+        http::globalTransferPacer().noteCongestion();
     }
 }
 
@@ -182,11 +192,15 @@ void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) 
 }
 
 void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile, CaptureFitPolicy fitPolicy) {
+    int initialRate = 0;
     {
         std::lock_guard lock(videoMutex_);
         if (video_) return;
+        const int cap = std::max(kMinBitrateBps, maxBitrateLimit_);
+        initialRate = hasTransportTarget_
+            ? std::clamp(lastTargetBitrate_, kMinBitrateBps, cap)
+            : std::clamp(startBitrate_, kMinBitrateBps, cap);
     }
-    const int initialRate = std::min(startBitrate_, maxBitrate_);
     auto pipeline = std::make_unique<VideoPipeline>(
         display_, stats, codec, h264Profile, fitPolicy, initialRate,
         [this](const EncodedPacket& p, uint32_t rtpTs90k) {
@@ -211,6 +225,10 @@ void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile, Captur
         });
     std::lock_guard lock(videoMutex_);
     video_ = std::move(pipeline);
+    if (hasTransportTarget_) {
+        const int cap = std::max(kMinBitrateBps, maxBitrateLimit_);
+        video_->setTargetBitrate(std::clamp(lastTargetBitrate_, kMinBitrateBps, cap));
+    }
 }
 
 void Session::syncAudioLocked(bool wantAudio) {
@@ -336,20 +354,24 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
 void Session::configureStream(int fps, int cap) {
     fps_ = fps;
     maxBitrate_ = cap;
-    maxBitrateAtomic_.store(cap, std::memory_order_relaxed);
-    const int clampedCap = std::max(300000, cap);
-    int prevTarget = lastTargetBitrate_.load(std::memory_order_relaxed);
-    while (prevTarget > clampedCap &&
-           !lastTargetBitrate_.compare_exchange_weak(prevTarget, clampedCap, std::memory_order_relaxed)) {}
+    const int clampedCap = std::max(kMinBitrateBps, cap);
     rateConfigured_ = true;
-    if (transport_) {
-        tailrtc_set_bitrate_limits(transport_, 300000u, static_cast<uint32_t>(clampedCap));
-    }
     {
         std::lock_guard lock(videoMutex_);
-        if (video_) {
-            video_->setTargetBitrate(std::min(startBitrate_, cap));
+        maxBitrateLimit_ = clampedCap;
+        if (lastTargetBitrate_ > clampedCap) {
+            lastTargetBitrate_ = clampedCap;
         }
+        const int target = hasTransportTarget_
+            ? std::clamp(lastTargetBitrate_, kMinBitrateBps, clampedCap)
+            : std::clamp(startBitrate_, kMinBitrateBps, clampedCap);
+        if (video_) {
+            video_->setTargetBitrate(target);
+        }
+    }
+    if (transport_) {
+        tailrtc_set_bitrate_limits(transport_, static_cast<uint32_t>(kMinBitrateBps),
+                                   static_cast<uint32_t>(clampedCap));
     }
     std::lock_guard lock(stats->mutex);
     stats->captureFps.store(fps, std::memory_order_relaxed);

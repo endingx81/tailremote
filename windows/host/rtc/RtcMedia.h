@@ -45,6 +45,7 @@ public:
     ~VideoPipeline();
 
     void setTargetBitrate(int bps);
+    int targetBitrate() const { return targetBitrate_.load(std::memory_order_relaxed); }
     bool switchDisplay(Display nextDisplay);
 
 private:

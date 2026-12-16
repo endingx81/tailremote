@@ -64,6 +64,7 @@ public:
     void sendMessage(const std::string& text);
 
 private:
+    friend struct SessionBitrateTestAccess;
     static void onConnectedCb(void* ud);
     static void onDisconnectedCb(void* ud);
     static void onRequestKeyframeCb(void* ud);
@@ -98,8 +99,9 @@ private:
     std::atomic<uint64_t> lastSasReqMs_{0};
     std::atomic<uint64_t> peerEventCount_{0};
     bool timerPeriodActive_ = false;
-    std::atomic<int> maxBitrateAtomic_{25000000};
-    std::atomic<int> lastTargetBitrate_{4000000};
+    int maxBitrateLimit_ = 25000000;
+    int lastTargetBitrate_ = 4000000;
+    bool hasTransportTarget_ = false;
     mutable std::mutex negotiation_;
     std::mutex videoMutex_;
     mutable std::mutex displayIdMutex_;
