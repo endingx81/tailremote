@@ -12,17 +12,36 @@ function bumpDisplayModeVersion() {
   displayModeVersion++;
 }
 
+function screenOrientation(scr, win) {
+  const type = scr?.orientation?.type;
+  if (typeof type === 'string') {
+    if (type.startsWith('landscape')) return 'landscape';
+    if (type.startsWith('portrait')) return 'portrait';
+  }
+  if (typeof win?.orientation === 'number' && Number.isFinite(win.orientation)) {
+    const angle = Math.abs(win.orientation) % 180;
+    if (angle === 90) return 'landscape';
+    if (angle === 0) return 'portrait';
+  }
+  return null;
+}
+
 export function viewerScreenSize() {
   const doc = typeof document !== 'undefined' ? document : null;
   const fsEl = doc?.fullscreenElement || null;
   const win = typeof window !== 'undefined' ? window : null;
+  const nav = win?.navigator ?? (typeof navigator !== 'undefined' ? navigator : null);
+  const matches = (query) =>
+    typeof win?.matchMedia === 'function' && Boolean(win.matchMedia(query)?.matches);
   const isFullscreen =
     Boolean(fsEl) ||
-    (typeof win?.matchMedia === 'function' &&
-      win.matchMedia('(display-mode: fullscreen)').matches &&
+    (matches('(display-mode: fullscreen)') &&
       win.outerHeight > 0 &&
       Math.abs(win.outerHeight - win.innerHeight) <= 2);
-  if (isFullscreen) {
+  const isTouchStandalone =
+    Boolean(nav?.standalone) ||
+    (matches('(display-mode: standalone)') && matches('(pointer: coarse)'));
+  if (isFullscreen || isTouchStandalone) {
     const stageRect = doc?.getElementById('stage')?.getBoundingClientRect?.();
     const rect = stageRect?.width > 0 && stageRect?.height > 0 ? stageRect : fsEl?.getBoundingClientRect?.();
     if (rect?.width > 0 && rect?.height > 0) {
@@ -32,7 +51,14 @@ export function viewerScreenSize() {
       return { width: Math.round(win.innerWidth), height: Math.round(win.innerHeight) };
     }
   }
-  return { width: Math.round(screen.width), height: Math.round(screen.height) };
+  const scr = typeof screen !== 'undefined' ? screen : null;
+  let width = Math.round(scr?.width || 0);
+  let height = Math.round(scr?.height || 0);
+  const orientation = screenOrientation(scr, win);
+  if ((orientation === 'landscape' && width < height) || (orientation === 'portrait' && width > height)) {
+    [width, height] = [height, width];
+  }
+  return { width, height };
 }
 
 export function viewerMatchTarget(platform, { hiDPI } = {}) {
@@ -194,6 +220,7 @@ export function displayModeControls(content, id, onChange, initialHost) {
   const { signal } = controller;
   window.addEventListener('focus', refresh, { signal });
   window.addEventListener('resize', render, { signal });
+  screen?.orientation?.addEventListener?.('change', render, { signal });
   document.addEventListener('fullscreenchange', render, { signal });
   return () => controller.abort();
 }
@@ -294,6 +321,7 @@ export function windowsDisplayModes(content, display, onChange, sessionID) {
     render();
   }).catch(err => { if (!active()) return; message.textContent=err.message; message.hidden=false;});
   window.addEventListener('resize', render, {signal:controller.signal});
+  screen?.orientation?.addEventListener?.('change', render, {signal:controller.signal});
   document.addEventListener('fullscreenchange', render, {signal:controller.signal});
   return () => controller.abort();
 }
