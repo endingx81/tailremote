@@ -88,6 +88,7 @@
   "sas.requiresUnlock": "Ctrl+Alt+Del を送信するには、Windows 版 TailRemote アプリでリモートロック解除を有効にしてください。",
   "panel.advanced": "詳細と診断",
   "panel.codec": "コーデック",
+  "panel.swapCtrlCmd": "Ctrl / Cmd を入替",
   "panel.automatic": "自動",
   "panel.automaticCodec": "自動 ({codec})",
   "panel.relayFixAction": "AI 診断プロンプトをコピー",

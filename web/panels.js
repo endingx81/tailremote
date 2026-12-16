@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { copyTextToClipboard } from './clipboard-data.js';
 import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { t } from './i18n.js';
+import { canSwapCtrlCmd } from './input.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -85,6 +86,8 @@ export function installPanels({
   getDisplay,
   setDisplay,
   getPrefs,
+  getSwapCtrlCmd,
+  setSwapCtrlCmd,
   getCurrent,
   save,
   streamMode,
@@ -580,6 +583,15 @@ export function installPanels({
       (v) => preference('codec', v),
     );
     const codecSelect = codecRow.querySelector('select');
+    if (canSwapCtrlCmd(getHost()?.platform, touchViewer)) {
+      segmentedField(
+        details,
+        t('panel.swapCtrlCmd'),
+        [['off', t('panel.off')], ['on', t('panel.on')]],
+        getSwapCtrlCmd?.() ? 'on' : 'off',
+        (v) => setSwapCtrlCmd?.(v === 'on'),
+      );
+    }
     const readings = el('dl', null, 'readings');
     function reading(label) {
       const value = el('dd', 'Waiting for media…');

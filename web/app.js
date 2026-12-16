@@ -80,6 +80,18 @@ function startViewer() {
     displaySwitcher?.refresh();
   };
   const getPrefs = () => prefs;
+  let swapCtrlCmd = false;
+  try {
+    swapCtrlCmd = localStorage.getItem('tailremote.swapCtrlCmd') === '1';
+  } catch {}
+  const getSwapCtrlCmd = () => swapCtrlCmd;
+  const setSwapCtrlCmd = (enabled) => {
+    swapCtrlCmd = Boolean(enabled);
+    try {
+      localStorage.setItem('tailremote.swapCtrlCmd', swapCtrlCmd ? '1' : '0');
+    } catch {}
+    input?.releaseAll?.();
+  };
   const getCurrent = () => session?.current;
   const beginSelection = () => ++selectionGeneration;
   const getSelectionGeneration = () => selectionGeneration;
@@ -579,6 +591,7 @@ function startViewer() {
     softKeyboard: $('softKeyboard'),
     mode: () => prefs?.touch || 'trackpad',
     getHost,
+    getSwapCtrlCmd,
     send: (data) => getCurrent()?.sendInput(data) ?? false,
     cancelPending: () => getCurrent()?.sendInput.cancelPending?.(),
     onBeforePaste: transfer.syncClipboardBeforePaste,
@@ -599,6 +612,8 @@ function startViewer() {
     getDisplay,
     setDisplay,
     getPrefs,
+    getSwapCtrlCmd,
+    setSwapCtrlCmd,
     getCurrent,
     save,
     streamMode,

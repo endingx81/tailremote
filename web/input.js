@@ -15,10 +15,25 @@ const modifierBits = {
   MetaRight: 8,
 };
 const buttonBits = [1, 4, 2, 8, 16];
+const swapCodes = {
+  ControlLeft: 'MetaLeft',
+  ControlRight: 'MetaRight',
+  MetaLeft: 'ControlLeft',
+  MetaRight: 'ControlRight',
+};
 const isMetaCode = (code) => code === 'MetaLeft' || code === 'MetaRight';
+const swapModBits = (flags) => (flags & ~10) | ((flags & 2) << 2) | ((flags & 8) >> 2);
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
+export function canSwapCtrlCmd(hostPlatform, touchViewer = false) {
+  if (touchViewer || !hostPlatform) return false;
+  const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
+  const plat = typeof navigator !== 'undefined' ? (navigator.platform || ua) : '';
+  if (/iPhone|iPad|iPod|Android/i.test(ua)) return false;
+  return /Mac/i.test(plat) ? (hostPlatform === 'windows' || hostPlatform === 'linux') : hostPlatform === 'macos';
+}
+
+export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, getSwapCtrlCmd, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
   const rawTransmit = send;
   let wireButtons = 0;
   function transmit(event) {
@@ -181,9 +196,12 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   const held = new Set();
   const wireHeld = new Set();
   const resolvedCodes = new Map();
+  const physicalToWire = new Map();
   const metaChordKeys = new Set();
   const pendingModReleases = new Map();
   const { latched } = state;
+  const swapEnabled = () => Boolean(getSwapCtrlCmd?.() && canSwapCtrlCmd(getHost?.()?.platform, touchViewer));
+  const mapWireCode = (code) => (swapEnabled() ? (swapCodes[code] || code) : code);
   const hasPhysicalMeta = () => held.has('MetaLeft') || held.has('MetaRight');
   const hasPhysicalControl = () =>
     held.has('ControlLeft') || held.has('ControlRight') ||
@@ -234,17 +252,18 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       (event?.altKey ? 4 : 0) |
       (event?.metaKey ? 8 : 0) |
       (event?.getModifierState?.('CapsLock') ? 16 : 0);
+    if (swapEnabled()) flags = swapModBits(flags);
     for (const code of latched) flags |= modifierBits[code];
     return flags;
   }
   function eventModifiers(event) {
-    return (
+    const flags =
       (event?.shiftKey ? 1 : 0) |
       (event?.ctrlKey ? 2 : 0) |
       (event?.altKey ? 4 : 0) |
       (event?.metaKey ? 8 : 0) |
-      (event?.getModifierState?.('CapsLock') ? 16 : 0)
-    );
+      (event?.getModifierState?.('CapsLock') ? 16 : 0);
+    return swapEnabled() ? swapModBits(flags) : flags;
   }
   function key(action, code, flags = 0, repeat = false) {
     queuedMove = null;
@@ -486,7 +505,11 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       if (!code) return;
       if (prev && prev !== code) {
         resolvedCodes.delete(raw);
-        if (held.delete(prev)) key('up', prev, eventModifiers(event), false);
+        if (held.delete(prev)) {
+          const prevWire = physicalToWire.get(prev) || prev;
+          physicalToWire.delete(prev);
+          key('up', prevWire, eventModifiers(event), false);
+        }
       }
       if (code !== raw && !(event.repeat && prev)) {
         resolvedCodes.set(raw, { code, keyCode: event.keyCode || 0, location: event.location || 0 });
@@ -501,15 +524,15 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       }
       if (!code) return;
     }
+    const mods = eventModifiers(event);
     if (down && getHost?.()?.platform === 'windows' &&
-        event.ctrlKey && event.altKey && !event.metaKey &&
+        (mods & 2) && (mods & 4) && !(mods & 8) &&
         (code === 'End' || code === 'Delete')) {
       event.preventDefault();
       if (!event.repeat) sendSas();
       return;
     }
     const isMod = Boolean(modifierBits[code]);
-    const mods = eventModifiers(event);
     if (down && isAppleClient) {
       if (!isMod && !event.repeat && metaChordKeys.size) flushMetaChordKeys(mods);
       if (!isMod && !held.has(code) && (event.metaKey || hasPhysicalMeta())) {
@@ -561,10 +584,15 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       enqueue(() => onRemoteClipboardAction());
     }
     event.preventDefault();
+    let wireCode;
     if (down) {
       held.add(code);
+      wireCode = mapWireCode(code);
+      if (wireCode !== code) physicalToWire.set(code, wireCode);
     } else {
       held.delete(code);
+      wireCode = physicalToWire.get(code) || code;
+      physicalToWire.delete(code);
       if (metaChordKeys.size) {
         if (isMetaCode(code)) {
           if (!hasPhysicalMeta()) flushMetaChordKeys(mods);
@@ -574,7 +602,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       }
       if (latched.delete(code)) onModifiersChange?.();
     }
-    key(down ? 'down' : 'up', code, mods, event.repeat);
+    key(down ? 'down' : 'up', wireCode, mods, event.repeat);
   }
   const isUnclaimedFocus = (node) =>
     !node || node === window || node === document ||
@@ -655,6 +683,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     held.clear();
     wireHeld.clear();
     resolvedCodes.clear();
+    physicalToWire.clear();
     metaChordKeys.clear();
     latched.clear();
     pendingModReleases.clear();

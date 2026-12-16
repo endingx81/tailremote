@@ -88,6 +88,7 @@
   "sas.requiresUnlock": "Activez le déverrouillage à distance dans l’app Windows TailRemote pour envoyer Ctrl+Alt+Suppr.",
   "panel.advanced": "Avancé et diagnostics",
   "panel.codec": "Codec",
+  "panel.swapCtrlCmd": "Inverser Ctrl / Cmd",
   "panel.automatic": "Automatique",
   "panel.automaticCodec": "Automatique ({codec})",
   "panel.relayFixAction": "Copier le prompt de diagnostic IA",

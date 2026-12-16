@@ -1,4 +1,4 @@
-export const I18N_VERSION = '71447acfe6fd';
+export const I18N_VERSION = '41769638e8a8';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -108,6 +108,7 @@ const EN_DICT = {
   "sas.requiresUnlock": "Enable Remote Unlock in the Windows TailRemote app to send Ctrl+Alt+Del.",
   "panel.advanced": "Advanced & diagnostics",
   "panel.codec": "Codec",
+  "panel.swapCtrlCmd": "Swap Ctrl / Cmd",
   "panel.automatic": "Automatic",
   "panel.automaticCodec": "Automatic ({codec})",
   "panel.relayFixAction": "Copy AI fix prompt",

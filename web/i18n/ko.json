@@ -88,6 +88,7 @@
   "sas.requiresUnlock": "Ctrl+Alt+Del을 보내려면 Windows TailRemote 앱에서 원격 잠금 해제를 활성화하세요.",
   "panel.advanced": "고급 및 진단",
   "panel.codec": "코덱",
+  "panel.swapCtrlCmd": "Ctrl / Cmd 바꾸기",
   "panel.automatic": "자동",
   "panel.automaticCodec": "자동 ({codec})",
   "panel.relayFixAction": "AI 진단 프롬프트 복사",

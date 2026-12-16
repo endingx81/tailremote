@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inputSender } from '../web/input.js';
+import { canSwapCtrlCmd, inputSender } from '../web/input.js';
 import { trackpadGain } from '../web/input-touch.js';
 import { installMobileUI } from '../web/mobile-ui.js';
-import { createInputHarness as createStageHarness } from './input-harness.mjs';
+import { APPLE_NAV, createInputHarness as createStageHarness } from './input-harness.mjs';
 
 test('hardwareKey forwards Chromium dead keys (keyCode 229, key === "Dead")', () => {
   const { sent, dispatchKey } = createStageHarness();
@@ -758,4 +758,42 @@ test('installInput paste timeout resets on keepAlive progress and completes long
   dispatchKey('keydown', { code: 'KeyV', ctrlKey: true });
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(sent.some((e) => e.action === 'down' && e.code === 'KeyV'), true);
+});
+
+test('swapCtrlCmd swaps Control and Meta on cross-OS desktop only, keeps Alt and paste sync', async () => {
+  const winNav = { platform: 'Win32', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' };
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    Object.defineProperty(globalThis, 'navigator', { value: APPLE_NAV, configurable: true });
+    assert.deepEqual(['windows', 'linux', 'macos'].map((p) => canSwapCtrlCmd(p, false)), [true, true, false]);
+    assert.equal(canSwapCtrlCmd('windows', true), false);
+    Object.defineProperty(globalThis, 'navigator', { value: winNav, configurable: true });
+    assert.deepEqual(['macos', 'windows', 'linux'].map((p) => canSwapCtrlCmd(p, false)), [true, false, false]);
+    let pastes = 0;
+    const onBeforePaste = async (ready) => { await ready; pastes++; return true; };
+    const macToWin = createStageHarness({ nav: APPLE_NAV, getHost: () => ({ platform: 'windows' }), getSwapCtrlCmd: () => true, onBeforePaste });
+    macToWin.dispatchStage('mousedown', { button: 0, metaKey: true });
+    macToWin.dispatchStage('wheel', { deltaX: 0, deltaY: 12, deltaMode: 0, metaKey: true });
+    for (const [t, p] of [
+      ['keydown', { code: 'ControlRight', ctrlKey: true }], ['keyup', { code: 'ControlRight' }],
+      ['keydown', { code: 'AltLeft', altKey: true }], ['keyup', { code: 'AltLeft' }],
+      ['keydown', { code: 'MetaLeft', metaKey: true }], ['keydown', { code: 'KeyV', metaKey: true }],
+    ]) macToWin.dispatchKey(t, p);
+    macToWin.dispatchPaste();
+    await new Promise((r) => setTimeout(r, 20));
+    macToWin.dispatchKey('keyup', { code: 'MetaLeft' });
+    assert.deepEqual(macToWin.sent.filter((e) => e.type === 'key').map((e) => [e.action, e.code, e.modifiers]), [
+      ['down', 'MetaRight', 8], ['up', 'MetaRight', 0], ['down', 'AltLeft', 4], ['up', 'AltLeft', 0],
+      ['down', 'ControlLeft', 2], ['down', 'KeyV', 2], ['up', 'KeyV', 2], ['up', 'ControlLeft', 0],
+    ]);
+    assert.equal(macToWin.sent.find((e) => e.type === 'pointer' && e.action === 'down').modifiers, 2);
+    const wheel = macToWin.sent.find((e) => e.type === 'wheel');
+    assert.deepEqual([wheel.dx, wheel.dy, wheel.modifiers], [0, 12, 2]);
+    const winToMac = createStageHarness({ nav: winNav, getHost: () => ({ platform: 'macos' }), getSwapCtrlCmd: () => true, onBeforePaste });
+    for (const code of ['ControlLeft', 'KeyV']) winToMac.dispatchKey('keydown', { code, ctrlKey: true });
+    winToMac.dispatchPaste();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(pastes, 2);
+    assert.deepEqual(winToMac.sent.filter((e) => e.type === 'key').map((e) => [e.action, e.code, e.modifiers]), [['down', 'MetaLeft', 8], ['down', 'KeyV', 8]]);
+  } finally { if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav); else delete globalThis.navigator; }
 });

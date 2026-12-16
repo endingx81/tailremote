@@ -88,6 +88,7 @@
   "sas.requiresUnlock": "Activa el desbloqueo remoto en la app de TailRemote para Windows para enviar Ctrl+Alt+Supr.",
   "panel.advanced": "Avanzado y diagnóstico",
   "panel.codec": "Códec",
+  "panel.swapCtrlCmd": "Intercambiar Ctrl / Cmd",
   "panel.automatic": "Automático",
   "panel.automaticCodec": "Automático ({codec})",
   "panel.relayFixAction": "Copiar prompt de diagnóstico IA",
