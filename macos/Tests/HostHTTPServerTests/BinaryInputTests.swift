@@ -758,4 +758,22 @@ final class BinaryInputTests: XCTestCase {
         XCTAssertEqual(posted[1].location.y, bounds.maxY - 1, accuracy: 0.01)
         XCTAssertEqual(posted[1].getIntegerValueField(.mouseEventDeltaY), 4)
     }
+
+    @MainActor
+    func testContextMenuAndIntlHashKeyCodeMapping() {
+        var posted: [CGEvent] = []
+        let session = PlatformInputSession(bounds: CGRect(x: 0, y: 0, width: 1001, height: 1001)) {
+            posted.append($0)
+        }
+        for (code, expected) in [("ContextMenu", Int64(0x6E)), ("IntlHash", Int64(0x2A)), ("Backslash", Int64(0x2A))] {
+            posted.removeAll()
+            session.handleDirect(Self.makeKeyFrame(down: true, code: code))
+            session.handleDirect(Self.makeKeyFrame(down: false, code: code))
+            XCTAssertEqual(posted.count, 2)
+            XCTAssertEqual(posted[0].type, .keyDown)
+            XCTAssertEqual(posted[1].type, .keyUp)
+            XCTAssertEqual(posted[0].getIntegerValueField(.keyboardEventKeycode), expected)
+            XCTAssertEqual(posted[1].getIntegerValueField(.keyboardEventKeycode), expected)
+        }
+    }
 }
