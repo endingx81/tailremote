@@ -122,10 +122,30 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         if (!offer["displayID"].isString()) return replyError(res, "Missing displayID", 400);
         const auto displayID = offer.str("displayID");
         const bool showCursor = offer.boolean("showCursor", false);
+        std::string clientId;
+        if (offer["clientId"].isString()) {
+            clientId = offer.str("clientId");
+            const auto first = clientId.find_first_not_of(" \t\r\n");
+            if (first == std::string::npos) {
+                clientId.clear();
+            } else {
+                const auto last = clientId.find_last_not_of(" \t\r\n");
+                clientId = clientId.substr(first, last - first + 1);
+                if (clientId.size() > 64) clientId.resize(64);
+            }
+        }
+        auto survivingSessions = [&]() -> size_t {
+            if (clientId.empty()) return sessions.size();
+            size_t count = 0;
+            for (const auto& [sid, active] : sessions) {
+                if (active.clientId == clientId) ++count;
+            }
+            return count;
+        };
         Display targetDisplay{};
         {
             std::lock_guard lock(mutex);
-            if (sessions.size() >= 8) return replyError(res, "Host session limit reached", 429);
+            if (survivingSessions() >= 8) return replyError(res, "Host session limit reached", 429);
             if (isDirect) {
                 if (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token)) {
                     return replyError(res, "Authentication required.", 401);
@@ -154,14 +174,14 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         const char* rejectMsg = nullptr;
         {
             std::lock_guard lock(mutex);
-            if (sessions.size() >= 8) {
+            if (survivingSessions() >= 8) {
                 rejectStatus = 429;
                 rejectMsg = "Host session limit reached";
             } else if (isDirect && (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token))) {
                 rejectStatus = 401;
                 rejectMsg = "Authentication required.";
             } else {
-                sessions.emplace(key, Active{owner, ip, isDirect, session});
+                sessions.emplace(key, Active{owner, ip, clientId, isDirect, session});
                 idleSince.reset();
             }
         }
@@ -212,13 +232,31 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                              codec, preferred, isDirect, hevcLevel, maxWidth, maxHeight)) {
             return failOffer(ansErr.empty() ? "Session offer failed" : ansErr);
         }
-        if (isDirect) {
+        std::vector<std::shared_ptr<Session>> displaced;
+        {
             std::lock_guard lock(mutex);
-            if (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token) ||
-                sessions.find(key) == sessions.end()) {
+            if (isDirect && (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token))) {
                 sessions.erase(key);
                 return replyError(res, "Authentication required.", 401);
             }
+            if (sessions.find(key) == sessions.end()) {
+                return replyError(res, isDirect ? "Authentication required." : "Session closed", isDirect ? 401 : 404);
+            }
+            if (!clientId.empty()) {
+                for (auto it = sessions.begin(); it != sessions.end(); ) {
+                    if (it->first != key && it->second.clientId != clientId) {
+                        displaced.push_back(std::move(it->second.session));
+                        it = sessions.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
+            }
+        }
+        if (!displaced.empty()) {
+            const std::string msg = "session-replaced";
+            for (const auto& s : displaced) s->sendMessage(msg);
+            displaced.clear();
         }
         auto doc = MutJsonDoc::object();
         doc.root().set("sessionID", key)

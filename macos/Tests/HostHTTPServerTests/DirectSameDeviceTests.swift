@@ -301,4 +301,112 @@ final class DirectSameDeviceTests: XCTestCase {
         let sessionCount = await MainActor.run { host.media.sessionCount }
         XCTAssertEqual(sessionCount, 0)
     }
+
+    @MainActor
+    func testSameDeviceCoexistenceAndCrossDeviceTakeover() async throws {
+        let host = HostController()
+        let token = "A3K9M7"
+        host.directConfig = DirectNetworkConfig(enabled: true, port: 7444, token: token)
+        defer { host.media.endDirectViewers() }
+
+        guard let displayID = host.displays.list().first?["id"] as? String else {
+            throw XCTSkip("No display available for offer test")
+        }
+        let sampleSDP = [
+            "v=0",
+            "o=- 123456789 2 IN IP4 127.0.0.1",
+            "s=-",
+            "t=0 0",
+            "a=group:BUNDLE 0 1",
+            "m=video 9 UDP/TLS/RTP/SAVPF 102",
+            "c=IN IP4 0.0.0.0",
+            "a=rtcp:9 IN IP4 0.0.0.0",
+            "a=candidate:1 1 udp 2122260223 127.0.0.1 54321 typ host generation 0",
+            "a=ice-ufrag:remufrag",
+            "a=ice-pwd:remotepassword1234567890",
+            "a=fingerprint:sha-256 11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00",
+            "a=setup:actpass",
+            "a=mid:0",
+            "a=recvonly",
+            "a=rtcp-mux",
+            "a=rtpmap:102 H264/90000",
+            "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+            "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+            "c=IN IP4 0.0.0.0",
+            "a=mid:1",
+            "a=sctp-port:5000",
+            ""
+        ].joined(separator: "\r\n")
+
+        func sendOffer(clientIP: String, clientId: String?, sdp: String = sampleSDP) async throws -> HostResponse {
+            var payload: [String: Any] = [
+                "sdp": sdp,
+                "displayID": displayID,
+                "fps": 60,
+                "audio": false,
+                "showCursor": false
+            ]
+            if let clientId { payload["clientId"] = clientId }
+            let body = try JSONSerialization.data(withJSONObject: payload)
+            return await host.handle(HostRequest(
+                method: "POST", path: "/api/offer", body: body,
+                local: false, direct: true, directToken: token,
+                clientIP: clientIP, hostHeader: "192.168.1.10:7444"
+            ))
+        }
+
+        func statsStatus(_ sessionID: String, clientIP: String) async -> Int {
+            let resp = await host.handle(HostRequest(
+                method: "GET", path: "/api/sessions/\(sessionID)/stats", body: Data(),
+                local: false, direct: true, directToken: token,
+                clientIP: clientIP, hostHeader: "192.168.1.10:7444"
+            ))
+            return resp.status
+        }
+
+        let a1Resp = try await sendOffer(clientIP: "203.0.113.5", clientId: "device-a-11111111")
+        XCTAssertEqual(a1Resp.status, 200)
+        let a1ID = try XCTUnwrap(try parseJSON(a1Resp.body)["sessionID"] as? String)
+
+        let a2Resp = try await sendOffer(clientIP: "203.0.113.5", clientId: "device-a-11111111")
+        XCTAssertEqual(a2Resp.status, 200)
+        let a2ID = try XCTUnwrap(try parseJSON(a2Resp.body)["sessionID"] as? String)
+        XCTAssertNotEqual(a1ID, a2ID)
+        XCTAssertEqual(host.media.sessionCount, 2)
+        let a1Alive = await statsStatus(a1ID, clientIP: "203.0.113.5")
+        let a2Alive = await statsStatus(a2ID, clientIP: "203.0.113.5")
+        XCTAssertEqual(a1Alive, 200)
+        XCTAssertEqual(a2Alive, 200)
+
+        let badB = try await sendOffer(clientIP: "203.0.113.9", clientId: "device-b-22222222", sdp: "invalid-sdp")
+        XCTAssertNotEqual(badB.status, 200)
+        XCTAssertEqual(host.media.sessionCount, 2)
+
+        let bResp = try await sendOffer(clientIP: "203.0.113.9", clientId: "device-b-22222222")
+        XCTAssertEqual(bResp.status, 200)
+        let bID = try XCTUnwrap(try parseJSON(bResp.body)["sessionID"] as? String)
+        XCTAssertEqual(host.media.sessionCount, 1)
+        let a1After = await statsStatus(a1ID, clientIP: "203.0.113.5")
+        let a2After = await statsStatus(a2ID, clientIP: "203.0.113.5")
+        let bAlive = await statsStatus(bID, clientIP: "203.0.113.9")
+        XCTAssertEqual(a1After, 404)
+        XCTAssertEqual(a2After, 404)
+        XCTAssertEqual(bAlive, 200)
+
+        let legacyResp = try await sendOffer(clientIP: "203.0.113.12", clientId: nil)
+        XCTAssertEqual(legacyResp.status, 200)
+        let legacyID = try XCTUnwrap(try parseJSON(legacyResp.body)["sessionID"] as? String)
+        XCTAssertEqual(host.media.sessionCount, 2)
+
+        let cResp = try await sendOffer(clientIP: "203.0.113.15", clientId: "device-c-33333333")
+        XCTAssertEqual(cResp.status, 200)
+        let cID = try XCTUnwrap(try parseJSON(cResp.body)["sessionID"] as? String)
+        XCTAssertEqual(host.media.sessionCount, 1)
+        let bAfter = await statsStatus(bID, clientIP: "203.0.113.9")
+        let legacyAfter = await statsStatus(legacyID, clientIP: "203.0.113.12")
+        let cAlive = await statsStatus(cID, clientIP: "203.0.113.15")
+        XCTAssertEqual(bAfter, 404)
+        XCTAssertEqual(legacyAfter, 404)
+        XCTAssertEqual(cAlive, 200)
+    }
 }

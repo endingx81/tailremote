@@ -339,6 +339,7 @@ final class HostController {
         let maxCaptureSize: (width: Int, height: Int)?
         let trace: Bool
         let switchDirection: Bool
+        let clientID: String?
     }
 
     @inline(never)
@@ -373,11 +374,14 @@ final class HostController {
             }
         let trace = try JSONObject.optBool(o, "trace") == true
         let switchDirection = (try JSONObject.optBool(o, "switchDirection") == true) && !req.direct
+        let rawClientID = try JSONObject.optString(o, "clientId")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clientID: String? = rawClientID.flatMap { $0.isEmpty ? nil : String($0.prefix(64)) }
         return ParsedOffer(
             sdp: sdp, display: display, fps: fps, audio: audio,
             maxBitrateMbps: maxBitrateMbps, showCursor: showCursor,
             codec: codec, preferredCodec: preferredCodec, hevcLevel: hevcLevel,
-            maxCaptureSize: maxCaptureSize, trace: trace, switchDirection: switchDirection
+            maxCaptureSize: maxCaptureSize, trace: trace, switchDirection: switchDirection,
+            clientID: clientID
         )
     }
 
@@ -419,7 +423,7 @@ final class HostController {
                 codec: parsed.codec, preferredCodec: parsed.preferredCodec, hevcLevel: parsed.hevcLevel,
                 maxCaptureSize: parsed.maxCaptureSize, audio: parsed.audio,
                 hostIPs: hostIPs, viewer: viewer, direct: req.direct,
-                switchDirection: parsed.switchDirection, trace: parsed.trace
+                switchDirection: parsed.switchDirection, clientID: parsed.clientID, trace: parsed.trace
             )
             return ["sessionID": result.sessionID, "sdp": result.sdp]
         } catch {

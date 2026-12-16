@@ -201,7 +201,7 @@ final class MediaEngine {
     }
 
     func answer(sdp: String, displayID: CGDirectDisplayID, fps: Int, maxBitrateMbps: Int? = nil, showCursor: Bool = false, codec: String?,
-                preferredCodec: String? = nil, hevcLevel: Int? = nil, maxCaptureSize: (width: Int, height: Int)? = nil, audio: Bool, hostIPs: [String], viewer: TSAccess.Node?, direct: Bool = false, switchDirection: Bool, trace: Bool = false) async throws -> (sessionID: String, sdp: String) {
+                preferredCodec: String? = nil, hevcLevel: Int? = nil, maxCaptureSize: (width: Int, height: Int)? = nil, audio: Bool, hostIPs: [String], viewer: TSAccess.Node?, direct: Bool = false, switchDirection: Bool, clientID: String? = nil, trace: Bool = false) async throws -> (sessionID: String, sdp: String) {
         let id = UUID().uuidString
         let transport = try backend.makeSession()
         let capture = MediaCapture(transport: transport)
@@ -215,7 +215,8 @@ final class MediaEngine {
             capture: capture,
             displayID: displayID,
             viewer: viewer,
-            direct: direct
+            direct: direct,
+            clientID: clientID
         )
         session.didFinish = { [weak self] in Task { @MainActor in self?.close(sessionID: id) } }
         session.didCaptureStop = { [weak self] in self?.scheduleCaptureRestart() }
@@ -259,6 +260,9 @@ final class MediaEngine {
                 session.startPreparing(displayID: displayID, fps: fps, limits: limits, maxSize: maxCaptureSize, showCursor: showCursor)
             }
             guard sessions[id] != nil else { throw MediaError("Session closed.") }
+            if let clientID, !clientID.isEmpty {
+                closeOtherClients(keeping: clientID, excluding: id)
+            }
             return (id, result.sdp)
         } catch {
             close(sessionID: id)
@@ -350,6 +354,17 @@ final class MediaEngine {
         return result
     }
 
+    private func closeOtherClients(keeping clientID: String, excluding currentID: String) {
+        let displaced = sessions.compactMap { (sessionID, session) -> (String, ActiveSession)? in
+            guard sessionID != currentID, session.clientID != clientID else { return nil }
+            return (sessionID, session)
+        }
+        for (sessionID, session) in displaced {
+            session.sendMessage("session-replaced")
+            close(sessionID: sessionID)
+        }
+    }
+
     func close(sessionID: String) {
         let removed = sessions.removeValue(forKey: sessionID)
         removed?.shutdown()
@@ -370,6 +385,7 @@ private final class ActiveSession {
     private(set) var displayID: CGDirectDisplayID
     let viewer: TSAccess.Node?
     let direct: Bool
+    let clientID: String?
     private let controls: PlatformInputSession
 
     var didFinish: (() -> Void)?
@@ -385,12 +401,13 @@ private final class ActiveSession {
     private var cursorTask: Task<Void, Never>?
     private var lastCursorShape: String = "default"
 
-    init(transport: TailRTCSession, capture: MediaCapture, displayID: CGDirectDisplayID, viewer: TSAccess.Node?, direct: Bool) {
+    init(transport: TailRTCSession, capture: MediaCapture, displayID: CGDirectDisplayID, viewer: TSAccess.Node?, direct: Bool, clientID: String? = nil) {
         self.transport = transport
         self.capture = capture
         self.displayID = displayID
         self.viewer = viewer
         self.direct = direct
+        self.clientID = clientID
         self.controls = PlatformInputSession(display: displayID)
     }
 

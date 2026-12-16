@@ -27,7 +27,9 @@ typedef struct {
     bool active;
     uint64_t id;
     char owner[64];
+    char client_id[65];
     bool invalidated;
+    bool replaced;
 } pending_offer_t;
 
 typedef struct {
@@ -40,6 +42,7 @@ typedef struct tr_session {
     bool in_use;
     char id[40];
     char owner[64];
+    char client_id[65];
     char display_id[64];
     char host_ip[64];
     bool direct;
