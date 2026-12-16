@@ -75,6 +75,9 @@ private:
     ComPtr<ID3D11DeviceContext> captureContext_;
     ComPtr<ID3D11Texture2D> staging_;
     ComPtr<ID3D11Texture2D> uploadStaging_;
+    ComPtr<IMFSample> outSample_;
+    ComPtr<IMFMediaBuffer> outBuffer_;
+    DWORD outBufferCap_ = 0;
     struct PoolToken final : IUnknown {
         std::atomic<ULONG> refs{1};
         bool inUse() const { return refs.load(std::memory_order_acquire) > 1; }

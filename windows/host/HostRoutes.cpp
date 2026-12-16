@@ -163,16 +163,24 @@ void writeUpdateStatus(MutJsonVal out, const updater::RemoteSnapshot& s) {
     }
 }
 
-void registerCommonRoutes(http::Server& srv, bool isDirect, const bool& test,
-                          const bool& physicalModes, const std::wstring& web,
-                          const std::function<bool(const Req&)>& local,
-                          const std::function<std::vector<Display>()>& available,
-                          std::mutex& mutex, Tailnet& net, Rtc& rtc, Transfer& transfer,
-                          updater::RemoteManager& updaterMgr,
-                          SessionMap& sessions, DirectConfig& directCfg,
-                          std::string& directError, std::string& lastSessionError,
-                          uint64_t& lastSessionErrorAtMs, bool& restorePending,
-                          std::optional<std::chrono::steady_clock::time_point>& idleSince) {
+void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
+    auto& test = state.test;
+    auto& physicalModes = state.physicalModes;
+    auto& web = state.web;
+    auto& local = state.local;
+    auto& available = state.available;
+    auto& mutex = state.mutex;
+    auto& net = state.net;
+    auto& rtc = state.rtc;
+    auto& transfer = state.transfer;
+    auto& updaterMgr = state.updaterMgr;
+    auto& sessions = state.sessions;
+    auto& directCfg = state.directCfg;
+    auto& directError = state.directError;
+    auto& lastSessionError = state.lastSessionError;
+    auto& lastSessionErrorAtMs = state.lastSessionErrorAtMs;
+    auto& restorePending = state.restorePending;
+    auto& idleSince = state.idleSince;
     auto ownerOf = [isDirect](const Req& r) { return isDirect ? directPeerIP(r) : peerIP(r); };
     auto writeLanList = [](MutJsonVal arr, const std::vector<LanInterface>& lans) {
         for (const auto& iface : lans) {
@@ -627,8 +635,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, const bool& test,
     });
     srv.Get("/api/displays/{id}/modes",displayModeRoute);
     srv.Post("/api/displays/{id}/mode",displayModeRoute);
-    registerSessionRoutes(srv, isDirect, test, local, available, mutex, net, rtc, transfer,
-                          sessions, directCfg, lastSessionError, lastSessionErrorAtMs, idleSince);
+    registerSessionRoutes(srv, isDirect, state);
     srv.Get("/icon-180.png", [web](const Req&, Res& res){
         if (res.file(fs::join(web, L"icon-180.png"), "image/png")) return;
         auto png = cachedAppleTouchIconPng();

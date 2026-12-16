@@ -172,6 +172,7 @@ add_executable(TailRemote WIN32
   installer/InstallerPayload.cpp
   installer/InstallerWorker.cpp
   installer/LzmaBcj.c
+  installer/TarUnpack.c
 )
 tv_add_version_rc(TailRemote "TailRemote" "TailRemote" "TailRemote.exe")
 target_include_directories(TailRemote PRIVATE host panel installer ../shared)
@@ -190,7 +191,7 @@ add_custom_target(sync_web ALL
   COMMAND ${CMAKE_COMMAND} -E copy_directory
     "${CMAKE_CURRENT_SOURCE_DIR}/../web" "$<TARGET_FILE_DIR:TailRemote>/Web")
 
-add_executable(TailRemote.Setup WIN32 Packaging/Icon.rc installer/SetupBootstrap.c installer/LzmaBcj.c installer/app.manifest)
+add_executable(TailRemote.Setup WIN32 Packaging/Icon.rc installer/SetupBootstrap.c installer/LzmaBcj.c installer/TarUnpack.c installer/app.manifest)
 tv_add_version_rc(TailRemote.Setup "TailRemote Setup" "TailRemote.Setup" "TailRemote-Setup.exe")
 target_compile_options(TailRemote.Setup PRIVATE /O1 /GS- /utf-8)
 target_compile_definitions(TailRemote.Setup PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)

@@ -9,7 +9,7 @@
 #include "VirtualDisplay.h"
 #include "WinFs.h"
 #include <windows.h>
-#include <winhttp.h>
+#include "HttpClient.h"
 #include <objbase.h>
 #include <shellapi.h>
 #include <roapi.h>
@@ -44,15 +44,15 @@ struct TrayUpdateState {
 std::mutex trayUpdateMutex;
 TrayUpdateState trayUpdateState;
 
-INTERNET_PORT trayApiPort() {
-    static const INTERNET_PORT cached = []() -> INTERNET_PORT {
+uint16_t trayApiPort() {
+    static const uint16_t cached = []() -> uint16_t {
         wchar_t buf[16]{};
         DWORD n = GetEnvironmentVariableW(L"TAILREMOTE_PANEL_PORT", buf, ARRAYSIZE(buf));
         if (n > 0 && n < ARRAYSIZE(buf)) {
             wchar_t* end = nullptr;
             unsigned long v = wcstoul(buf, &end, 10);
             if (end && *end == L'\0' && v >= 1024 && v <= 65535) {
-                return static_cast<INTERNET_PORT>(v);
+                return static_cast<uint16_t>(v);
             }
         }
         return 17581;
@@ -61,42 +61,17 @@ INTERNET_PORT trayApiPort() {
 }
 
 bool fetchTrayUpdateState(TrayUpdateState& out) {
-    using HttpHandle = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
-    HttpHandle http(WinHttpOpen(L"TailRemote", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
-                    WinHttpCloseHandle);
-    if (!http) return false;
-    WinHttpSetTimeouts(http.get(), 500, 500, 500, 1000);
-    const INTERNET_PORT port = trayApiPort();
-    HttpHandle conn(WinHttpConnect(http.get(), L"127.0.0.1", port, 0), WinHttpCloseHandle);
-    if (!conn) return false;
-    HttpHandle req(WinHttpOpenRequest(conn.get(), L"GET", L"/api/status", nullptr,
-                                      WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0),
-                   WinHttpCloseHandle);
-    if (!req) return false;
-    DWORD redirects = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+    const uint16_t port = trayApiPort();
     const std::wstring headers = L"Origin: http://127.0.0.1:" + std::to_wstring(port) + L"\r\n";
-    if (!WinHttpSetOption(req.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirects, sizeof(redirects)) ||
-        !WinHttpSendRequest(req.get(), headers.c_str(), DWORD(-1), nullptr, 0, 0, 0) ||
-        !WinHttpReceiveResponse(req.get(), nullptr)) {
-        return false;
-    }
-    DWORD status = 0, sz = sizeof(status);
-    if (!WinHttpQueryHeaders(req.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                             nullptr, &status, &sz, nullptr) ||
-        status != 200) {
-        return false;
-    }
-    std::string body;
-    char buf[4096];
-    DWORD count = 0;
-    do {
-        if (quitting || !WinHttpReadData(req.get(), buf, sizeof(buf), &count) ||
-            body.size() + count > 256 * 1024) {
-            return false;
-        }
-        body.append(buf, count);
-    } while (count);
-    auto doc = tv::JsonDoc::parse(body);
+    tv::http::RequestOptions opts;
+    opts.method = L"GET";
+    opts.path = L"/api/status";
+    opts.headers = headers.c_str();
+    opts.maxBytes = 256 * 1024;
+    opts.shouldCancel = [] { return quitting.load(); };
+    auto resp = tv::http::requestDirect(L"127.0.0.1", port, opts, 500, 500, 500, 1000);
+    if (!resp.transportOk || resp.truncated || resp.status != 200) return false;
+    auto doc = tv::JsonDoc::parse(resp.body);
     if (!doc) return false;
     auto u = doc.root()["update"];
     if (!u.isObject()) return false;

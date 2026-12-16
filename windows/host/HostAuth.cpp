@@ -236,22 +236,21 @@ DirectAuthResult attemptDirectTokenAuth(std::mutex& mutex, const DirectConfig& d
 }
 } // namespace
 
-void registerTailnetAuth(http::Server& server, const bool& test, const int& port,
-                         const std::function<bool(const Req&)>& local, std::mutex& mutex, const Tailnet& net) {
-    server.set_pre_routing_handler([&](const Req& r, Res& res) {
-        bool hostLocal = local(r);
+void registerTailnetAuth(http::Server& server, HostState& state) {
+    server.set_pre_routing_handler([&state](const Req& r, Res& res) {
+        bool hostLocal = state.local(r);
         auto host = r.get_header_value("Host");
         bool allowed = hostLocal;
-        if (!allowed && !test && !r.has_header("Tailscale-Funnel-Request")) {
-            if (isLoopbackPeerSystemTailscaled(r.remote_port, port)) {
-                std::lock_guard lock(mutex);
-                if (host == net.authority && !host.empty()) {
+        if (!allowed && !state.test && !r.has_header("Tailscale-Funnel-Request")) {
+            if (isLoopbackPeerSystemTailscaled(r.remote_port, state.port)) {
+                std::lock_guard lock(state.mutex);
+                if (host == state.net.authority && !host.empty()) {
                     auto ip = peerIP(r);
                     if (!ip.empty()) {
-                        if (std::find(net.selfIps.begin(), net.selfIps.end(), ip) != net.selfIps.end()) {
+                        if (std::find(state.net.selfIps.begin(), state.net.selfIps.end(), ip) != state.net.selfIps.end()) {
                             allowed = true;
                         } else {
-                            for (const auto& p : net.peers)
+                            for (const auto& p : state.net.peers)
                                 if (std::find(p.ips.begin(), p.ips.end(), ip) != p.ips.end()) {allowed = true; break;}
                         }
                     }
@@ -270,8 +269,10 @@ void registerTailnetAuth(http::Server& server, const bool& test, const int& port
     });
 }
 
-void registerDirectAuth(http::Server& srv, std::mutex& mutex, const DirectConfig& directCfg,
-                        AuthFailures& authFailures) {
+void registerDirectAuth(http::Server& srv, HostState& state) {
+    auto& mutex = state.mutex;
+    auto& directCfg = state.directCfg;
+    auto& authFailures = state.authFailures;
     srv.set_pre_routing_handler([&](const Req& r, Res& res) {
         DirectConfig cfgCopy;
         {
@@ -446,13 +447,13 @@ void registerDirectAuth(http::Server& srv, std::mutex& mutex, const DirectConfig
     });
 }
 
-void expireAuthFailures(std::mutex& mutex, AuthFailures& authFailures) {
+void expireAuthFailures(HostState& state) {
     const auto now = Clock::now();
-    std::lock_guard lock(mutex);
-    std::erase_if(authFailures.global, [&](const auto& t) { return now - t >= std::chrono::seconds(60); });
-    for (auto it = authFailures.byPeer.begin(); it != authFailures.byPeer.end();) {
+    std::lock_guard lock(state.mutex);
+    std::erase_if(state.authFailures.global, [&](const auto& t) { return now - t >= std::chrono::seconds(60); });
+    for (auto it = state.authFailures.byPeer.begin(); it != state.authFailures.byPeer.end();) {
         std::erase_if(it->second, [&](const auto& t) { return now - t >= std::chrono::seconds(60); });
-        if (it->second.empty()) it = authFailures.byPeer.erase(it);
+        if (it->second.empty()) it = state.authFailures.byPeer.erase(it);
         else ++it;
     }
 }

@@ -33,38 +33,49 @@ using namespace host_detail;
 bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const char* testOutput,
            const HostTestOptions* options, std::string* errOut) {
     if (!test) options = nullptr;
-    const bool physicalModes = !test || testOutput;
-    int port = options ? options->port : (test ? 17582 : 17581);
-    std::string localHost = "127.0.0.1:" + std::to_string(port);
     auto web = options && !options->webDirOverride.empty() ? options->webDirOverride : fs::join(executableDirectory(), L"Web");
     if (!fs::exists(fs::join(web, L"index.html"))) {
         if (errOut) *errOut = "Missing Web assets";
         return false;
     }
+    HostState state(options ? options->transferDirectory : std::wstring{});
+    state.test = test;
+    state.physicalModes = !test || testOutput;
+    state.port = options ? options->port : (test ? 17582 : 17581);
+    state.localHost = "127.0.0.1:" + std::to_string(state.port);
+    state.web = std::move(web);
+    state.directCfg = test ? DirectConfig{} : loadDirectConfig();
+    if (!test && state.directCfg.enabled && state.directCfg.token.empty()) {
+        state.directCfg.token = generateDirectToken();
+        if (!state.directCfg.token.empty()) saveDirectConfig(state.directCfg);
+    }
+    state.restorePending = state.physicalModes;
+
     http::Server server;
     if (!server.wsaOk()) {
         if (errOut) *errOut = "Winsock initialization failed";
         return false;
     }
-    std::mutex mutex;
     std::mutex directServerMutex;
-    Tailnet net;
-    DirectConfig directCfg = test ? DirectConfig{} : loadDirectConfig();
-    if (!test && directCfg.enabled && directCfg.token.empty()) {
-        directCfg.token = generateDirectToken();
-        if (!directCfg.token.empty()) saveDirectConfig(directCfg);
-    }
-    std::string directError;
-    std::string lastSessionError;
-    uint64_t lastSessionErrorAtMs = 0;
     uint16_t boundDirectPort = 0;
     std::atomic_bool directBindPending{false};
     std::unique_ptr<http::Server> directServer;
     std::thread directThread;
-    AuthFailures authFailures;
-    Rtc rtc;
-    Transfer transfer(options ? options->transferDirectory : std::wstring{});
-    SessionMap sessions;
+
+    auto& mutex = state.mutex;
+    auto& net = state.net;
+    auto& directCfg = state.directCfg;
+    auto& directError = state.directError;
+    auto& lastSessionError = state.lastSessionError;
+    auto& lastSessionErrorAtMs = state.lastSessionErrorAtMs;
+    auto& authFailures = state.authFailures;
+    auto& rtc = state.rtc;
+    auto& transfer = state.transfer;
+    auto& updaterMgr = state.updaterMgr;
+    auto& sessions = state.sessions;
+    auto& restorePending = state.restorePending;
+    auto& idleSince = state.idleSince;
+
     auto refresh = [&] {
         bool wasConnected = false;
         {
@@ -98,7 +109,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         std::lock_guard lock(mutex);
         net = std::move(current);
     };
-    const std::function<std::vector<Display>()> available = [&] {
+    state.available = [test, fixtureWindow, testOutput] {
         auto outputs = displays();
         if (test && testOutput)
             std::erase_if(outputs,[&](const auto& d){return d.primary || d.id!=testOutput;});
@@ -120,15 +131,12 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     };
     auto restoreModes = [&] {
         bool complete=true;
-        for (auto& d : available()) if (!modes::restore(d)) complete=false;
+        for (auto& d : state.available()) if (!modes::restore(d)) complete=false;
         return complete;
     };
     using Clock = std::chrono::steady_clock;
-    std::optional<Clock::time_point> idleSince;
-    bool restorePending=physicalModes;
-    const std::function<bool(const Req&)> local = [&](const Req& r){ return r.get_header_value("Host") == localHost && !r.has_header("X-Forwarded-For"); };
-    registerTailnetAuth(server, test, port, local, mutex, net);
-    updater::RemoteManager updaterMgr;
+    state.local = [&state](const Req& r){ return r.get_header_value("Host") == state.localHost && !r.has_header("X-Forwarded-For"); };
+    registerTailnetAuth(server, state);
     updaterMgr.setOnStateChanged([&](const updater::RemoteSnapshot& snap) {
         if (quitting) return;
         auto msgDoc = MutJsonDoc::object();
@@ -143,12 +151,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         }
         for (const auto& s : targets) s->sendMessage(msg);
     });
-    auto registerCommonRoutes = [&](http::Server& srv, bool isDirect) {
-        host_detail::registerCommonRoutes(srv, isDirect, test, physicalModes, web, local, available,
-                                          mutex, net, rtc, transfer, updaterMgr, sessions, directCfg,
-                                          directError, lastSessionError, lastSessionErrorAtMs,
-                                          restorePending, idleSince);
-    };
 
     auto stopDirectServer = [&] {
         std::lock_guard dlock(directServerMutex);
@@ -192,8 +194,8 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             directError = err;
             return false;
         }
-        registerDirectAuth(*srv, mutex, directCfg, authFailures);
-        registerCommonRoutes(*srv, true);
+        registerDirectAuth(*srv, state);
+        registerCommonRoutes(*srv, true, state);
 
         if (!test && !options) ensureFirewallRules();
         if (!srv->bind_to_port(options ? "127.0.0.1" : "0.0.0.0", next.port)) {
@@ -245,9 +247,9 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         if (toJoin.joinable()) toJoin.join();
     };
 
-    registerCommonRoutes(server, false);
+    registerCommonRoutes(server, false, state);
     server.Get("/api/peers", [&](const Req& r, Res& res){
-        if (!local(r)) return replyError(res, "Local settings required", 403);
+        if (!state.local(r)) return replyError(res, "Local settings required", 403);
         if (!test) updaterMgr.checkIfStale(resolvedLanguage(), skippedUpdateVersion());
         std::vector<TailnetPeer> peers;
         bool online = false;
@@ -329,7 +331,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         writePeers(snapshot, complete);
     });
     server.Post("/api/settings", [&](const Req& r,Res& res){
-        if (!local(r) || test) return replyError(res, "Local settings required", 403);
+        if (!state.local(r) || test) return replyError(res, "Local settings required", 403);
         auto bodyDoc = parseBody(r.body);
         if (!bodyDoc) return replyError(res, "Invalid JSON body", 400);
         auto body = bodyDoc.root();
@@ -342,7 +344,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         reply(res, outDoc);
     });
     server.Post("/api/direct", [&](const Req& r, Res& res){
-        if (!local(r) || (test && !options)) return replyError(res, "Local access required.", 403);
+        if (!state.local(r) || (test && !options)) return replyError(res, "Local access required.", 403);
         auto bodyDoc = parseBody(r.body);
         if (!bodyDoc) return replyError(res, "Invalid JSON body", 400);
         auto body = bodyDoc.root();
@@ -392,13 +394,13 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         }
         // Release revoked Direct sessions after both locks.
     });
-    if (port == 0) port = server.bind_to_any_port("127.0.0.1");
-    else if (!server.bind_to_port("127.0.0.1", port)) port = -1;
-    if (port <= 0) {
+    if (state.port == 0) state.port = server.bind_to_any_port("127.0.0.1");
+    else if (!server.bind_to_port("127.0.0.1", state.port)) state.port = -1;
+    if (state.port <= 0) {
         if (errOut) *errOut = "TailRemote port is already in use";
         return false;
     }
-    localHost = "127.0.0.1:" + std::to_string(port);
+    state.localHost = "127.0.0.1:" + std::to_string(state.port);
     if (!test && directCfg.enabled) {
         std::lock_guard dlock(directServerMutex);
         if (!applyDirectConfigLocked(directCfg, false)) {
@@ -494,7 +496,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                     for (const auto& s : targets) s->sendMessage(*event);
                 }
             }
-            if (ticks % 100 == 0) expireAuthFailures(mutex, authFailures);
+            if (ticks % 100 == 0) expireAuthFailures(state);
             bool online = false;
             {
                 std::lock_guard lock(mutex);
@@ -505,14 +507,14 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         if (powerActive) SetThreadExecutionState(ES_CONTINUOUS);
         server.stop();
     });
-    if (options && options->listening) options->listening(port);
+    if (options && options->listening) options->listening(state.port);
     server.listen_after_bind();
     stopDirectServer();
     maintenance.request_stop();
     maintenance.join();
     joinProgDisc();
     sessions.clear();
-    if (physicalModes) restoreModes();
+    if (state.physicalModes) restoreModes();
     return true;
 }
 }

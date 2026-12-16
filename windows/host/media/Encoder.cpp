@@ -97,6 +97,9 @@ Encoder::~Encoder() {
         if (SUCCEEDED(mft_.As(&shutdown))) shutdown->Shutdown();
     }
     if (eventThread_.joinable()) eventThread_.join();
+    outBuffer_.Reset();
+    outSample_.Reset();
+    outBufferCap_ = 0;
     shutdown_.Reset();
     codecApi_.Reset();
     events_.Reset();

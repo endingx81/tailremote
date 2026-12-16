@@ -152,13 +152,32 @@ bool Encoder::drainOutput(std::string* err, bool* producedOut) {
         for (int attempt = 0; attempt < 2; ++attempt) {
             MFT_OUTPUT_DATA_BUFFER outBuf{};
             outBuf.dwStreamID = outStreamId_;
-            ComPtr<IMFSample> allocSample;
             if (!providesSamples_) {
-                if (!requireHr(MFCreateSample(&allocSample), "Create output sample", err)) return false;
-                ComPtr<IMFMediaBuffer> buf;
-                if (!requireHr(MFCreateMemoryBuffer(outBufferSize_, &buf), "Create output buffer", err)) return false;
-                if (!requireHr(allocSample->AddBuffer(buf.Get()), "Add output buffer", err)) return false;
-                outBuf.pSample = allocSample.Get();
+                if (!outSample_ || !outBuffer_ || outBufferCap_ < outBufferSize_) {
+                    outSample_.Reset();
+                    outBuffer_.Reset();
+                    outBufferCap_ = 0;
+                    ComPtr<IMFSample> newSample;
+                    if (!requireHr(MFCreateSample(&newSample), "Create output sample", err)) return false;
+                    ComPtr<IMFMediaBuffer> newBuf;
+                    if (!requireHr(MFCreateMemoryBuffer(outBufferSize_, &newBuf), "Create output buffer", err)) return false;
+                    if (!requireHr(newSample->AddBuffer(newBuf.Get()), "Add output buffer", err)) return false;
+                    outSample_ = std::move(newSample);
+                    outBuffer_ = std::move(newBuf);
+                    outBufferCap_ = outBufferSize_;
+                } else {
+                    outSample_->DeleteAllItems();
+                    outSample_->SetSampleFlags(0);
+                    outSample_->SetSampleTime(0);
+                    outSample_->SetSampleDuration(0);
+                    DWORD bufCount = 0;
+                    if (FAILED(outSample_->GetBufferCount(&bufCount)) || bufCount != 1) {
+                        outSample_->RemoveAllBuffers();
+                        if (!requireHr(outSample_->AddBuffer(outBuffer_.Get()), "Add output buffer", err)) return false;
+                    }
+                    outBuffer_->SetCurrentLength(0);
+                }
+                outBuf.pSample = outSample_.Get();
             }
             DWORD status = 0;
             HRESULT hr = mft_->ProcessOutput(0, 1, &outBuf, &status);
@@ -172,6 +191,11 @@ bool Encoder::drainOutput(std::string* err, bool* producedOut) {
                     if (SUCCEEDED(mft_->GetOutputStreamInfo(outStreamId_, &info))) {
                         providesSamples_ = (info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
                         outBufferSize_ = std::max<DWORD>(info.cbSize, 1024 * 1024);
+                        if (providesSamples_) {
+                            outBuffer_.Reset();
+                            outSample_.Reset();
+                            outBufferCap_ = 0;
+                        }
                     }
                 }
                 continue;
@@ -180,7 +204,7 @@ bool Encoder::drainOutput(std::string* err, bool* producedOut) {
             if (providesSamples_) {
                 sample.Attach(outBuf.pSample);
             } else {
-                sample = allocSample;
+                sample = outSample_;
             }
             break;
         }

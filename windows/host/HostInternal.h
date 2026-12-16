@@ -6,7 +6,12 @@
 #include "updater/Updater.h"
 #include "TailHTTP.h"
 #include "SmallContainers.h"
+#include <chrono>
+#include <cstdint>
 #include <functional>
+#include <mutex>
+#include <optional>
+#include <string>
 
 namespace tv::host_detail {
 using Req = http::Request;
@@ -21,6 +26,30 @@ struct AuthFailures {
         global.clear();
     }
 };
+struct HostState {
+    bool test = false;
+    bool physicalModes = false;
+    int port = 0;
+    std::string localHost;
+    std::wstring web;
+    std::mutex mutex;
+    Tailnet net;
+    DirectConfig directCfg;
+    std::string directError;
+    std::string lastSessionError;
+    uint64_t lastSessionErrorAtMs = 0;
+    AuthFailures authFailures;
+    Rtc rtc;
+    Transfer transfer;
+    updater::RemoteManager updaterMgr;
+    SessionMap sessions;
+    bool restorePending = false;
+    std::optional<std::chrono::steady_clock::time_point> idleSince;
+    std::function<bool(const Req&)> local;
+    std::function<std::vector<Display>()> available;
+
+    explicit HostState(std::wstring transferDir = {}) : transfer(std::move(transferDir)) {}
+};
 void reply(Res& res, const MutJsonDoc& body, int status = 200);
 void replyEmpty(Res& res, int status = 200);
 void replyError(Res& res, std::string_view msg, int status = 400);
@@ -29,26 +58,9 @@ JsonDoc parseBody(const std::string& text);
 std::string peerIP(const Req& req);
 std::string directPeerIP(const Req& req);
 bool isDirectCookieValid(const Req& req, const std::string& token);
-void registerTailnetAuth(http::Server& server, const bool& test, const int& port,
-                         const std::function<bool(const Req&)>& local, std::mutex& mutex, const Tailnet& net);
-void registerDirectAuth(http::Server& srv, std::mutex& mutex, const DirectConfig& directCfg,
-                        AuthFailures& authFailures);
-void expireAuthFailures(std::mutex& mutex, AuthFailures& authFailures);
-void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
-                           const std::function<bool(const Req&)>& local,
-                           const std::function<std::vector<Display>()>& available,
-                           std::mutex& mutex, Tailnet& net, Rtc& rtc, Transfer& transfer,
-                           SessionMap& sessions, DirectConfig& directCfg,
-                           std::string& lastSessionError, uint64_t& lastSessionErrorAtMs,
-                           std::optional<std::chrono::steady_clock::time_point>& idleSince);
-void registerCommonRoutes(http::Server& srv, bool isDirect, const bool& test,
-                          const bool& physicalModes, const std::wstring& web,
-                          const std::function<bool(const Req&)>& local,
-                          const std::function<std::vector<Display>()>& available,
-                          std::mutex& mutex, Tailnet& net, Rtc& rtc, Transfer& transfer,
-                          updater::RemoteManager& updaterMgr,
-                          SessionMap& sessions, DirectConfig& directCfg,
-                          std::string& directError, std::string& lastSessionError,
-                          uint64_t& lastSessionErrorAtMs, bool& restorePending,
-                          std::optional<std::chrono::steady_clock::time_point>& idleSince);
+void registerTailnetAuth(http::Server& server, HostState& state);
+void registerDirectAuth(http::Server& srv, HostState& state);
+void expireAuthFailures(HostState& state);
+void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state);
+void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state);
 } // namespace tv::host_detail

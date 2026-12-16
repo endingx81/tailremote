@@ -61,13 +61,19 @@ RECT resolveDisplayBounds(const std::string& displayId) {
 }
 } // namespace
 
-void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
-                           const std::function<bool(const Req&)>& local,
-                           const std::function<std::vector<Display>()>& available,
-                           std::mutex& mutex, Tailnet& net, Rtc& rtc, Transfer& transfer,
-                           SessionMap& sessions, DirectConfig& directCfg,
-                           std::string& lastSessionError, uint64_t& lastSessionErrorAtMs,
-                           std::optional<std::chrono::steady_clock::time_point>& idleSince) {
+void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
+    auto& test = state.test;
+    auto& local = state.local;
+    auto& available = state.available;
+    auto& mutex = state.mutex;
+    auto& net = state.net;
+    auto& rtc = state.rtc;
+    auto& transfer = state.transfer;
+    auto& sessions = state.sessions;
+    auto& directCfg = state.directCfg;
+    auto& lastSessionError = state.lastSessionError;
+    auto& lastSessionErrorAtMs = state.lastSessionErrorAtMs;
+    auto& idleSince = state.idleSince;
     auto ownerOf = [isDirect](const Req& r) { return isDirect ? directPeerIP(r) : peerIP(r); };
     auto control = [&, ownerOf](const Req& r, Res& res){
         std::vector<std::shared_ptr<Session>> kicked;
