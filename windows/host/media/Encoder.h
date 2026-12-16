@@ -2,15 +2,20 @@
 #include "Desktop.h"
 #include "EncoderSelection.h"
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 struct IMFTransform;
 struct IMFSample;
 struct IMFMediaEventGenerator;
+struct IMFShutdown;
 struct IMFDXGIDeviceManager;
 struct ICodecAPI;
 
@@ -22,6 +27,7 @@ struct EncodedPacket {
     size_t size = 0;
     int64_t pts = 0;
     bool key = false;
+    double encodeSeconds = 0.0;
 };
 
 class Encoder {
@@ -34,23 +40,29 @@ public:
               ID3D11Device* encodeDevice = nullptr, std::string* err = nullptr,
               H264Profile h264Profile = H264Profile::Baseline);
     using Packet = std::function<void(const EncodedPacket&)>;
-    bool encode(ID3D11Texture2D* texture, int64_t pts, bool key, const Packet& callback,
+    void setPacketCallback(Packet callback);
+    bool encode(ID3D11Texture2D* texture, int64_t pts, bool key,
                 std::string* err = nullptr, bool isStaticSettle = false);
-    bool encodeNv12(const uint8_t* nv12, int64_t pts, bool key, const Packet& callback,
+    bool encodeNv12(const uint8_t* nv12, int64_t pts, bool key,
                     std::string* err = nullptr, bool isStaticSettle = false);
+    bool waitPending(unsigned timeoutMs, std::string* err = nullptr);
+    bool drain(unsigned timeoutMs = 250, std::string* err = nullptr);
     void setBitrate(int bitrate);
     const std::string& friendlyName() const { return friendlyName_; }
 
 private:
     bool createPoolTexture(ComPtr<ID3D11Texture2D>& out, std::string* err);
     bool acquirePoolTexture(IMFSample* sample, ComPtr<ID3D11Texture2D>& out, std::string* err);
-    bool submitSample(IMFSample* sample, int64_t pts, bool key, const Packet& callback,
+    bool submitSample(IMFSample* sample, int64_t pts, bool key,
                       std::string* err, bool isStaticSettle);
-    bool drainOutput(const Packet& callback, std::string* err);
+    bool drainOutput(std::string* err, bool* producedOut = nullptr);
+    void eventLoop();
+    void recordAsyncError(HRESULT hr, const char* op);
     void applyBitrate(int bitrate);
 
     ComPtr<IMFTransform> mft_;
     ComPtr<IMFMediaEventGenerator> events_;
+    ComPtr<IMFShutdown> shutdown_;
     ComPtr<IMFDXGIDeviceManager> dxgiManager_;
     ComPtr<ICodecAPI> codecApi_;
     ComPtr<ID3D11Device> encodeDevice_;
@@ -86,6 +98,7 @@ private:
     struct PtsEntry {
         int64_t mfTime = 0;
         int64_t pts = 0;
+        std::chrono::steady_clock::time_point submitTime{};
         bool valid = false;
     };
     PtsEntry ptsRing_[64]{};
@@ -107,8 +120,20 @@ private:
     bool vbrRateControl_ = false;
     bool nvencVbr_ = false;
     bool providesSamples_ = false;
-    bool pendingNeedInput_ = false;
     bool mfStarted_ = false;
+
+    std::mutex mftMutex_;
+    std::mutex stateMutex_;
+    std::condition_variable stateCv_;
+    std::mutex callbackMutex_;
+    Packet packetCallback_;
+    std::thread eventThread_;
+    std::atomic_bool stopping_{false};
+    int inputCredits_ = 0;
+    int pendingOutputs_ = 0;
+    bool drainComplete_ = false;
+    bool hasAsyncError_ = false;
+    std::string asyncErrorMsg_;
 };
 
 std::vector<std::string> encoders(UINT vendor, VideoCodec codec = VideoCodec::H264);

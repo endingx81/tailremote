@@ -122,6 +122,14 @@ VideoPipeline::VideoPipeline(Display display,
                     softwareBridgeProbeIntervalMs(bridgeRecovery),
                     softwareBridgeSuppressedPid(bridgeRecovery));
             };
+            auto attachEncoderCallback = [&](Encoder& enc) {
+                enc.setPacketCallback([stats, &onPacket](const EncodedPacket& p) {
+                    if (onPacket) onPacket(p, static_cast<uint32_t>(p.pts));
+                    std::lock_guard lock(stats->mutex);
+                    stats->frames++;
+                    stats->seconds += p.encodeSeconds;
+                });
+            };
 
             while (!stop.stop_requested()) {
                 bool recreateRequested = false;
@@ -186,6 +194,7 @@ VideoPipeline::VideoPipeline(Display display,
                     openedFps = initFps;
                     appliedBitrate = initRate;
                     encoderForCpuInput = (desktop->texture() == nullptr);
+                    attachEncoderCallback(*encoder);
                     {
                         std::lock_guard lk(switchMutex_);
                         if (cancelledSeq_ >= pendingSeq) {
@@ -334,7 +343,6 @@ VideoPipeline::VideoPipeline(Display display,
                                 encoder.reset();
                                 failed.clear();
                             }
-                            auto encStart = std::chrono::steady_clock::now();
                             std::string encErr;
                             bool encOk = true;
                             if (!encoder) {
@@ -349,6 +357,7 @@ VideoPipeline::VideoPipeline(Display display,
                                     openedFps = fps;
                                     appliedBitrate = rate;
                                     encoderForCpuInput = (desktop->texture() == nullptr);
+                                    attachEncoderCallback(*encoder);
                                     key = true;
                                     std::lock_guard lock(stats->mutex);
                                     stats->backend = implementation;
@@ -381,16 +390,9 @@ VideoPipeline::VideoPipeline(Display display,
                                 }
                                 const uint32_t rtpTs90k = static_cast<uint32_t>((static_cast<uint64_t>(pacedTsUs) * 90ULL) / 1000ULL);
                                 const bool isStaticSettle = !changed && !key;
-                                auto onEncoded = [&](const EncodedPacket& p) {
-                                    if (onPacket) onPacket(p, static_cast<uint32_t>(p.pts));
-                                    std::lock_guard lock(stats->mutex);
-                                    stats->targetBitrate = appliedBitrate;
-                                    stats->frames++;
-                                    stats->seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - encStart).count();
-                                };
                                 encOk = desktop->texture()
-                                    ? encoder->encode(desktop->texture(), rtpTs90k, key, onEncoded, &encErr, isStaticSettle)
-                                    : encoder->encodeNv12(desktop->nv12Data(), rtpTs90k, key, onEncoded, &encErr, isStaticSettle);
+                                    ? encoder->encode(desktop->texture(), rtpTs90k, key, &encErr, isStaticSettle)
+                                    : encoder->encodeNv12(desktop->nv12Data(), rtpTs90k, key, &encErr, isStaticSettle);
                             }
 
                             if (encOk) {

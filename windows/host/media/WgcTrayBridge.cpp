@@ -172,6 +172,11 @@ bool serveCapture(HANDLE pipe, const StartRequest& request, Security& security, 
     desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
     ComPtr<ID3D11Texture2D> texture;
     if (FAILED(device->CreateTexture2D(&desc, nullptr, &texture))) return false;
+    D3D11_TEXTURE2D_DESC latestDesc = desc;
+    latestDesc.BindFlags = 0;
+    latestDesc.MiscFlags = 0;
+    ComPtr<ID3D11Texture2D> latest;
+    if (FAILED(device->CreateTexture2D(&latestDesc, nullptr, &latest))) return false;
     ComPtr<IDXGIResource1> resource;
     ComPtr<IDXGIKeyedMutex> mutex;
     if (FAILED(texture.As(&resource)) || FAILED(texture.As(&mutex))) return false;
@@ -192,8 +197,23 @@ bool serveCapture(HANDLE pipe, const StartRequest& request, Security& security, 
     if (!capture) return false;
     if (!send(pipe, reply)) return true;
 
+    auto tryPublish = [&](ID3D11Texture2D* src, DWORD waitMs, bool& failedOut) -> bool {
+        HRESULT acquired = mutex->AcquireSync(1, 0);
+        if (acquired == WAIT_TIMEOUT) acquired = mutex->AcquireSync(0, waitMs);
+        if (acquired == WAIT_TIMEOUT) return false;
+        if (acquired != S_OK) { failedOut = true; return false; }
+        context->CopyResource(texture.Get(), src);
+        context->Flush();
+        if (FAILED(mutex->ReleaseSync(1)) || !SetEvent(event.get())) {
+            failedOut = true;
+            return false;
+        }
+        return true;
+    };
+
     auto attachDeadline = GetTickCount64() + 1000;
     bool clientReady = false;
+    bool hasPending = false;
     while (!quitting) {
         DWORD cursor{};
         auto control = receive(pipe, cursor);
@@ -211,22 +231,25 @@ bool serveCapture(HANDLE pipe, const StartRequest& request, Security& security, 
         bool resized = false;
         bool failed = false;
         bool readErr = false;
-        capture->read(8, [&](ID3D11Texture2D* frame, auto size) {
+        capture->read(hasPending ? 1 : 8, [&](ID3D11Texture2D* frame, auto size) {
             D3D11_TEXTURE2D_DESC actual{};
             frame->GetDesc(&actual);
             resized = UINT(size.Width) != desc.Width || UINT(size.Height) != desc.Height ||
                 actual.Width != desc.Width || actual.Height != desc.Height ||
                 actual.Format != desc.Format;
             if (resized) return;
-            HRESULT acquired = mutex->AcquireSync(0, 50);
-            if (acquired == WAIT_TIMEOUT) return;
-            if (acquired != S_OK) { failed = true; return; }
-            context->CopyResource(texture.Get(), frame);
-            context->Flush();
-            if (FAILED(mutex->ReleaseSync(1)) || !SetEvent(event.get())) {
-                failed = true;
+            if (tryPublish(frame, 0, failed)) {
+                hasPending = false;
+            } else if (!failed) {
+                context->CopyResource(latest.Get(), frame);
+                hasPending = true;
             }
         }, &readErr);
+        if (!failed && !readErr && !resized && hasPending) {
+            if (tryPublish(latest.Get(), 1, failed)) {
+                hasPending = false;
+            }
+        }
         if (failed || readErr) return false;
         if (resized) {
             if (send(pipe, Reply{Status::Recreate})) SetEvent(event.get());
