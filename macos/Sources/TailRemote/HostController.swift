@@ -12,10 +12,14 @@ final class HostController {
         }
         return "desktop"
     }()
-    let displays = PlatformDisplays()
+    let displays: PlatformDisplays
     let transfer = PlatformTransfer()
     let dropProbe = DropTargetProbe()
     var nativeFileDrag = NativeFileDrag()
+
+    init(displays: PlatformDisplays? = nil) {
+        self.displays = displays ?? PlatformDisplays()
+    }
     lazy var pasteAtAction: @MainActor (_ normX: Double, _ normY: Double, _ displayID: CGDirectDisplayID) async -> Bool = { [weak self] normX, normY, displayID in
         guard let self else { return false }
         return await self.dropProbe.pasteAt(normX: normX, normY: normY, displayID: displayID)
@@ -30,13 +34,15 @@ final class HostController {
     var onDirectConfigChanged: ((DirectNetworkConfig, @escaping @MainActor (Error?) -> Void) -> Void)?
     private var directUpdating = false
     private var directWaiters: [@MainActor () -> Void] = []
-    private var restoreWork: DispatchWorkItem?
+    private var restoreTask: Task<Void, Never>?
+    var displayRestoreDelay: Duration = .seconds(3)
     lazy var media: MediaEngine = {
         let engine = MediaEngine()
         engine.onAllSessionsClosed = { [weak self] in
             self?.scheduleDisplayRestore()
         }
         engine.onSessionCountChanged = { [weak self] count in
+            if count > 0 { self?.cancelDisplayRestore() }
             self?.transfer.setWatching(count > 0)
         }
         transfer.onClipboardEvent = { [weak engine] json in
@@ -51,14 +57,19 @@ final class HostController {
         return engine
     }()
 
-    private func scheduleDisplayRestore() {
-        restoreWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.media.sessionCount == 0 else { return }
-            self.displays.restorePhysicalModes()
+    private func cancelDisplayRestore() {
+        restoreTask?.cancel()
+        restoreTask = nil
+    }
+
+    func scheduleDisplayRestore() {
+        cancelDisplayRestore()
+        let delay = displayRestoreDelay
+        restoreTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled, self.media.sessionCount == 0 else { return }
+            await self.displays.restoreMatchedModes()
         }
-        restoreWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: work)
     }
 
     @inline(never)
@@ -236,6 +247,7 @@ final class HostController {
             guard displays.list().contains(where: { $0["isVirtual"] as? Bool == true && $0["id"] as? String == id }) else {
                 throw PlatformError("Virtual display not found.", status: 404)
             }
+            cancelDisplayRestore()
             try displays.removeVirtual()
             return [:] as [String: String]
         default:
@@ -553,6 +565,7 @@ final class HostController {
               let hiDPI = JSONObject.bool(v, "hiDPI") else {
             throw PlatformError("Supply width, height and hiDPI.", status: 400)
         }
+        cancelDisplayRestore()
         try await displays.setVirtual(width: width, height: height, hiDPI: hiDPI)
         displayError = nil
         guard let id = displays.resolve("virtual"), let row = displays.row(id) else {
@@ -568,6 +581,7 @@ final class HostController {
             throw PlatformError("This display is unavailable.", status: 404)
         }
         let mode = try JSONObject.decode(req.body)
+        cancelDisplayRestore()
         if try JSONObject.optBool(mode, "restore") == true {
             try await displays.restoreMode(id)
         } else if let width = try JSONObject.optInt(mode, "width"),

@@ -39,4 +39,168 @@ final class PlatformDisplaysTests: XCTestCase {
         XCTAssertNil(PlatformDisplays.normalizedVirtualLogicalSize(width: 100, height: 1500, hiDPI: false))
         XCTAssertNil(PlatformDisplays.normalizedVirtualLogicalSize(width: 1500, height: 100, hiDPI: false))
     }
+
+    @MainActor
+    private final class FakeVirtualDisplay {
+        let id: CGDirectDisplayID = 0x7A11_0001
+        var active = false
+        var currentMode: PlatformDisplayMode?
+        var appliedSpecs: [(width: Int, height: Int, hiDPI: Bool)] = []
+
+        func attach(to displays: PlatformDisplays) {
+            displays.virtualDisplayIDProvider = {
+                self.active ? self.id : nil
+            }
+            displays.displayModeProvider = { displayID in
+                (self.active && displayID == self.id) ? self.currentMode : nil
+            }
+            displays.applyVirtualHook = { width, height, hiDPI in
+                let scale = hiDPI ? 2 : 1
+                self.active = true
+                self.currentMode = PlatformDisplayMode(
+                    id: Int32(self.appliedSpecs.count + 1),
+                    width: width,
+                    height: height,
+                    pixelWidth: width * scale,
+                    pixelHeight: height * scale,
+                    refreshRate: 60
+                )
+                self.appliedSpecs.append((width, height, hiDPI))
+            }
+            displays.removeVirtualHook = {
+                self.active = false
+                self.currentMode = nil
+            }
+        }
+    }
+
+    @MainActor
+    private func makeTempDisplays() throws -> (PlatformDisplays, FakeVirtualDisplay, URL, URL) {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "tailremote-displays-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let settingsURL = dir.appending(path: "settings.json")
+        let displays = PlatformDisplays(settingsURL: settingsURL)
+        let fake = FakeVirtualDisplay()
+        fake.attach(to: displays)
+        return (displays, fake, settingsURL, dir)
+    }
+
+    @MainActor
+    func testRestoreMatchedModesRestoresVirtualDisplayAndPreservesBaseline() async throws {
+        let (displays, fake, settingsURL, dir) = try makeTempDisplays()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        _ = fake
+
+        try await displays.setVirtual(width: 1920, height: 1080, hiDPI: false)
+        let id = try XCTUnwrap(displays.resolve("virtual"))
+
+        try await displays.match(id, width: 1180, height: 820, hiDPI: true)
+        let matchedRow = try XCTUnwrap(displays.row(id))
+        XCTAssertEqual(matchedRow["width"] as? Int, 1180)
+        XCTAssertEqual(matchedRow["height"] as? Int, 820)
+        XCTAssertEqual(matchedRow["canRestore"] as? Bool, true)
+
+        // Baseline virtualDisplay in settings.json must remain 1920x1080 while matched.
+        let savedAfterMatch = SettingsStore.readDictionary(from: settingsURL)
+        let savedVirtual = try XCTUnwrap(savedAfterMatch["virtualDisplay"] as? [String: Any])
+        XCTAssertEqual(JSONObject.int(savedVirtual, "width"), 1920)
+        XCTAssertEqual(JSONObject.int(savedVirtual, "height"), 1080)
+        XCTAssertEqual(JSONObject.bool(savedVirtual, "hiDPI"), false)
+        XCTAssertNotNil((savedAfterMatch["originalModes"] as? [String: Any])?["virtual"])
+        XCTAssertNotNil((savedAfterMatch["appliedModes"] as? [String: Any])?["virtual"])
+
+        // A second match in the same session keeps the initial 1920x1080 original and updates applied.
+        try await displays.match(id, width: 1024, height: 768, hiDPI: true)
+        await displays.restoreMatchedModes()
+
+        let restoredRow = try XCTUnwrap(displays.row(id))
+        XCTAssertEqual(restoredRow["width"] as? Int, 1920)
+        XCTAssertEqual(restoredRow["height"] as? Int, 1080)
+        XCTAssertEqual(restoredRow["pixelWidth"] as? Int, 1920)
+        XCTAssertEqual(restoredRow["canRestore"] as? Bool, false)
+
+        let savedAfterRestore = SettingsStore.readDictionary(from: settingsURL)
+        XCTAssertNil((savedAfterRestore["originalModes"] as? [String: Any])?["virtual"])
+        XCTAssertNil((savedAfterRestore["appliedModes"] as? [String: Any])?["virtual"])
+    }
+
+    @MainActor
+    func testRestoreMatchedModesPreservesSubsequentLocalChange() async throws {
+        let (displays, fake, settingsURL, dir) = try makeTempDisplays()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        try await displays.setVirtual(width: 1920, height: 1080, hiDPI: false)
+        let id = try XCTUnwrap(displays.resolve("virtual"))
+        try await displays.match(id, width: 1180, height: 820, hiDPI: true)
+
+        // Simulate a local user changing the virtual display in System Settings.
+        fake.currentMode = PlatformDisplayMode(id: 99, width: 1600, height: 900, pixelWidth: 1600, pixelHeight: 900, refreshRate: 60)
+
+        await displays.restoreMatchedModes()
+
+        let row = try XCTUnwrap(displays.row(id))
+        XCTAssertEqual(row["width"] as? Int, 1600)
+        XCTAssertEqual(row["height"] as? Int, 900)
+        let saved = SettingsStore.readDictionary(from: settingsURL)
+        XCTAssertNil((saved["originalModes"] as? [String: Any])?["virtual"])
+        XCTAssertNil((saved["appliedModes"] as? [String: Any])?["virtual"])
+    }
+
+    @MainActor
+    func testRestoreMatchedModesKeepsRemovedVirtualDisplayRemoved() async throws {
+        let (displays, fake, _, dir) = try makeTempDisplays()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        try await displays.setVirtual(width: 1920, height: 1080, hiDPI: false)
+        let id = try XCTUnwrap(displays.resolve("virtual"))
+        try await displays.match(id, width: 1180, height: 820, hiDPI: true)
+        try displays.removeVirtual()
+        let appliesBefore = fake.appliedSpecs.count
+
+        await displays.restoreMatchedModes()
+        XCTAssertNil(displays.resolve("virtual"))
+        XCTAssertEqual(fake.appliedSpecs.count, appliesBefore)
+    }
+
+    @MainActor
+    func testHostControllerScheduleDisplayRestoreAndCancellation() async throws {
+        let (displays, fake, _, dir) = try makeTempDisplays()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        _ = fake
+
+        let host = HostController(displays: displays)
+        host.displayRestoreDelay = .milliseconds(100)
+
+        try await displays.setVirtual(width: 1920, height: 1080, hiDPI: false)
+        let id = try XCTUnwrap(displays.resolve("virtual"))
+        try await displays.match(id, width: 1180, height: 820, hiDPI: true)
+
+        // Schedule restore, then send a new /mode request before the grace period elapses.
+        host.scheduleDisplayRestore()
+        let modeBody = try JSONSerialization.data(withJSONObject: ["width": 1024, "height": 768, "hiDPI": true])
+        let modeReq = HostRequest(
+            method: "POST",
+            path: "/api/displays/virtual/mode",
+            body: modeBody,
+            local: true,
+            direct: false,
+            directToken: nil,
+            clientIP: nil,
+            hostHeader: "127.0.0.1:17581"
+        )
+        let resp = await host.handle(modeReq)
+        XCTAssertEqual(resp.status, 200)
+
+        try await Task.sleep(for: .milliseconds(200))
+        let rowAfterCancel = try XCTUnwrap(displays.row(id))
+        XCTAssertEqual(rowAfterCancel["width"] as? Int, 1024)
+        XCTAssertEqual(rowAfterCancel["height"] as? Int, 768)
+
+        // Now allow the restore timer to fire with 0 sessions and assert restoration to 1920x1080.
+        host.scheduleDisplayRestore()
+        try await Task.sleep(for: .milliseconds(250))
+        let rowAfterRestore = try XCTUnwrap(displays.row(id))
+        XCTAssertEqual(rowAfterRestore["width"] as? Int, 1920)
+        XCTAssertEqual(rowAfterRestore["height"] as? Int, 1080)
+    }
 }
