@@ -26,9 +26,12 @@ class GraphicsCapture {
 
     class FrameArrivedHandler final : public IFrameArrivedHandler, public IAgileObject {
         std::atomic<ULONG> refs_{1};
-        HANDLE event_;
+        HANDLE event_ = nullptr;
     public:
-        explicit FrameArrivedHandler(HANDLE ev) : event_(ev) {}
+        explicit FrameArrivedHandler(HANDLE ev) noexcept : event_(ev) {}
+        ~FrameArrivedHandler() {
+            if (event_) CloseHandle(event_);
+        }
         HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
             if (!ppv) return E_POINTER;
             if (riid == __uuidof(IUnknown) || riid == __uuidof(IFrameArrivedHandler)) {
@@ -60,6 +63,7 @@ class GraphicsCapture {
 
     ComPtr<IFramePool> pool_;
     ComPtr<ICaptureSession> session_;
+    ComPtr<IFrameArrivedHandler> handler_;
     HANDLE frameEvent_ = nullptr;
     EventRegistrationToken frameArrivedToken_{};
     bool hasToken_ = false;
@@ -87,10 +91,8 @@ class GraphicsCapture {
             closeClosable(pool_.Get());
             pool_.Reset();
         }
-        if (frameEvent_) {
-            CloseHandle(frameEvent_);
-            frameEvent_ = nullptr;
-        }
+        frameEvent_ = nullptr;
+        handler_.Reset();
     }
 
     GraphicsCapture() = default;
@@ -187,15 +189,15 @@ class GraphicsCapture {
             if (FAILED(hr)) return fail("WGC IsBorderRequired", hr);
         }
 
-        frameEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        if (!frameEvent_) {
+        HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (!event) {
             if (err) *err = "WGC CreateEventW failed";
             cleanup();
             return false;
         }
-        ComPtr<IFrameArrivedHandler> handler;
-        handler.Attach(static_cast<IFrameArrivedHandler*>(new FrameArrivedHandler(frameEvent_)));
-        hr = pool_->add_FrameArrived(handler.Get(), &frameArrivedToken_);
+        handler_.Attach(static_cast<IFrameArrivedHandler*>(new FrameArrivedHandler(event)));
+        frameEvent_ = event;
+        hr = pool_->add_FrameArrived(handler_.Get(), &frameArrivedToken_);
         if (FAILED(hr)) return fail("WGC add_FrameArrived", hr);
         hasToken_ = true;
 

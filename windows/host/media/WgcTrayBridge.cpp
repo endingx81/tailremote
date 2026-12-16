@@ -52,6 +52,14 @@ public:
     explicit operator bool() const noexcept { return h_ != nullptr; }
 };
 
+struct ScopedRoInit {
+    bool ok = false;
+    ScopedRoInit() noexcept : ok(SUCCEEDED(RoInitialize(RO_INIT_MULTITHREADED))) {}
+    ~ScopedRoInit() { if (ok) RoUninitialize(); }
+    ScopedRoInit(const ScopedRoInit&) = delete;
+    ScopedRoInit& operator=(const ScopedRoInit&) = delete;
+};
+
 struct Security {
     PSECURITY_DESCRIPTOR descriptor{};
     SECURITY_ATTRIBUTES attributes{sizeof(attributes)};
@@ -281,6 +289,7 @@ void servePipe(HANDLE pipe, Security& security, const std::atomic_bool& quitting
 } // namespace
 
 void runWgcTrayBridgeServer(const std::atomic_bool& quitting) {
+    ScopedRoInit roInit;
     Security security;
     std::wstring name;
     if (!security.init() || !pipeName(name)) {
@@ -345,8 +354,7 @@ void runWgcTrayBridgeServer(const std::atomic_bool& quitting) {
         workers.push_back(std::make_unique<Worker>());
         Worker* raw = workers.back().get();
         raw->thread = std::jthread([p = std::move(clientPipe), &security, &quitting, raw]() mutable {
-            HRESULT hrInit = RoInitialize(RO_INIT_MULTITHREADED);
-            struct Uninit { bool ok; ~Uninit() { if (ok) RoUninitialize(); } } uninit{SUCCEEDED(hrInit)};
+            ScopedRoInit workerRoInit;
             DWORD mode = PIPE_READMODE_MESSAGE | PIPE_NOWAIT;
             if (SetNamedPipeHandleState(p.get(), &mode, nullptr, nullptr)) {
                 servePipe(p.get(), security, quitting);
