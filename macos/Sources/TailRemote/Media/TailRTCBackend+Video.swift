@@ -133,7 +133,7 @@ extension TailRTCSession {
             } else {
                 floorBps = 2_500_000
             }
-            let capBps = bitrateLock.withLock { maxBitrateCapBps }
+            let capBps = stateLock.withLock { $0.maxBitrateCapBps }
             effectiveBps = min(capBps, max(bps, floorBps))
         } else if isSettle {
             effectiveBps = bps
@@ -161,12 +161,12 @@ extension TailRTCSession {
 
     func enqueueTargetBitrate(_ bps: Int) {
         guard bps > 0 else { return }
-        let dropped = bitrateLock.withLock { () -> Bool in
-            guard fixedBenchmarkBitrateBps == nil else { return false }
-            let effectivePrev = min(targetBitrateBps, maxBitrateCapBps)
-            let clamped = min(max(bps, 300_000), maxBitrateCapBps)
-            targetBitrateBps = clamped
-            pendingBitrateBps = clamped
+        let dropped = stateLock.withLock { state -> Bool in
+            guard state.fixedBenchmarkBitrateBps == nil else { return false }
+            let effectivePrev = min(state.targetBitrateBps, state.maxBitrateCapBps)
+            let clamped = min(max(bps, 300_000), state.maxBitrateCapBps)
+            state.targetBitrateBps = clamped
+            state.pendingBitrateBps = clamped
             return tr_pacer_bitrate_dropped(Int64(effectivePrev), Int64(clamped))
         }
         if dropped {
@@ -278,7 +278,7 @@ extension TailRTCSession {
         for (key, value) in coreProps {
             _ = VTSessionSetProperty(created, key: key, value: value)
         }
-        let (initBps, initFixed) = bitrateLock.withLock { (targetBitrateBps, fixedBenchmarkBitrateBps != nil) }
+        let (initBps, initFixed) = stateLock.withLock { ($0.targetBitrateBps, $0.fixedBenchmarkBitrateBps != nil) }
         applyBitrateProperties(created, bps: initBps, isFixed: initFixed, lowLatency: lowLatencyRateControl)
 
         let maxDelayCount = (isHEVC && is4K) ? 1 : 0
@@ -327,10 +327,10 @@ extension TailRTCSession {
         let (session, oldEncoder, lowLatency, shouldForceKF, frameDurationNs, expectedFpsUpdate, settleActive): (VTCompressionSession?, OwnedVTEncoder?, Bool, Bool, Int64, Int?, Bool) = encodeLock.withLock {
             guard !isClosed else { return (nil, nil, false, false, 0, nil, false) }
             let (enc, old, isLL) = ensureEncoderLocked(width: width, height: height)
-            let (kf, kfDropped): (Bool, Bool) = keyFrameLock.withLock {
-                let result = forceKeyFrame || pendingKeyFrame
-                pendingKeyFrame = false
-                return (result, keyFrameDropCount > 0)
+            let (kf, kfDropped, currentBps): (Bool, Bool, Int) = stateLock.withLock { state in
+                let result = forceKeyFrame || state.pendingKeyFrame
+                state.pendingKeyFrame = false
+                return (result, state.keyFrameDropCount > 0, state.targetBitrateBps)
             }
             guard enc != nil else { return (nil, old, false, kf, 0, nil, false) }
 
@@ -353,16 +353,15 @@ extension TailRTCSession {
             let desiredExpectedFps: Int
             let settleActiveResult: Bool
             if settleMode {
-                let settleFps: Int? = bitrateLock.withLock {
-                    let bps = targetBitrateBps
-                    if is4K {
-                        if bps < 1_500_000 { return 4 }
-                        if bps < 3_000_000 { return 5 }
-                        return bps < 6_000_000 ? 6 : nil
-                    }
-                    if bps < 1_200_000 { return 3 }
-                    if bps < 2_000_000 { return 5 }
-                    return bps < 4_000_000 ? 6 : nil
+                let settleFps: Int?
+                if is4K {
+                    if currentBps < 1_500_000 { settleFps = 4 }
+                    else if currentBps < 3_000_000 { settleFps = 5 }
+                    else { settleFps = currentBps < 6_000_000 ? 6 : nil }
+                } else {
+                    if currentBps < 1_200_000 { settleFps = 3 }
+                    else if currentBps < 2_000_000 { settleFps = 5 }
+                    else { settleFps = currentBps < 4_000_000 ? 6 : nil }
                 }
                 if let settleFps {
                     desiredExpectedFps = min(encFps, settleFps)
@@ -371,7 +370,6 @@ extension TailRTCSession {
                 }
                 settleActiveResult = true
             } else if kf {
-                let currentBps = bitrateLock.withLock { targetBitrateBps }
                 if isPostStopSettle || kfDropped || currentBps < 1_500_000 {
                     desiredExpectedFps = min(encFps, currentBps < 2_000_000 ? 6 : 12)
                     settleActiveResult = true
@@ -392,9 +390,9 @@ extension TailRTCSession {
             }
             if nextExpectedFps != nil || settleActiveResult != appliedSettleActive {
                 appliedSettleActive = settleActiveResult
-                bitrateLock.withLock {
-                    if pendingBitrateBps == nil {
-                        pendingBitrateBps = targetBitrateBps
+                stateLock.withLock { state in
+                    if state.pendingBitrateBps == nil {
+                        state.pendingBitrateBps = state.targetBitrateBps
                     }
                 }
             }
@@ -407,9 +405,9 @@ extension TailRTCSession {
         guard let session else { return }
 
         // Apply pending encoder property updates outside encodeLock.
-        let newBps: Int? = bitrateLock.withLock {
-            let b = pendingBitrateBps
-            pendingBitrateBps = nil
+        let newBps: Int? = stateLock.withLock { state in
+            let b = state.pendingBitrateBps
+            state.pendingBitrateBps = nil
             return b
         }
         let framePixels = Int(width) * Int(height)
@@ -568,9 +566,7 @@ extension TailRTCSession {
                 }
             }
             if sendRc <= 0 {
-                keyFrameLock.withLock {
-                    pendingKeyFrame = true
-                }
+                stateLock.withLock { $0.pendingKeyFrame = true }
                 return false
             }
             return true

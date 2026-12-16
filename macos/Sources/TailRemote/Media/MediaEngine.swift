@@ -2,9 +2,37 @@ import AppKit
 import CoreGraphics
 import Foundation
 
+struct MediaTransportOfferOptions {
+    var sdp: String
+    var fps: Int
+    var maxBitrateMbps: Int? = nil
+    var codec: String? = nil
+    var preferredCodec: String? = nil
+    var hevcLevel: Int? = nil
+    var audio: Bool = false
+    var hostIPs: [String]
+    var direct: Bool = false
+    var fixedBenchmarkBitrateBps: Int? = nil
+}
+
+struct MediaTransportAnswerResult {
+    let sdp: String
+    let captureLimits: CaptureLimits
+}
+
+struct MediaTransportSessionSnapshot {
+    let connectionState: String
+    let iceState: String
+    let encoder: String?
+    let width: Int?
+    let height: Int?
+    let framesEncoded: Int?
+    let fps: Double?
+}
+
 @MainActor
 final class MediaEngine {
-    private let backend: any MediaTransportBackend
+    private let backend: TailRTCBackend
     private var sessions: [String: ActiveSession] = [:]
     private var activity: NSObjectProtocol?
     private nonisolated(unsafe) var screenWakeObserver: NSObjectProtocol?
@@ -116,21 +144,8 @@ final class MediaEngine {
         }
     }
 
-    init(backend: (any MediaTransportBackend)? = nil) {
-        if let backend {
-            self.backend = backend
-        } else {
-            #if !TAILREMOTE_RELEASE_APP
-            do {
-                self.backend = try MediaTransportRegistry.makeBackend()
-            } catch {
-                NSLog("TailRemote: %@; falling back to 'tailrtc'.", error.localizedDescription)
-                self.backend = TailRTCBackend(useSystemAudioCapture: true)
-            }
-            #else
-            self.backend = TailRTCBackend(useSystemAudioCapture: true)
-            #endif
-        }
+    init(backend: TailRTCBackend = TailRTCBackend(useSystemAudioCapture: true)) {
+        self.backend = backend
     }
 
     var supportedCodecs: [String] { backend.supportedCodecs }
@@ -350,7 +365,7 @@ private final class ActiveSession {
     private static let pictureReady = "video-ready".data(using: .utf8)!
     private static let requestKeyframe = "request-keyframe".data(using: .utf8)!
 
-    let transport: any MediaTransportSession
+    let transport: TailRTCSession
     let capture: MediaCapture
     private(set) var displayID: CGDirectDisplayID
     let viewer: TSAccess.Node?
@@ -370,7 +385,7 @@ private final class ActiveSession {
     private var cursorTask: Task<Void, Never>?
     private var lastCursorShape: String = "default"
 
-    init(transport: any MediaTransportSession, capture: MediaCapture, displayID: CGDirectDisplayID, viewer: TSAccess.Node?, direct: Bool) {
+    init(transport: TailRTCSession, capture: MediaCapture, displayID: CGDirectDisplayID, viewer: TSAccess.Node?, direct: Bool) {
         self.transport = transport
         self.capture = capture
         self.displayID = displayID

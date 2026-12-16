@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// TailRemote receives HTTPS signaling through a private Tailscale Serve route.
 /// The media socket is negotiated separately using the host's tailnet address.
@@ -153,6 +154,8 @@ struct TSAccess: Sendable {
         "/usr/local/bin/tailscale"
     ]
 
+    private static let executableCache = OSAllocatedUnfairLock<String?>(initialState: nil)
+
     static func resolveExecutable(candidates: [String] = defaultCandidatePaths) throws -> String {
         for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
             if (try? run(path, ["--version"])) != nil {
@@ -162,8 +165,27 @@ struct TSAccess: Sendable {
         throw AccessError("Connect Tailscale to continue.")
     }
 
+    static func cachedExecutable(candidates: [String] = defaultCandidatePaths) throws -> String {
+        if let cached = executableCache.withLock({ $0 }),
+           candidates.contains(cached),
+           FileManager.default.isExecutableFile(atPath: cached) {
+            return cached
+        }
+        let resolved = try resolveExecutable(candidates: candidates)
+        executableCache.withLock { $0 = resolved }
+        return resolved
+    }
+
+    static func invalidateCachedExecutable(_ path: String? = nil) {
+        executableCache.withLock { cached in
+            if path == nil || cached == path {
+                cached = nil
+            }
+        }
+    }
+
     private static func executable() throws -> String {
-        try resolveExecutable()
+        try cachedExecutable()
     }
 
     private static func status(_ cli: String) throws -> State {
@@ -398,7 +420,12 @@ struct TSAccess: Sendable {
         // Status is JSON; Tailscale can write version warnings to stderr.
         let errors = Pipe()
         task.standardError = errors
-        try task.run()
+        do {
+            try task.run()
+        } catch {
+            invalidateCachedExecutable(executable)
+            throw error
+        }
         // Drain stdout and stderr concurrently.
         let errBox = LockedData()
         let errDone = DispatchSemaphore(value: 0)
@@ -411,6 +438,7 @@ struct TSAccess: Sendable {
         let detail = errBox.get()
         task.waitUntilExit()
         guard task.terminationStatus == 0 else {
+            invalidateCachedExecutable(executable)
             let message = String(decoding: detail + output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             throw AccessError(message.isEmpty ? "Tailscale exited with code \(task.terminationStatus)." : message, isTransient: true)
         }

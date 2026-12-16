@@ -54,7 +54,7 @@ struct H264HighLevel {
 }
 
 final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
-    private let transport: any MediaTransportSession
+    private let transport: TailRTCSession
     private let queue = DispatchQueue(label: "TailRemote.capture", qos: .userInteractive)
     @MainActor private(set) var stream: SCStream?
     @MainActor private var config: SCStreamConfiguration?
@@ -250,7 +250,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         timer.resume()
     }
 
-    init(transport: any MediaTransportSession) {
+    init(transport: TailRTCSession) {
         self.transport = transport
     }
 

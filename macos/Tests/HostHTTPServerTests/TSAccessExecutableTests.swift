@@ -12,6 +12,7 @@ final class TSAccessExecutableTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        TSAccess.invalidateCachedExecutable()
         if let tempDir {
             try? FileManager.default.removeItem(at: tempDir)
         }
@@ -70,5 +71,58 @@ final class TSAccessExecutableTests: XCTestCase {
         let access = try TSAccess.configure(cli: resolved)
         XCTAssertEqual(access.url.absoluteString, "https://mac.tailnet.ts.net:\(TSAccess.remotePort)")
         XCTAssertEqual(access.addresses, ["100.64.0.1"])
+    }
+
+    func testCachedExecutableReusesResolvedPathAndInvalidatesOnFailure() throws {
+        let probeLog = tempDir.appendingPathComponent("probes.log")
+        let failFlag = tempDir.appendingPathComponent("fail-first")
+        let first = tempDir.appendingPathComponent("tailscale-first")
+        let second = tempDir.appendingPathComponent("tailscale-second")
+
+        let firstScript = """
+        #!/bin/sh
+        if [ "$1" = "--version" ]; then
+            echo "first" >> "\(probeLog.path)"
+            if [ -f "\(failFlag.path)" ]; then
+                exit 1
+            fi
+            echo "1.106.4"
+            exit 0
+        fi
+        if [ -f "\(failFlag.path)" ]; then
+            exit 1
+        fi
+        exit 0
+        """
+        let secondScript = """
+        #!/bin/sh
+        if [ "$1" = "--version" ]; then
+            echo "second" >> "\(probeLog.path)"
+            echo "1.106.4"
+            exit 0
+        fi
+        exit 0
+        """
+        try Data(firstScript.utf8).write(to: first)
+        try Data(secondScript.utf8).write(to: second)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: first.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: second.path)
+
+        let candidates = [first.path, second.path]
+        TSAccess.invalidateCachedExecutable()
+
+        let resolved1 = try TSAccess.cachedExecutable(candidates: candidates)
+        let resolved2 = try TSAccess.cachedExecutable(candidates: candidates)
+        XCTAssertEqual(resolved1, first.path)
+        XCTAssertEqual(resolved2, first.path)
+        let probesBeforeFailure = try String(contentsOf: probeLog, encoding: .utf8)
+            .split(separator: "\n")
+        XCTAssertEqual(probesBeforeFailure.count, 1)
+
+        try Data("1".utf8).write(to: failFlag)
+        XCTAssertThrowsError(try TSAccess.configure(cli: first.path))
+
+        let resolvedAfterFailure = try TSAccess.cachedExecutable(candidates: candidates)
+        XCTAssertEqual(resolvedAfterFailure, second.path)
     }
 }
