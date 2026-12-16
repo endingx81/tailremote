@@ -38,14 +38,13 @@ final class DirectShortTokenTests: XCTestCase {
         try await super.tearDown()
     }
 
-    private func unusedPort() throws -> UInt16 {
+    private func reservePort() throws -> (Int32, UInt16) {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         XCTAssertGreaterThanOrEqual(fd, 0)
-        defer { Darwin.close(fd) }
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        addr.sin_addr.s_addr = INADDR_ANY
         addr.sin_port = 0
         let bound = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -53,6 +52,7 @@ final class DirectShortTokenTests: XCTestCase {
             }
         }
         XCTAssertEqual(bound, 0)
+        XCTAssertEqual(Darwin.listen(fd, 4), 0)
         var len = socklen_t(MemoryLayout<sockaddr_in>.size)
         let got = withUnsafeMutablePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -60,7 +60,13 @@ final class DirectShortTokenTests: XCTestCase {
             }
         }
         XCTAssertEqual(got, 0)
-        return UInt16(bigEndian: addr.sin_port)
+        return (fd, UInt16(bigEndian: addr.sin_port))
+    }
+
+    private func unusedPort() throws -> UInt16 {
+        let (fd, port) = try reservePort()
+        Darwin.close(fd)
+        return port
     }
 
     private func request(
@@ -324,5 +330,28 @@ final class DirectShortTokenTests: XCTestCase {
         for ip in ["198.17.255.254", "198.20.0.1", "198.180.1.1", "192.168.1.42", "10.0.0.5", "172.16.0.5", "100.64.0.1"] {
             XCTAssertFalse(DirectNetwork.isExcludedIPv4(ip), "expected \(ip) to be allowed")
         }
+    }
+
+    func testOccupiedPortRecoveryAllowsPortChangeWhileDisabled() async throws {
+        // Hold an occupied port on INADDR_ANY so enabling Direct Network on it fails.
+        let (fd, occupiedPort) = try reservePort()
+        defer { Darwin.close(fd) }
+
+        let token = "K4M9N2"
+        do {
+            try await server.configureDirect(DirectNetworkConfig(enabled: true, port: occupiedPort, token: token))
+            XCTFail("expected occupied port to fail")
+        } catch {
+            // Expected bind failure
+        }
+
+        // Changing port while still disabled succeeds without binding.
+        let freePort = try unusedPort()
+        try await server.configureDirect(DirectNetworkConfig(enabled: false, port: freePort, token: token))
+
+        // Enabling on the newly saved port succeeds.
+        try await server.configureDirect(DirectNetworkConfig(enabled: true, port: freePort, token: token))
+        let res = try request("/", on: freePort)
+        XCTAssertEqual(res.status, 200)
     }
 }

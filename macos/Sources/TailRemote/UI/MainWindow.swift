@@ -294,12 +294,14 @@ final class HubViewController: NSViewController {
         permissionsBanner.view.isHidden = permissionsReady
         shareCard.isHidden = !permissionsReady
         if !permissionsReady {
+            directCard.closePortPopover()
             permissionsBanner.update(state: state, lang: lang)
         } else {
             let showTailscale = state.shareTab == .tailscale
             tailscaleCard.view.isHidden = !showTailscale
             directCard.view.isHidden = showTailscale
             if showTailscale {
+                directCard.closePortPopover()
                 tailscaleCard.update(state: state, lang: lang)
             } else {
                 directCard.update(state: state, lang: lang)

@@ -541,7 +541,6 @@ final class DirectShareCard: NSObject {
         portLabel.stringValue = ":\(state.directPort)"
         portPill.customAccessibilityLabel = "\(lang.t("direct.portTitle")) :\(state.directPort)"
         portPill.toolTip = lang.t("direct.portTooltip")
-        portPill.isHidden = !state.directEnabled
         iconBadge.configure(symbol: "network", tone: state.directEnabled ? .accent : .muted)
 
         if state.directError != nil {
@@ -564,7 +563,6 @@ final class DirectShareCard: NSObject {
         expandedStack.isHidden = !state.directEnabled
 
         if !state.directEnabled {
-            portPopover?.close()
             return
         }
 
@@ -633,5 +631,9 @@ final class DirectShareCard: NSObject {
         )
         popover.show(relativeTo: portPill.bounds, of: portPill, preferredEdge: .maxY)
         portPopover = popover
+    }
+
+    func closePortPopover() {
+        portPopover?.close()
     }
 }

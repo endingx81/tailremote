@@ -458,7 +458,7 @@ void render(bool forceLayout) {
     showIfChanged(DirectSubtitle, showDirect);
     showIfChanged(DirToggle, showDirect);
     showIfChanged(DirCopyAiBtn, showDirect && hasDirectErr);
-    showIfChanged(DirPortPill, showExpanded);
+    showIfChanged(DirPortPill, showDirect);
     showIfChanged(DirAddrCombo, showExpanded && !model.directAddresses.empty());
     showIfChanged(NoInterface, showExpanded && model.directAddresses.empty());
     showIfChanged(DirCopyBtn, showExpanded);
