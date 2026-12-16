@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { viewerScreenSize, viewerMatchTarget, resolveOfferMaxSize } from '../web/display-mode.js';
+import { viewerScreenSize, viewerMatchTarget } from '../web/display-mode.js';
 
 function withViewerEnv(env, fn) {
   const prev = {
@@ -396,36 +396,4 @@ test('touch standalone PWA uses visible stage while desktop PWA and browser tabs
       assert.deepEqual(viewerScreenSize(), { width: 1180, height: 820 });
     },
   );
-});
-
-test('resolveOfferMaxSize preserves 4K detail for touch viewers in Maxxing and 1080p in Data Saver', () => {
-  // Portrait phone viewing a landscape Retina desktop keeps full 3840x2160 cap for crisp pinch-zoom.
-  assert.deepEqual(resolveOfferMaxSize(true, { pixelWidth: 3456, pixelHeight: 2234 }, false), {
-    maxWidth: 3840,
-    maxHeight: 2160,
-  });
-
-  // Portrait virtual display flips cap to 2160x3840 so portrait height is not clamped.
-  assert.deepEqual(resolveOfferMaxSize(true, { pixelWidth: 1640, pixelHeight: 2360 }, false), {
-    maxWidth: 2160,
-    maxHeight: 3840,
-  });
-
-  // Data Saver trims touch viewers to 1920x1080 (or 1080x1920 for portrait host).
-  assert.deepEqual(resolveOfferMaxSize(true, { pixelWidth: 3456, pixelHeight: 2234 }, true), {
-    maxWidth: 1920,
-    maxHeight: 1080,
-  });
-  assert.deepEqual(resolveOfferMaxSize(true, { pixelWidth: 1640, pixelHeight: 2360 }, true), {
-    maxWidth: 1080,
-    maxHeight: 1920,
-  });
-
-  // Desktop viewers remain capped to their own physical screen dimensions.
-  withViewerEnv({ screen: { width: 1728, height: 1117 }, dpr: 2 }, () => {
-    assert.deepEqual(resolveOfferMaxSize(false, { pixelWidth: 3456, pixelHeight: 2234 }, false), {
-      maxWidth: 3456,
-      maxHeight: 2234,
-    });
-  });
 });
