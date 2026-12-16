@@ -398,60 +398,34 @@ test('touch standalone PWA uses visible stage while desktop PWA and browser tabs
   );
 });
 
-test('resolveOfferMaxSize orients touchViewer caps to the remote display orientation', () => {
-  // Portrait phone (420x933 @3x = 1260x2800) viewing a landscape desktop (3456x2234) must keep landscape caps.
-  withViewerEnv(
-    {
-      screen: { width: 420, height: 933, orientation: { type: 'portrait-primary', angle: 0 } },
-      dpr: 3,
-    },
-    () => {
-      assert.deepEqual(resolveOfferMaxSize(true, { pixelWidth: 3456, pixelHeight: 2234 }), {
-        maxWidth: 2798,
-        maxHeight: 1260,
-      });
-    },
-  );
+test('resolveOfferMaxSize preserves 4K detail for touch viewers in Maxxing and 1080p in Data Saver', () => {
+  // Portrait phone viewing a landscape Retina desktop keeps full 3840x2160 cap for crisp pinch-zoom.
+  assert.deepEqual(resolveOfferMaxSize(true, { pixelWidth: 3456, pixelHeight: 2234 }, false), {
+    maxWidth: 3840,
+    maxHeight: 2160,
+  });
 
-  // Portrait iPad (820x1180 @2x = 1640x2360) viewing a portrait virtual display keeps portrait maxHeight=2360.
-  withViewerEnv(
-    {
-      screen: { width: 820, height: 1180, orientation: { type: 'portrait-primary', angle: 0 } },
-      dpr: 2,
-    },
-    () => {
-      assert.deepEqual(resolveOfferMaxSize(true, { pixelWidth: 1640, pixelHeight: 2360 }), {
-        maxWidth: 1640,
-        maxHeight: 2360,
-      });
-    },
-  );
+  // Portrait virtual display flips cap to 2160x3840 so portrait height is not clamped.
+  assert.deepEqual(resolveOfferMaxSize(true, { pixelWidth: 1640, pixelHeight: 2360 }, false), {
+    maxWidth: 2160,
+    maxHeight: 3840,
+  });
 
-  // Landscape iPad viewing a landscape host keeps landscape maxWidth/maxHeight.
-  withViewerEnv(
-    {
-      screen: { width: 820, height: 1180, orientation: { type: 'landscape-primary', angle: 90 } },
-      dpr: 2,
-    },
-    () => {
-      assert.deepEqual(resolveOfferMaxSize(true, { pixelWidth: 2560, pixelHeight: 1440 }), {
-        maxWidth: 2360,
-        maxHeight: 1640,
-      });
-    },
-  );
+  // Data Saver trims touch viewers to 1920x1080 (or 1080x1920 for portrait host).
+  assert.deepEqual(resolveOfferMaxSize(true, { pixelWidth: 3456, pixelHeight: 2234 }, true), {
+    maxWidth: 1920,
+    maxHeight: 1080,
+  });
+  assert.deepEqual(resolveOfferMaxSize(true, { pixelWidth: 1640, pixelHeight: 2360 }, true), {
+    maxWidth: 1080,
+    maxHeight: 1920,
+  });
 
-  // Oversized portrait tablet viewing a portrait host respects 2160x3840 cap.
-  withViewerEnv(
-    {
-      screen: { width: 1200, height: 2100, orientation: { type: 'portrait-primary', angle: 0 } },
-      dpr: 2,
-    },
-    () => {
-      assert.deepEqual(resolveOfferMaxSize(true, { pixelWidth: 2160, pixelHeight: 3840 }), {
-        maxWidth: 2160,
-        maxHeight: 3840,
-      });
-    },
-  );
+  // Desktop viewers remain capped to their own physical screen dimensions.
+  withViewerEnv({ screen: { width: 1728, height: 1117 }, dpr: 2 }, () => {
+    assert.deepEqual(resolveOfferMaxSize(false, { pixelWidth: 3456, pixelHeight: 2234 }, false), {
+      maxWidth: 3456,
+      maxHeight: 2234,
+    });
+  });
 });
