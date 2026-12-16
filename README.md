@@ -8,7 +8,7 @@
 
 **The fastest remote desktop. 0.5 MB native host (macOS · Windows · Omarchy), ultra-low-latency, butter smooth, over Tailscale & LAN.**
 
-[Benchmarked #1 against Parsec, Moonlight, RDP, RustDesk, TeamViewer, AnyDesk & more →](https://tailremote.com/blog/fastest-remote-desktop-benchmark)
+[Benchmarked #1 against 8 major remote desktop apps →](https://tailremote.com/blog/fastest-remote-desktop-benchmark) &nbsp;·&nbsp; [Mac Benchmark →](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)
 
 **[Website](https://tailremote.com)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/docs)** &nbsp;·&nbsp; **[SKILL.md](SKILL.md)** &nbsp;·&nbsp; **[Support](https://buymeacoffee.com/lewisorton)**
 
