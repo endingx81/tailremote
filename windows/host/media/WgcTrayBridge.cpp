@@ -1,11 +1,13 @@
 #include "WgcTrayBridge.h"
 #include "GraphicsCapture.h"
+#include "TimerResolution.h"
 
 #include <d3d10.h>
 #include <d3d11_1.h>
 #include <roapi.h>
 #include <sddl.h>
 #include <algorithm>
+#include <chrono>
 #include <iterator>
 #include <memory>
 #include <thread>
@@ -204,6 +206,7 @@ bool serveCapture(HANDLE pipe, const StartRequest& request, Security& security, 
                                            nullptr, &unsupportedOut, hdr);
     if (!capture) return false;
     if (!send(pipe, reply)) return true;
+    ScopedTimerResolution timerResolution(1);
 
     auto tryPublish = [&](ID3D11Texture2D* src, DWORD waitMs, bool& failedOut) -> bool {
         HRESULT acquired = mutex->AcquireSync(1, 0);
@@ -443,7 +446,7 @@ BridgeResult WgcBridgeClient::read(unsigned timeout, bool showCursor,
     const std::function<bool(ID3D11Texture2D*)>& convert) {
     auto& state = *state_;
     bool update = state.cursor != showCursor;
-    auto deadline = GetTickCount64() + timeout;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout);
     for (;;) {
         Reply reply{};
         auto status = receive(state.pipe.get(), reply);
@@ -454,8 +457,12 @@ BridgeResult WgcBridgeClient::read(unsigned timeout, bool showCursor,
             state.cursor = showCursor;
             update = false;
         }
-        auto now = GetTickCount64();
-        DWORD wait = DWORD(std::min<ULONGLONG>(now < deadline ? deadline - now : 0, 10));
+        const auto now = std::chrono::steady_clock::now();
+        DWORD wait = 0;
+        if (now < deadline) {
+            const auto remMs = std::chrono::ceil<std::chrono::milliseconds>(deadline - now).count();
+            wait = static_cast<DWORD>(std::min<long long>(remMs, 10));
+        }
         auto signaled = WaitForSingleObject(state.event.get(), wait);
         if (signaled == WAIT_OBJECT_0) {
             auto acquired = state.mutex->AcquireSync(1, 0);
@@ -466,7 +473,7 @@ BridgeResult WgcBridgeClient::read(unsigned timeout, bool showCursor,
             }
             if (acquired != WAIT_TIMEOUT) return BridgeResult::Disconnected;
         } else if (signaled != WAIT_TIMEOUT) return BridgeResult::Disconnected;
-        if (GetTickCount64() >= deadline) return BridgeResult::Timeout;
+        if (std::chrono::steady_clock::now() >= deadline) return BridgeResult::Timeout;
     }
 }
 } // namespace tv

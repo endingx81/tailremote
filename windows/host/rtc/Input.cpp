@@ -110,8 +110,12 @@ float readLEFloat(const uint8_t* p) {
     return value;
 }
 LONG normCoord(double norm, LONG lo, LONG hi, int origin, int extent) {
-    const double pixel = lo + std::clamp(norm, 0., 1.) * (hi - lo - 1);
-    return LONG(std::clamp((pixel - GetSystemMetrics(origin)) * 65535. / std::max(1, GetSystemMetrics(extent) - 1), 0., 65535.));
+    const double clamped = std::isfinite(norm) ? std::clamp(norm, 0.0, 1.0) : 0.0;
+    const double pixel = static_cast<double>(lo) + clamped * static_cast<double>(std::max<LONG>(0, hi - lo - 1));
+    const double vOrigin = static_cast<double>(GetSystemMetrics(origin));
+    const double vExtent = static_cast<double>(std::max(1, GetSystemMetrics(extent)));
+    const double mapped = std::clamp(((pixel - vOrigin) + 0.5) * 65536.0 / vExtent, 0.0, 65535.0);
+    return static_cast<LONG>(std::lround(mapped));
 }
 LONG stepAxis(double& acc, double delta) {
     constexpr double kEps = 1e-5;
@@ -344,13 +348,9 @@ void Input::receive(std::string_view message) {
                 }
             }
         }
-        auto coord = [&](JsonVal v, LONG lo, LONG hi, int origin, int extent) {
-            const double pixel = lo + std::clamp(v.num(), 0., 1.) * (hi - lo - 1);
-            return LONG(std::clamp((pixel - GetSystemMetrics(origin)) * 65535. / std::max(1, GetSystemMetrics(extent)-1), 0., 65535.));
-        };
         mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-            coord(xv, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
-            coord(yv, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
+            normCoord(xv.num(), bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
+            normCoord(yv.num(), bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
         if (type == "wheel") {
             handleWheel(e.num("dx", 0.), e.num("dy", 0.));
         } else if (action == "down" || action == "up") {

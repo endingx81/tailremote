@@ -121,7 +121,9 @@ bool attachVirtualDisplay(const std::wstring& deviceName, int targetW, int targe
     // Snapshot current non-virtual display positions and modes so attaching the virtual output never resets
     // a user-customized resolution on the physical display.
     auto savedPhysical = snapshotPhysicalModes();
+    bool hasAttached = false;
     LONG maxRight = 0;
+    LONG rightmostY = 0;
     DISPLAY_DEVICEW dd{};
     dd.cb = sizeof(dd);
     for (DWORD i = 0; EnumDisplayDevicesW(nullptr, i, &dd, 0); ++i) {
@@ -129,7 +131,12 @@ bool attachVirtualDisplay(const std::wstring& deviceName, int targetW, int targe
         DEVMODEW cur{};
         cur.dmSize = sizeof(cur);
         if (EnumDisplaySettingsExW(dd.DeviceName, ENUM_CURRENT_SETTINGS, &cur, 0)) {
-            maxRight = std::max(maxRight, cur.dmPosition.x + static_cast<LONG>(cur.dmPelsWidth));
+            const LONG right = cur.dmPosition.x + static_cast<LONG>(cur.dmPelsWidth);
+            if (!hasAttached || right > maxRight) {
+                hasAttached = true;
+                maxRight = right;
+                rightmostY = cur.dmPosition.y;
+            }
         }
     }
 
@@ -138,7 +145,7 @@ bool attachVirtualDisplay(const std::wstring& deviceName, int targetW, int targe
     dm.dmSize = sizeof(dm);
     dm.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
     dm.dmPosition.x = maxRight;
-    dm.dmPosition.y = 0;
+    dm.dmPosition.y = rightmostY;
     dm.dmPelsWidth = static_cast<DWORD>(targetW);
     dm.dmPelsHeight = static_cast<DWORD>(targetH);
     dm.dmBitsPerPel = 32;

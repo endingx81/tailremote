@@ -1,9 +1,9 @@
 #include "Session.h"
 #include "Json.h"
+#include "media/TimerResolution.h"
 #include "Service.h"
 #include "TailHTTP.h"
 #include <objbase.h>
-#include <timeapi.h>
 #include <algorithm>
 #include <cctype>
 #include <string_view>
@@ -74,6 +74,7 @@ Session::Session(Rtc& rtc, Display display, int fps, int maxBitrate, bool showCu
     if (!transport_) {
         return;
     }
+    allowHighTimerResolution();
     if (timeBeginPeriod(1) == TIMERR_NOERROR) {
         timerPeriodActive_ = true;
     }
