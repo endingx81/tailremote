@@ -75,7 +75,6 @@ function selectField(parent, label, choices, selected, onChange) {
 export function installPanels({
   panel,
   toolbar,
-  stage,
   zoom,
   touchViewer,
   phoneViewer = false,
@@ -102,6 +101,7 @@ export function installPanels({
   onHostUpdate,
   onCodecChange,
   showToast,
+  restoreStageFocus,
 }) {
   const content = $('panelContent');
   let activeTrigger = null;
@@ -207,11 +207,13 @@ export function installPanels({
     syncDataSaverUi = null;
     syncOpenDisplayPanel = null;
     clearInterval(statTimer);
+    const trigger = activeTrigger;
     if (activeTrigger) {
       activeTrigger.setAttribute('aria-expanded', 'false');
       activeTrigger = null;
     }
-    stage.focus({ preventScroll: true });
+    restoreStageFocus?.(panel);
+    if (trigger) restoreStageFocus?.(trigger);
     scheduleHide();
   });
   document.addEventListener('pointerdown', (e) => {

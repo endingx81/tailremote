@@ -29,6 +29,7 @@ import {
   lastConnState,
   lastIceState,
   lastRtcStats,
+  readInboundVideoDiag,
   recordRtcStats,
   resetHevcAutoFallback,
   resetStartupRecovery,
@@ -175,7 +176,12 @@ function startViewer() {
   function restoreStageFocus(expectedEl) {
     if (panel.open || !$('connection').hidden) return;
     const active = document.activeElement;
-    if (!active || active === document.body || active === document.documentElement || active === expectedEl) {
+    if (
+      !active ||
+      active === document.body ||
+      active === document.documentElement ||
+      (expectedEl && (active === expectedEl || expectedEl.contains?.(active)))
+    ) {
       stage.focus({ preventScroll: true });
     }
   }
@@ -507,6 +513,7 @@ function startViewer() {
     getRtcStats: () => lastRtcStats,
     refreshRtcStats: () => snapshotRtcStats(),
     recordRtcStats,
+    readInboundVideoDiag,
     clearConnectOverlay: () => clearConnectOverlay(),
     reveal,
     load,
@@ -595,6 +602,7 @@ function startViewer() {
     getCurrent,
     getDisplay,
     getHostName: () => host?.name || 'host',
+    restoreStageFocus,
   });
   input = installInput({
     zoom,
@@ -612,7 +620,6 @@ function startViewer() {
   panels = installPanels({
     panel,
     toolbar,
-    stage,
     zoom,
     touchViewer,
     phoneViewer,
@@ -642,6 +649,7 @@ function startViewer() {
     onHostUpdate: receiveHostUpdate,
     onCodecChange: resetHevcAutoFallback,
     showToast: (msg, ms) => transfer.showToast(msg, ms),
+    restoreStageFocus,
   });
   displaySwitcher = installDisplaySwitcher({
     toolbar,
@@ -654,6 +662,7 @@ function startViewer() {
     onSelectDisplay: (nextDisplay) => selectDisplay(nextDisplay, true),
     onOpenPanel: (trigger) => panels.openDisplayPanel(trigger),
     onClosePanel: () => panels.closePanel(),
+    restoreStageFocus,
     getMoreLabel: () => t('toolbar.displayTitle'),
   });
   const { refreshTouchMode } = installMobileUI({
@@ -664,6 +673,7 @@ function startViewer() {
     getPrefs,
     save,
     closePanel: panels.closePanel,
+    restoreStageFocus,
   });
 
   window.addEventListener('popstate', load);

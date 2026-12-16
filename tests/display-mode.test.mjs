@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { viewerScreenSize, viewerMatchTarget } from '../web/display-mode.js';
+import { viewerScreenSize, viewerMatchTarget, resolveOfferMaxSize } from '../web/display-mode.js';
 
 function withViewerEnv(env, fn) {
   const prev = {
@@ -394,6 +394,41 @@ test('touch standalone PWA uses visible stage while desktop PWA and browser tabs
     },
     () => {
       assert.deepEqual(viewerScreenSize(), { width: 1180, height: 820 });
+    },
+  );
+});
+
+test('resolveOfferMaxSize orients touchViewer caps to portrait and landscape while preserving 3840/2160 bounds', () => {
+  // Portrait iPad (820x1180 @2x = 1640x2360) must keep portrait maxHeight=2360 instead of clamping to 1640.
+  withViewerEnv(
+    {
+      screen: { width: 820, height: 1180, orientation: { type: 'portrait-primary', angle: 0 } },
+      dpr: 2,
+    },
+    () => {
+      assert.deepEqual(resolveOfferMaxSize(true), { maxWidth: 1640, maxHeight: 2360 });
+    },
+  );
+
+  // Landscape iPad swaps portrait-fixed screen dims and keeps landscape maxWidth/maxHeight.
+  withViewerEnv(
+    {
+      screen: { width: 820, height: 1180, orientation: { type: 'landscape-primary', angle: 90 } },
+      dpr: 2,
+    },
+    () => {
+      assert.deepEqual(resolveOfferMaxSize(true), { maxWidth: 2360, maxHeight: 1640 });
+    },
+  );
+
+  // Oversized portrait tablet respects 2160x3840 swapped cap.
+  withViewerEnv(
+    {
+      screen: { width: 1200, height: 2100, orientation: { type: 'portrait-primary', angle: 0 } },
+      dpr: 2,
+    },
+    () => {
+      assert.deepEqual(resolveOfferMaxSize(true), { maxWidth: 2160, maxHeight: 3840 });
     },
   );
 });

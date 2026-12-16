@@ -98,7 +98,7 @@ async function collectDroppedItems(entries, fallbackFiles) {
   return { items, topLevelNames };
 }
 
-export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostName }) {
+export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostName, restoreStageFocus }) {
   let toastTimer = null;
   let toastHideTimer = null;
   let stageInteractionSeq = 0;
@@ -122,14 +122,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     $('transferToast')?.classList?.remove('clipboard-surface');
   }
 
-  function restoreStageFocus() {
-    if ($('panel')?.open || $('connection')?.hidden === false) return;
-    const active = document.activeElement;
-    const toast = $('transferToast');
-    if (!active || active === document.body || active === document.documentElement || toast?.contains?.(active)) {
-      stage?.focus?.({ preventScroll: true });
-    }
-  }
+  const restoreToastFocus = () => restoreStageFocus?.($('transferToast'));
 
   function hideTransferToast({ restoreFocus = false } = {}) {
     const active = document.activeElement;
@@ -146,7 +139,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
         $('transferToastAction').onclick = null;
       }, 230);
     }
-    if (hadToastFocus) restoreStageFocus();
+    if (hadToastFocus) restoreToastFocus();
   }
 
   function showTransferToast(text, { actionLabel, onAction, autoHideMs } = {}) {
@@ -265,7 +258,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
 
   $('transferToastDismiss').onclick = () => {
     hideTransferToast({ restoreFocus: true });
-    restoreStageFocus();
+    restoreToastFocus();
   };
 
   const clipboard = installClipboard({
@@ -274,7 +267,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     showTransferToast,
     hideTransferToast,
     showClipboardSurface,
-    restoreStageFocus,
+    restoreStageFocus: restoreToastFocus,
   });
   const enqueueDropJob = createTransferQueue(showTransferToast, (files, autoPaste) =>
     clipboard.commitDroppedFiles(files, autoPaste, stageInteractionSeq));

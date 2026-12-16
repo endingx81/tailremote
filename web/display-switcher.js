@@ -51,6 +51,7 @@ export function installDisplaySwitcher({
   onSelectDisplay,
   onOpenPanel,
   onClosePanel,
+  restoreStageFocus,
   getMoreLabel,
 }) {
   let lastSignature = '';
@@ -108,6 +109,7 @@ export function installDisplaySwitcher({
           }
           onClosePanel?.();
           onSelectDisplay?.(live);
+          restoreStageFocus?.(button);
         };
         return button;
       });

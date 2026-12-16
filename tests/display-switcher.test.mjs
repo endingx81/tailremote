@@ -142,6 +142,7 @@ test('2-3 displays render flat inline pills with physical/virtual icons, 1-click
     let active = displays[0];
     const selected = [];
     const openedTriggers = [];
+    const restoredEls = [];
     let closedCount = 0;
 
     const switcher = installDisplaySwitcher({
@@ -159,6 +160,7 @@ test('2-3 displays render flat inline pills with physical/virtual icons, 1-click
       onClosePanel: () => {
         closedCount += 1;
       },
+      restoreStageFocus: (el) => restoredEls.push(el),
       getMoreLabel: () => 'Display & resolution',
     });
 
@@ -187,10 +189,11 @@ test('2-3 displays render flat inline pills with physical/virtual icons, 1-click
     assert.equal(b3.title, 'Virtual Display · 1920 × 1200');
     assert.equal(b3.getAttribute('aria-label'), 'Virtual Display · 1920 × 1200');
 
-    // Clicking inactive display switches immediately in 1 click
+    // Clicking inactive display switches immediately in 1 click and restores stage focus from the pill
     b3.click();
     assert.deepEqual(selected, ['disp-3']);
     assert.equal(closedCount, 1);
+    assert.deepEqual(restoredEls, [b3]);
 
     // Refresh updates active state in place
     switcher.refresh();
@@ -199,10 +202,11 @@ test('2-3 displays render flat inline pills with physical/virtual icons, 1-click
     assert.equal(b3.classList.contains('active'), true);
     assert.equal(b3.getAttribute('aria-current'), 'true');
 
-    // Clicking already-active pill opens the Display popover anchored to chevron
+    // Clicking already-active pill opens the Display popover anchored to chevron (no stage focus steal)
     b3.click();
     assert.deepEqual(selected, ['disp-3']);
     assert.deepEqual(openedTriggers, [moreButton]);
+    assert.deepEqual(restoredEls, [b3]);
 
     // Clicking chevron opens Display popover
     moreButton.click();

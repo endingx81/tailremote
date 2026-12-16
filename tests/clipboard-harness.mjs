@@ -327,6 +327,14 @@ export function createClipboardHarness({ session = { id: 'sess-A' }, clipboard =
     getCurrent: () => currentSession,
     getDisplay: () => ({ id: 'display-1' }),
     getHostName: () => 'TestHost',
+    restoreStageFocus: (expectedEl) => {
+      if (globalThis.document.getElementById('panel')?.open || globalThis.document.getElementById('connection')?.hidden === false) return;
+      const active = globalThis.document.activeElement;
+      if (!active || active === body || active === globalThis.document.documentElement ||
+        (expectedEl && (active === expectedEl || expectedEl.contains?.(active)))) {
+        stage.focus({ preventScroll: true });
+      }
+    },
   });
 
   return {

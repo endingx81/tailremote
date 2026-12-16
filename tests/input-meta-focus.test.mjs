@@ -1,171 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installInput } from '../web/input.js';
 import { installMobileUI } from '../web/mobile-ui.js';
+import { installPanels } from '../web/panels.js';
 import { createClipboardHarness } from './clipboard-harness.mjs';
+import { APPLE_NAV, createInputHarness } from './input-harness.mjs';
 
-const APPLE_NAV = {
-  platform: 'MacIntel',
-  userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
-};
-
-function createHarness(extraOpts = {}) {
-  const { nav = APPLE_NAV, ...inputOpts } = extraOpts;
-  Object.defineProperty(globalThis, 'navigator', { value: nav, configurable: true });
-  const stageListeners = new Map();
-  const windowListeners = new Map();
-  const add = (map, type, fn) => {
-    if (!map.has(type)) map.set(type, new Set());
-    map.get(type).add(fn);
-  };
-  const emit = (map, type, event) => {
-    for (const fn of map.get(type) ?? []) fn(event);
-  };
-
-  const body = { tagName: 'BODY' };
-  const documentElement = { tagName: 'HTML' };
-  const connection = { id: 'connection', hidden: true };
-  const panel = { id: 'panel', open: false };
-  const elements = new Map([
-    ['connection', connection],
-    ['panel', panel],
-  ]);
-
-  const children = [];
-  let stage;
-  let stageFocusCount = 0;
-
-  globalThis.window = {
-    innerWidth: 1280,
-    innerHeight: 720,
-    addEventListener: (type, fn) => add(windowListeners, type, fn),
-    removeEventListener() {},
-  };
-  globalThis.document = {
-    hidden: false,
-    body,
-    documentElement,
-    activeElement: null,
-    getElementById: (id) => elements.get(id) ?? null,
-    addEventListener() {},
-    removeEventListener() {},
-    createElement() {
-      const elListeners = new Map();
-      const el = {
-        style: {},
-        textContent: '',
-        setAttribute() {},
-        addEventListener: (type, fn) => add(elListeners, type, fn),
-        focus() {
-          const prev = globalThis.document.activeElement;
-          globalThis.document.activeElement = el;
-          if (prev === stage) emit(stageListeners, 'blur');
-        },
-      };
-      return el;
-    },
-  };
-  globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
-  globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
-
-  stage = {
-    id: 'stage',
-    style: {},
-    children,
-    classList: { toggle() {}, add() {}, remove() {} },
-    addEventListener: (type, fn) => add(stageListeners, type, fn),
-    removeEventListener() {},
-    setPointerCapture() {},
-    releasePointerCapture() {},
-    hasPointerCapture: () => false,
-    focus() {
-      stageFocusCount++;
-      globalThis.document.activeElement = stage;
-    },
-    append(...nodes) { children.push(...nodes); },
-    contains: (node) => node === stage || children.includes(node),
-    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }),
-  };
-  elements.set('stage', stage);
-  globalThis.document.activeElement = stage;
-
-  const sent = [];
-  const input = installInput({
-    stage,
-    zoom: {
-      frame: { left: 0, top: 0, width: 1280, height: 720 },
-      viewport: { left: 0, top: 0, right: 1280, bottom: 720, width: 1280, height: 720 },
-      scale: 1,
-      isZoomed: false,
-      view: { scale: 1, frame: { left: 0, top: 0, width: 1280, height: 720 } },
-      clientToRemote: () => ({ x: 0.5, y: 0.5 }),
-      clientToFrame: () => ({ x: 0.5, y: 0.5 }),
-    },
-    touchViewer: false,
-    touchCursor: null,
-    softKeyboard: { addEventListener() {}, focus() {}, blur() {}, value: '' },
-    send: (msg) => sent.push(msg),
-    mode: () => 'direct',
-    ...inputOpts,
-  });
-
-  function makeKeyEvent(type, props) {
-    let prevented = false;
-    const event = {
-      type,
-      target: stage,
-      code: '',
-      key: '',
-      keyCode: 0,
-      isComposing: false,
-      repeat: false,
-      shiftKey: false,
-      ctrlKey: false,
-      altKey: false,
-      metaKey: false,
-      defaultPrevented: false,
-      preventDefault() {
-        prevented = true;
-        event.defaultPrevented = true;
-      },
-      ...props,
-    };
-    return { event, get prevented() { return prevented; } };
-  }
-
-  function dispatchStageKey(type, props) {
-    const ev = makeKeyEvent(type, props);
-    emit(stageListeners, type, ev.event);
-    return ev;
-  }
-
-  function dispatchWindowKey(type, props = {}) {
-    const ev = makeKeyEvent(type, { target: body, ...props });
-    emit(windowListeners, type, ev.event);
-    return ev;
-  }
-
-  function dispatchPaste() {
-    emit(windowListeners, 'paste', {
-      preventDefault() {},
-      clipboardData: { files: [], items: [], getData: () => '' },
-    });
-  }
-
-  return {
-    input,
-    sent,
-    stage,
-    body,
-    connection,
-    panel,
-    elements,
-    get stageFocusCount() { return stageFocusCount; },
-    dispatchStageKey,
-    dispatchWindowKey,
-    dispatchPaste,
-  };
-}
+const createHarness = (extraOpts = {}) => createInputHarness({ nav: APPLE_NAV, ...extraOpts });
 
 const keyFrames = (sent) =>
   sent.filter((m) => m.type === 'key').map(({ action, code, modifiers, repeat }) => ({
@@ -453,9 +293,10 @@ test('mobile UI mouseButton and keyBar hideBtn restore stage focus only when ove
     getPrefs: () => prefs,
     getHost: () => ({ platform: 'linux' }),
     save() {},
-    mouseButton,
-    t: (k) => k,
-    $: (id) => byId[id] ?? null,
+    closePanel() {},
+    restoreStageFocus: () => {
+      if (!panel.open && connection.hidden) stage.focus({ preventScroll: true });
+    },
   });
 
   mouseButton.onclick();
@@ -529,6 +370,98 @@ test('dismissing a transfer toast restores stage focus only when connection and 
   dismiss.focus();
   dismiss.onclick();
   assert.equal(globalThis.document.activeElement, h.stage);
+});
+
+test('closing settings panel delegates focus restoration and does not steal focus while #connection is visible', () => {
+  const panelListeners = new Map();
+  let stageFocuses = 0;
+  const authToken = { id: 'authToken' };
+  const stage = {
+    focus() {
+      stageFocuses++;
+      globalThis.document.activeElement = stage;
+    },
+  };
+  const connection = { id: 'connection', hidden: false };
+  const panel = {
+    open: true,
+    dataset: {},
+    setAttribute() {},
+    show() { this.open = true; },
+    close() {
+      this.open = false;
+      panelListeners.get('close')?.();
+    },
+    addEventListener(type, fn) { panelListeners.set(type, fn); },
+    contains: () => false,
+  };
+  const noopBtn = { setAttribute() {}, hidden: false, dataset: {}, style: { setProperty() {} } };
+  const byId = {
+    panel,
+    connection,
+    panelContent: { replaceChildren() {} },
+    updateButton: { ...noopBtn },
+    displayButton: { ...noopBtn },
+    qualityButton: { ...noopBtn },
+  };
+  globalThis.document = {
+    body: { tagName: 'BODY' },
+    documentElement: { tagName: 'HTML' },
+    activeElement: authToken,
+    getElementById: (id) => byId[id] ?? null,
+    addEventListener() {},
+  };
+
+  const restoreStageFocus = (expectedEl) => {
+    if (panel.open || !connection.hidden) return;
+    const active = globalThis.document.activeElement;
+    if (!active || active === globalThis.document.body || active === globalThis.document.documentElement ||
+      (expectedEl && (active === expectedEl || expectedEl.contains?.(active)))) {
+      stage.focus({ preventScroll: true });
+    }
+  };
+
+  const panels = installPanels({
+    panel,
+    toolbar: { contains: () => false },
+    zoom: {},
+    touchViewer: false,
+    input: { releaseAll() {} },
+    getHost: () => ({}),
+    setHost() {},
+    getDisplay: () => ({ id: 'd1' }),
+    setDisplay() {},
+    getPrefs: () => ({}),
+    getCurrent: () => null,
+    save() {},
+    streamMode: () => ({ fps: 60 }),
+    codecName: (c) => c,
+    selectDisplay() {},
+    beginSelection: () => 1,
+    getSelectionGeneration: () => 1,
+    isSelectionCurrent: () => true,
+    connect() {},
+    load() {},
+    refreshBadges() {},
+    refreshHud() {},
+    scheduleHide() {},
+    clearHideTimer() {},
+    onHostUpdate() {},
+    restoreStageFocus,
+  });
+
+  // Closing panel while #connection is visible must NOT steal focus from #authToken.
+  panels.closePanel();
+  assert.equal(stageFocuses, 0);
+  assert.equal(globalThis.document.activeElement, authToken);
+
+  // Closing panel while connected restores focus to stage.
+  connection.hidden = true;
+  panel.open = true;
+  globalThis.document.activeElement = globalThis.document.body;
+  panels.closePanel();
+  assert.equal(stageFocuses, 1);
+  assert.equal(globalThis.document.activeElement, stage);
 });
 
 test('Windows host forwards HangulMode as Lang1 across Lang1, AltRight, degraded keyup, and empty code', () => {

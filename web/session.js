@@ -1,5 +1,6 @@
 import { createJitterBufferController, setViewerOffer, supportsEfficientHEVC } from './codec.js';
 import { api } from './api.js';
+import { resolveOfferMaxSize } from './display-mode.js';
 import { t } from './i18n.js';
 import { inputSender } from './input.js';
 import {
@@ -10,6 +11,7 @@ import {
   hostUpdating,
   receiveHostUpdate,
   resetRemoteCursor,
+  resolveSlowConnectActions,
   setTouchCursorShape,
   showAuth,
   showConnection,
@@ -152,25 +154,13 @@ export async function readInboundVideoDiag(pc) {
       if (report.type === 'inbound-rtp' && (report.kind === 'video' || report.mediaType === 'video')) {
         const codec = report.codecId ? stats.get?.(report.codecId)?.mimeType || '' : '';
         return {
-          framesDecoded: Number(report.framesDecoded || 0),
+          framesDecoded: typeof report.framesDecoded === 'number' ? report.framesDecoded : null,
           framesReceived: Number(report.framesReceived || 0),
           packetsReceived: Number(report.packetsReceived || 0),
           packetsLost: Number(report.packetsLost || 0),
           codec,
         };
       }
-    }
-  } catch {}
-  return null;
-}
-
-async function readDecodedFrames(pc) {
-  try {
-    const stats = await pc.getStats();
-    recordRtcStats(stats, pc);
-    for (const r of stats.values()) {
-      if (r.type === 'inbound-rtp' && (r.kind === 'video' || r.mediaType === 'video'))
-        return typeof r.framesDecoded === 'number' ? r.framesDecoded : null;
     }
   } catch {}
   return null;
@@ -472,9 +462,9 @@ export function initSession({
           }
           const diagBefore = await readInboundVideoDiag(pc);
           if (current !== session || firstFrameReady || document.visibilityState !== 'visible' || hostUpdating || suppressAutoReconnect) return;
-          const keyframeRequested = (!diagBefore || diagBefore.framesDecoded === 0) &&
+          const keyframeRequested = (!diagBefore || !diagBefore.framesDecoded) &&
             Boolean(session.sendRaw('request-keyframe'));
-          if (!keyframeRequested && (!diagBefore || diagBefore.framesDecoded === 0) && channel.readyState !== 'open') {
+          if (!keyframeRequested && (!diagBefore || !diagBefore.framesDecoded) && channel.readyState !== 'open') {
             channel.addEventListener('open', () => {
               if (current === session && !firstFrameReady) session.sendRaw('request-keyframe');
             }, { once: true });
@@ -513,7 +503,7 @@ export function initSession({
               connect();
               return;
             }
-            if (!diagAfter || diagAfter.framesDecoded === 0 || !isStreamReady()) {
+            if (!diagAfter || !diagAfter.framesDecoded || !isStreamReady()) {
               if (startupRecoveryAttempts < 2) {
                 startupRecoveryAttempts++;
                 clearAutoReconnect(false);
@@ -526,10 +516,17 @@ export function initSession({
                 });
                 const prefsNow = getPrefs();
                 if (prefsNow) {
-                  const decodeStalled = Boolean(diagAfter && diagAfter.packetsReceived > 0 && diagAfter.framesDecoded === 0);
-                  const alreadyH264 = prefsNow.codec === 'H264' || /h264/i.test(diagAfter?.codec || '');
-                  if (!prefsNow.dataSaver) $('dataSaverButton').hidden = false;
-                  if (decodeStalled && hostSupportsH264 && !alreadyH264) $('fallbackH264Button').hidden = false;
+                  const actions = resolveSlowConnectActions({
+                    ice: 'connected',
+                    pkts: diagAfter?.packetsReceived || 0,
+                    decoded: diagAfter?.framesDecoded ?? 0,
+                    codecMime: diagAfter?.codec || '',
+                    codecPref: prefsNow.codec,
+                    dataSaver: prefsNow.dataSaver,
+                    canH264: hostSupportsH264,
+                  });
+                  $('dataSaverButton').hidden = !actions.showDataSaver;
+                  $('fallbackH264Button').hidden = !actions.showFallbackH264;
                 }
               }
             } else {
@@ -668,17 +665,10 @@ export function initSession({
       else if (hevcAutoFallback && prefs.codec === 'auto') request.preferredCodec = 'H264';
       if (offerMeta?.hevcLevel) request.hevcLevel = offerMeta.hevcLevel;
       if (switchDirection) request.switchDirection = true;
-      const dpr = window.devicePixelRatio || 1;
-      const rawW = Math.floor(Math.round((screen?.width || 0) * dpr) / 2) * 2;
-      const rawH = Math.floor(Math.round((screen?.height || 0) * dpr) / 2) * 2;
-      if (touchViewer) {
-        const longEdge = Number.isFinite(rawW) && Number.isFinite(rawH) ? Math.max(rawW, rawH) : 0;
-        const shortEdge = Number.isFinite(rawW) && Number.isFinite(rawH) ? Math.min(rawW, rawH) : 0;
-        request.maxWidth = Math.min(3840, Math.max(1920, longEdge || 1920));
-        request.maxHeight = Math.min(2160, Math.max(1080, shortEdge || 1080));
-      } else if (Number.isFinite(rawW) && Number.isFinite(rawH) && rawW >= 320 && rawH >= 320) {
-        request.maxWidth = rawW;
-        request.maxHeight = rawH;
+      const maxSize = resolveOfferMaxSize(touchViewer);
+      if (maxSize) {
+        request.maxWidth = maxSize.maxWidth;
+        request.maxHeight = maxSize.maxHeight;
       }
       const answer = await api('/api/offer', 'POST', request);
       session.id = answer.sessionID;
@@ -778,13 +768,13 @@ export function initSession({
           playVideo();
         }
         clearTimeout(foregroundWatchdog);
-        readDecodedFrames(session.pc).then((before) => {
-          if (before === null || current !== session) return;
+        readInboundVideoDiag(session.pc).then((before) => {
+          if (before?.framesDecoded == null || current !== session) return;
           foregroundWatchdog = setTimeout(async () => {
             if (current !== session || document.visibilityState !== 'visible' || hostUpdating || suppressAutoReconnect) return;
-            const after = await readDecodedFrames(session.pc);
+            const after = await readInboundVideoDiag(session.pc);
             if (current !== session || document.visibilityState !== 'visible') return;
-            if (after !== null && after <= before) {
+            if (after?.framesDecoded != null && after.framesDecoded <= before.framesDecoded) {
               clearAutoReconnect(true);
               connect();
             }

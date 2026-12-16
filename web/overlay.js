@@ -160,6 +160,7 @@ export function initOverlay({
   getRtcStats,
   refreshRtcStats,
   recordRtcStats,
+  readInboundVideoDiag,
   clearConnectOverlay,
   reveal,
   load,
@@ -486,21 +487,10 @@ export function initOverlay({
         return;
       }
       const ice = session.pc.iceConnectionState || 'new';
-      let pkts = 0;
-      let decoded = 0;
-      let codecMime = '';
-      try {
-        const report = await session.pc.getStats();
-        recordRtcStats?.(report, session.pc);
-        for (const s of report.values()) {
-          if (s.type === 'inbound-rtp' && s.kind === 'video') {
-            pkts = s.packetsReceived || 0;
-            decoded = s.framesDecoded || 0;
-            codecMime = s.codecId ? report.get?.(s.codecId)?.mimeType || '' : '';
-            break;
-          }
-        }
-      } catch {}
+      const diag = await readInboundVideoDiag?.(session.pc);
+      const pkts = diag?.packetsReceived || 0;
+      const decoded = diag?.framesDecoded || 0;
+      const codecMime = diag?.codec || '';
       if (hostUpdating || getCurrent() !== session || $('connection').hidden || $('connection').classList.contains('failed')) return;
       const sub = $('connectionSub');
       if (ice !== 'connected' && ice !== 'completed') {

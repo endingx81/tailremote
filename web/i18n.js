@@ -274,22 +274,6 @@ function fetchPack(lang) {
   return promise;
 }
 
-export function normalizeLanguage(raw) {
-  if (!raw || typeof raw !== 'string') return 'en';
-  const s = raw.trim();
-  if (SUPPORTED_SET.has(s)) return s;
-  const lower = s.toLowerCase();
-  if (lower.startsWith('zh')) {
-    if (lower.includes('hant') || lower.includes('tw') || lower.includes('hk') || lower.includes('mo')) {
-      return 'zh-Hant';
-    }
-    return 'zh-Hans';
-  }
-  const base = lower.split(/[-_]/)[0];
-  if (SUPPORTED_SET.has(base)) return base;
-  return 'en';
-}
-
 function matchSupportedLanguage(raw) {
   if (!raw || typeof raw !== 'string') return null;
   const s = raw.trim();
@@ -304,6 +288,10 @@ function matchSupportedLanguage(raw) {
   }
   const base = lower.split(/[-_]/)[0];
   return SUPPORTED_SET.has(base) ? base : null;
+}
+
+export function normalizeLanguage(raw) {
+  return matchSupportedLanguage(raw) ?? 'en';
 }
 
 export function detectBrowserLanguage() {
@@ -443,7 +431,7 @@ export function initLanguage() {
 
 export function localizeError(raw, code, status) {
   if (code === 'vdd-not-installed') {
-    return 'Virtual Display Driver is not installed. Click Add Virtual Display in the TailRemote panel on Windows to install it in one click.';
+    return "Virtual display isn't installed yet. Add it in TailRemote on Windows.";
   }
   if (code === 'reverse-control') {
     return 'Another device is already controlling this host.';
