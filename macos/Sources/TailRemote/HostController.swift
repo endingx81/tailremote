@@ -563,6 +563,17 @@ final class HostController {
         return [:] as [String: String]
     }
 
+    private func runDisplayMutation(_ body: () async throws -> Void) async throws {
+        let hadPendingRestore = restoreTask != nil
+        await waitForCancelledDisplayRestore()
+        do {
+            try await body()
+        } catch {
+            if hadPendingRestore && media.sessionCount == 0 && restoreTask == nil { scheduleDisplayRestore() }
+            throw error
+        }
+    }
+
     @inline(never)
     private func handleDisplaysPost(_ req: HostRequest) async throws -> Any {
         let v = try JSONObject.decode(req.body)
@@ -571,17 +582,9 @@ final class HostController {
               let hiDPI = JSONObject.bool(v, "hiDPI") else {
             throw PlatformError("Supply width, height and hiDPI.", status: 400)
         }
-        let limit = hiDPI ? 4096 : 8192
-        guard PlatformDisplays.normalizedVirtualLogicalSize(width: width, height: height, hiDPI: hiDPI) != nil else {
-            throw PlatformError("Display dimensions must be between 1 and \(limit) pixels per side.", status: 400)
-        }
-        let hadPendingRestore = restoreTask != nil
-        await waitForCancelledDisplayRestore()
-        do {
+        _ = try PlatformDisplays.validatedVirtualLogicalSize(width: width, height: height, hiDPI: hiDPI)
+        try await runDisplayMutation {
             try await displays.setVirtual(width: width, height: height, hiDPI: hiDPI)
-        } catch {
-            if hadPendingRestore && media.sessionCount == 0 && restoreTask == nil { scheduleDisplayRestore() }
-            throw error
         }
         displayError = nil
         guard let id = displays.resolve("virtual"), let row = displays.row(id) else {
@@ -596,13 +599,8 @@ final class HostController {
         guard displays.list().contains(where: { $0["isVirtual"] as? Bool == true && $0["id"] as? String == id }) else {
             throw PlatformError("Virtual display not found.", status: 404)
         }
-        let hadPendingRestore = restoreTask != nil
-        await waitForCancelledDisplayRestore()
-        do {
+        try await runDisplayMutation {
             try displays.removeVirtual()
-        } catch {
-            if hadPendingRestore && media.sessionCount == 0 && restoreTask == nil { scheduleDisplayRestore() }
-            throw error
         }
         return [:] as [String: String]
     }
@@ -625,26 +623,18 @@ final class HostController {
                 throw PlatformError("The display size must be positive.", status: 400)
             }
             if id == displays.resolve("virtual") {
-                let limit = hiDPI ? 4096 : 8192
-                guard PlatformDisplays.normalizedVirtualLogicalSize(width: width, height: height, hiDPI: hiDPI) != nil else {
-                    throw PlatformError("Display dimensions must be between 1 and \(limit) pixels per side.", status: 400)
-                }
+                _ = try PlatformDisplays.validatedVirtualLogicalSize(width: width, height: height, hiDPI: hiDPI)
             }
             target = (width, height, hiDPI)
         } else {
             throw PlatformError("Supply width, height and hiDPI, or request restore.", status: 400)
         }
-        let hadPendingRestore = restoreTask != nil
-        await waitForCancelledDisplayRestore()
-        do {
+        try await runDisplayMutation {
             if let target {
                 try await displays.match(id, width: target.width, height: target.height, hiDPI: target.hiDPI)
             } else {
                 try await displays.restoreMode(id)
             }
-        } catch {
-            if hadPendingRestore && media.sessionCount == 0 && restoreTask == nil { scheduleDisplayRestore() }
-            throw error
         }
         await media.refreshDisplayGeometry(displayID: id)
         guard let row = displays.row(id) else { throw PlatformError("This display is unavailable.", status: 404) }

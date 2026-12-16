@@ -69,12 +69,12 @@ final class PlatformDisplays {
     }
 
     private func applyVirtual(_ spec: VirtualSpec) async throws {
+        guard !configuringVirtual else {
+            throw PlatformError("A virtual display change is in progress.", status: 409)
+        }
+        configuringVirtual = true
+        defer { configuringVirtual = false }
         if let hook = applyVirtualHook {
-            guard !configuringVirtual else {
-                throw PlatformError("A virtual display change is in progress.", status: 409)
-            }
-            configuringVirtual = true
-            defer { configuringVirtual = false }
             try await hook(spec.width, spec.height, spec.hiDPI)
         } else {
             try await apply(spec)
@@ -109,19 +109,24 @@ final class PlatformDisplays {
         return (scaledW, scaledH)
     }
 
+    static func validatedVirtualLogicalSize(width: Int, height: Int, hiDPI: Bool) throws -> (width: Int, height: Int) {
+        let limit = hiDPI ? 4096 : 8192
+        guard let normalized = normalizedVirtualLogicalSize(width: width, height: height, hiDPI: hiDPI) else {
+            throw PlatformError("Display dimensions must be between 1 and \(limit) pixels per side.", status: 400)
+        }
+        return normalized
+    }
+
     func restoreVirtual() async throws {
         if let saved = try loadSavedVirtualSpec() {
             let normalized = Self.normalizedVirtualLogicalSize(width: saved.width, height: saved.height, hiDPI: saved.hiDPI)
             let spec = normalized.map { VirtualSpec(width: $0.width, height: $0.height, hiDPI: saved.hiDPI) } ?? saved
-            try await apply(spec)
+            try await applyVirtual(spec)
         }
     }
 
     func setVirtual(width: Int, height: Int, hiDPI: Bool) async throws {
-        let limit = hiDPI ? 4096 : 8192
-        guard let normalized = Self.normalizedVirtualLogicalSize(width: width, height: height, hiDPI: hiDPI) else {
-            throw PlatformError("Display dimensions must be between 1 and \(limit) pixels per side.")
-        }
+        let normalized = try Self.validatedVirtualLogicalSize(width: width, height: height, hiDPI: hiDPI)
         let spec = VirtualSpec(width: normalized.width, height: normalized.height, hiDPI: hiDPI)
         try await applyVirtual(spec)
         var next = settings
@@ -153,7 +158,6 @@ final class PlatformDisplays {
         guard (1...limit).contains(spec.width), (1...limit).contains(spec.height) else {
             throw PlatformError("Display dimensions must be between 1 and \(limit) pixels per side.")
         }
-        guard !configuringVirtual else { throw PlatformError("A virtual display change is in progress.", status: 409) }
         let desktop = NSScreen.screens.compactMap(\.platformDisplayID).filter { $0 != monitor?.displayID }
         var bounds: [CGDirectDisplayID: CGRect] = [:]
         var savedModes: [CGDirectDisplayID: CGDisplayMode] = [:]
@@ -201,8 +205,6 @@ final class PlatformDisplays {
 
     private func apply(_ spec: VirtualSpec) async throws {
         let prepared = try prepareVirtualApply(spec)
-        configuringVirtual = true
-        defer { configuringVirtual = false }
         let display = prepared.display
         let id = display.displayID
         try extendDisplay(id, origin: prepared.origin, bounds: prepared.bounds)
@@ -297,10 +299,7 @@ final class PlatformDisplays {
         }
         guard width > 0, height > 0 else { throw PlatformError("The display size must be positive.", status: 400) }
         if id == activeVirtualDisplayID {
-            let limit = hiDPI ? 4096 : 8192
-            guard let normalized = Self.normalizedVirtualLogicalSize(width: width, height: height, hiDPI: hiDPI) else {
-                throw PlatformError("Display dimensions must be between 1 and \(limit) pixels per side.", status: 400)
-            }
+            let normalized = try Self.validatedVirtualLogicalSize(width: width, height: height, hiDPI: hiDPI)
             guard let current = currentMode(for: id) else {
                 throw PlatformError("This display is unavailable.", status: 404)
             }
