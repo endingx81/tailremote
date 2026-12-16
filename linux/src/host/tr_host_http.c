@@ -302,6 +302,9 @@ static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const 
 
     pthread_mutex_unlock(&host->direct_ctrl_mu);
 
+    if (close_count > 0) {
+        tr_host_sync_sleep_inhibit(host);
+    }
     for (int i = 0; i < close_count; ++i) {
         tr_host_teardown_session_resources(to_close[i]);
     }

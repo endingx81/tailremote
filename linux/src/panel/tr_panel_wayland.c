@@ -278,7 +278,6 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
     const char *no_probe_env = getenv("TAILREMOTE_PANEL_NO_PEER_PROBE");
     bool enable_peer_probe = (p.cfg.fuzz_steps == 0) && (!no_probe_env || no_probe_env[0] == '\0');
     if (enable_peer_probe) {
-        (void)tr_panel_curl_load(&p.curl);
         if (pthread_mutex_init(&p.probe_mu, NULL) == 0) {
             p.probe_mu_init = true;
         }
@@ -531,7 +530,6 @@ cleanup:
         pthread_mutex_destroy(&p.probe_mu);
         p.probe_mu_init = false;
     }
-    tr_panel_curl_unload(&p.curl);
     if (p.inotify_fd >= 0) close(p.inotify_fd);
     shm_buf_destroy(&p.bufs[0]);
     shm_buf_destroy(&p.bufs[1]);

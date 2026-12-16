@@ -179,19 +179,32 @@ void tr_host_generate_random_hex(char *out, size_t nbytes) {
     out[nbytes * 2] = '\0';
 }
 
-void tr_host_refresh_idle_inhibit_locked(tr_host_t *host) {
-    if (!host) return;
-    bool any_connected = false;
+static bool host_any_session_connected_locked(const tr_host_t *host) {
+    if (!host || host->stopping) return false;
     for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
         if (host->sessions[i] && atomic_load(&host->sessions[i]->connected)) {
-            any_connected = true;
-            break;
+            return true;
         }
     }
+    return false;
+}
+
+void tr_host_refresh_idle_inhibit_locked(tr_host_t *host) {
+    if (!host) return;
+    bool any_connected = host_any_session_connected_locked(host);
     if (host->input) {
         tr_input_set_idle_inhibit(host->input, any_connected);
     }
+}
+
+void tr_host_sync_sleep_inhibit(tr_host_t *host) {
+    if (!host) return;
+    pthread_mutex_lock(&host->sleep_inhibit_mu);
+    pthread_mutex_lock(&host->mu);
+    bool any_connected = host_any_session_connected_locked(host);
+    pthread_mutex_unlock(&host->mu);
     tr_sleep_inhibit_set(&host->sleep_inhibit, any_connected);
+    pthread_mutex_unlock(&host->sleep_inhibit_mu);
 }
 
 bool tr_host_detach_session_locked(tr_host_t *host, tr_session_t *s) {
@@ -256,6 +269,9 @@ void tr_host_reap_stale_sessions(tr_host_t *host) {
     }
     pthread_mutex_unlock(&host->mu);
 
+    if (dead_count > 0) {
+        tr_host_sync_sleep_inhibit(host);
+    }
     for (int i = 0; i < dead_count; ++i) {
         tr_host_teardown_session_resources(dead[i]);
     }
@@ -502,6 +518,7 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
     pthread_mutex_init(&host->mu, NULL);
     pthread_mutex_init(&host->direct_ctrl_mu, NULL);
     pthread_mutex_init(&host->vdisp_mu, NULL);
+    pthread_mutex_init(&host->sleep_inhibit_mu, NULL);
     pthread_mutex_init(&host->reaper_mu, NULL);
     pthread_condattr_t cv_attr;
     pthread_condattr_init(&cv_attr);
@@ -639,6 +656,7 @@ void tr_host_stop(tr_host_t *host) {
     for (int i = 0; i < close_count; ++i) {
         tr_host_teardown_session_resources(to_close[i]);
     }
+    tr_host_sync_sleep_inhibit(host);
 
     if (host->vdisp.name[0]) {
         tr_capture_remove_headless(host->vdisp.name);
@@ -653,6 +671,7 @@ void tr_host_destroy(tr_host_t *host) {
     if (host->transfer) tr_transfer_destroy(host->transfer);
     pthread_cond_destroy(&host->reaper_cv);
     pthread_mutex_destroy(&host->reaper_mu);
+    pthread_mutex_destroy(&host->sleep_inhibit_mu);
     pthread_mutex_destroy(&host->vdisp_mu);
     pthread_mutex_destroy(&host->direct_ctrl_mu);
     pthread_mutex_destroy(&host->mu);

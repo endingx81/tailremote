@@ -1,67 +1,18 @@
 #include "tr_host_internal.h"
+#include "util/tr_curl.h"
 
-#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
-typedef struct {
-    char buf[512];
-    size_t len;
-} tr_curl_buf_t;
-
-static size_t tr_curl_write_cb(char *ptr, size_t size, size_t nmemb, void *userdata) {
-    tr_curl_buf_t *b = (tr_curl_buf_t *)userdata;
-    size_t n = size * nmemb;
-    if (!b || n == 0) return n;
-    size_t avail = sizeof(b->buf) - 1 - b->len;
-    size_t take = n < avail ? n : avail;
-    if (take > 0) {
-        memcpy(b->buf + b->len, ptr, take);
-        b->len += take;
-        b->buf[b->len] = '\0';
-    }
-    return n;
-}
-
 static bool check_peer_reverse_control(const char *peer_dns, uint16_t https_port, bool switch_direction) {
     if (!peer_dns || !peer_dns[0]) return false;
-    void *h = dlopen("libcurl.so.4", RTLD_LAZY | RTLD_LOCAL);
-    if (!h) return false;
+    const tr_curl_api_t *curl = tr_curl_get();
+    if (!curl) return false;
 
-    void *(*fn_init)(void) = NULL;
-    int (*fn_setopt)(void *, int, ...) = NULL;
-    int (*fn_perform)(void *) = NULL;
-    int (*fn_getinfo)(void *, int, ...) = NULL;
-    void (*fn_cleanup)(void *) = NULL;
-    void *(*fn_slist_append)(void *, const char *) = NULL;
-    void (*fn_slist_free)(void *) = NULL;
-
-    void *s1 = dlsym(h, "curl_easy_init");
-    void *s2 = dlsym(h, "curl_easy_setopt");
-    void *s3 = dlsym(h, "curl_easy_perform");
-    void *s4 = dlsym(h, "curl_easy_getinfo");
-    void *s5 = dlsym(h, "curl_easy_cleanup");
-    void *s6 = dlsym(h, "curl_slist_append");
-    void *s7 = dlsym(h, "curl_slist_free_all");
-    if (!s1 || !s2 || !s3 || !s4 || !s5 || !s6 || !s7) {
-        dlclose(h);
-        return false;
-    }
-    memcpy(&fn_init, &s1, sizeof(fn_init));
-    memcpy(&fn_setopt, &s2, sizeof(fn_setopt));
-    memcpy(&fn_perform, &s3, sizeof(fn_perform));
-    memcpy(&fn_getinfo, &s4, sizeof(fn_getinfo));
-    memcpy(&fn_cleanup, &s5, sizeof(fn_cleanup));
-    memcpy(&fn_slist_append, &s6, sizeof(fn_slist_append));
-    memcpy(&fn_slist_free, &s7, sizeof(fn_slist_free));
-
-    void *easy = fn_init();
-    if (!easy) {
-        dlclose(h);
-        return false;
-    }
+    void *easy = curl->easy_init();
+    if (!easy) return false;
 
     char origin[320];
     char url[384];
@@ -72,31 +23,32 @@ static bool check_peer_reverse_control(const char *peer_dns, uint16_t https_port
     }
     snprintf(url, sizeof(url), "%s/api/control-state", origin);
 
-    tr_curl_buf_t resp;
-    memset(&resp, 0, sizeof(resp));
+    char resp_buf[512];
+    resp_buf[0] = '\0';
+    tr_curl_buf_t resp = { .buf = resp_buf, .cap = sizeof(resp_buf), .len = 0 };
     void *hdrs = NULL;
 
-    fn_setopt(easy, 10002 /* CURLOPT_URL */, url);
-    fn_setopt(easy, 10004 /* CURLOPT_PROXY */, "");
-    fn_setopt(easy, 99    /* CURLOPT_NOSIGNAL */, 1L);
-    fn_setopt(easy, 155   /* CURLOPT_TIMEOUT_MS */, 3000L);
-    fn_setopt(easy, 156   /* CURLOPT_CONNECTTIMEOUT_MS */, 2000L);
-    fn_setopt(easy, 20011 /* CURLOPT_WRITEFUNCTION */, tr_curl_write_cb);
-    fn_setopt(easy, 10001 /* CURLOPT_WRITEDATA */, &resp);
+    (void)curl->easy_setopt(easy, TR_CURLOPT_URL, url);
+    (void)curl->easy_setopt(easy, TR_CURLOPT_PROXY, "");
+    (void)curl->easy_setopt(easy, TR_CURLOPT_NOSIGNAL, 1L);
+    (void)curl->easy_setopt(easy, TR_CURLOPT_TIMEOUT_MS, 3000L);
+    (void)curl->easy_setopt(easy, TR_CURLOPT_CONNECTTIMEOUT_MS, 2000L);
+    (void)curl->easy_setopt(easy, TR_CURLOPT_WRITEFUNCTION, tr_curl_write_buf_cb);
+    (void)curl->easy_setopt(easy, TR_CURLOPT_WRITEDATA, &resp);
 
     if (switch_direction) {
         char origin_hdr[352];
         snprintf(origin_hdr, sizeof(origin_hdr), "Origin: %s", origin);
-        hdrs = fn_slist_append(hdrs, origin_hdr);
-        fn_setopt(easy, 47    /* CURLOPT_POST */, 1L);
-        fn_setopt(easy, 60    /* CURLOPT_POSTFIELDSIZE */, 0L);
-        fn_setopt(easy, 10023 /* CURLOPT_HTTPHEADER */, hdrs);
+        hdrs = curl->slist_append(hdrs, origin_hdr);
+        (void)curl->easy_setopt(easy, TR_CURLOPT_POST, 1L);
+        (void)curl->easy_setopt(easy, TR_CURLOPT_POSTFIELDSIZE, 0L);
+        (void)curl->easy_setopt(easy, TR_CURLOPT_HTTPHEADER, hdrs);
     }
 
     bool viewing = false;
-    if (fn_perform(easy) == 0) {
+    if (curl->easy_perform(easy) == 0) {
         long code = 0;
-        fn_getinfo(easy, 2097154 /* CURLINFO_RESPONSE_CODE */, &code);
+        (void)curl->easy_getinfo(easy, TR_CURLINFO_RESPONSE_CODE, &code);
         if (code == 200 && resp.len > 0) {
             tr_jv_t *root = tr_json_parse(resp.buf, resp.len);
             if (tr_jv_is_obj(root)) {
@@ -106,9 +58,8 @@ static bool check_peer_reverse_control(const char *peer_dns, uint16_t https_port
         }
     }
 
-    if (hdrs) fn_slist_free(hdrs);
-    fn_cleanup(easy);
-    dlclose(h);
+    if (hdrs) curl->slist_free_all(hdrs);
+    curl->easy_cleanup(easy);
     return viewing && !switch_direction;
 }
 
@@ -448,6 +399,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         need_wake = tr_host_update_idle_state_locked(host);
     }
     pthread_mutex_unlock(&host->mu);
+    if (published) tr_host_sync_sleep_inhibit(host);
     if (need_wake) tr_host_wake_reaper(host);
 
     if (!published) {

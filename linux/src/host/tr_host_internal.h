@@ -107,6 +107,7 @@ struct tr_host {
     pthread_mutex_t mu;
     pthread_mutex_t direct_ctrl_mu;
     pthread_mutex_t vdisp_mu;
+    pthread_mutex_t sleep_inhibit_mu;
     bool stopping;
     uint64_t direct_auth_gen;
     int pending_offers;
@@ -135,6 +136,7 @@ bool tr_host_direct_token_matches(const char *candidate, const char *expected);
 void tr_host_format_direct_share_url(const char *ip, uint16_t port, const char *token,
                                      char *out, size_t cap);
 void tr_host_refresh_idle_inhibit_locked(tr_host_t *host);
+void tr_host_sync_sleep_inhibit(tr_host_t *host);
 bool tr_host_detach_session_locked(tr_host_t *host, tr_session_t *s);
 void tr_host_wake_reaper(tr_host_t *host);
 bool tr_host_update_idle_state_locked(tr_host_t *host);

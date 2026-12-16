@@ -96,6 +96,9 @@ set(TR_WOL_SOURCES
 set(TR_LINUX_SOURCES
   src/tr_json.c
   src/tr_proc.c
+  src/util/tr_proc_spawn.c
+  src/util/tr_curl.c
+  src/util/tr_hypr.c
   src/tr_settings.c
   src/tr_tailscale.c
   src/transfer/tr_transfer.c
@@ -210,6 +213,8 @@ if(BUILD_TESTING)
     tests/test_input_xkb.c
     src/input/tr_input_xkb.c
     src/input/tr_input_hypr.c
+    src/util/tr_hypr.c
+    src/tr_proc.c
     src/tr_json.c
   )
   target_include_directories(test_input_xkb PRIVATE
@@ -227,9 +232,11 @@ if(BUILD_TESTING)
   add_executable(test_proc
     tests/test_proc.c
     src/tr_proc.c
+    src/util/tr_proc_spawn.c
   )
   target_include_directories(test_proc PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
   )
   target_compile_definitions(test_proc PRIVATE _GNU_SOURCE)
   target_compile_options(test_proc PRIVATE -Wall -Wextra -Werror)
@@ -238,8 +245,10 @@ if(BUILD_TESTING)
   add_executable(test_vdisp_lifecycle
     tests/test_vdisp_lifecycle.c
     src/capture/tr_capture_displays.c
+    src/util/tr_hypr.c
     src/tr_json.c
     src/tr_proc.c
+    src/util/tr_proc_spawn.c
   )
   target_include_directories(test_vdisp_lifecycle PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -259,6 +268,7 @@ if(BUILD_TESTING)
     src/panel/tr_panel_layout.c
     src/tr_json.c
     src/tr_proc.c
+    src/util/tr_proc_spawn.c
   )
   target_include_directories(test_update_check PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -287,6 +297,7 @@ if(BUILD_TESTING)
   add_executable(test_wol
     tests/test_wol.c
     ${TR_WOL_SOURCES}
+    src/util/tr_curl.c
     src/tr_settings.c
     src/tr_json.c
   )
@@ -299,7 +310,7 @@ if(BUILD_TESTING)
     -Wall -Wextra -Werror
     $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
   )
-  target_link_libraries(test_wol PRIVATE dl)
+  target_link_libraries(test_wol PRIVATE dl pthread)
   add_test(NAME test_wol COMMAND test_wol)
 
   add_executable(test_vaapi_hevc_geom

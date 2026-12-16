@@ -4,7 +4,7 @@
 
 #include "tr_capture_internal.h"
 #include "tr_json.h"
-#include "tr_proc.h"
+#include "util/tr_hypr.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -17,10 +17,7 @@ enum {
 };
 
 static int run_hyprctl(const char *const argv[], char **out_buf, size_t *out_len) {
-    int exit_code = -1;
-    int rc = tr_proc_capture(argv, TR_HYPRCTL_TIMEOUT_MS, TR_HYPRCTL_MAX_BYTES,
-                             false, out_buf, out_len, &exit_code);
-    return (rc == 0 && exit_code == 0) ? 0 : -1;
+    return tr_hypr_ctl_run(argv, TR_HYPRCTL_TIMEOUT_MS, TR_HYPRCTL_MAX_BYTES, out_buf, out_len);
 }
 
 int tr_capture_list_displays(tr_display_t *out, int max_out) {
