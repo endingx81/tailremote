@@ -69,14 +69,35 @@ final class PlatformDisplays {
         return settings.virtualDisplay
     }
 
+    static func normalizedVirtualLogicalSize(width: Int, height: Int, hiDPI: Bool) -> (width: Int, height: Int)? {
+        let limit = hiDPI ? 4096 : 8192
+        guard (1...limit).contains(width), (1...limit).contains(height) else { return nil }
+        let minWidth = 640
+        let minHeight = 600
+        if width >= minWidth && height >= minHeight {
+            return (width, height)
+        }
+        let scale = max(Double(minWidth) / Double(width), Double(minHeight) / Double(height))
+        let scaledW = max(minWidth, Int((Double(width) * scale / 2.0).rounded()) * 2)
+        let scaledH = max(minHeight, Int((Double(height) * scale / 2.0).rounded()) * 2)
+        guard scaledW <= limit, scaledH <= limit else { return nil }
+        return (scaledW, scaledH)
+    }
+
     func restoreVirtual() async throws {
-        if let spec = try loadSavedVirtualSpec() {
+        if let saved = try loadSavedVirtualSpec() {
+            let normalized = Self.normalizedVirtualLogicalSize(width: saved.width, height: saved.height, hiDPI: saved.hiDPI)
+            let spec = normalized.map { VirtualSpec(width: $0.width, height: $0.height, hiDPI: saved.hiDPI) } ?? saved
             try await apply(spec)
         }
     }
 
     func setVirtual(width: Int, height: Int, hiDPI: Bool) async throws {
-        let spec = VirtualSpec(width: width, height: height, hiDPI: hiDPI)
+        let limit = hiDPI ? 4096 : 8192
+        guard let normalized = Self.normalizedVirtualLogicalSize(width: width, height: height, hiDPI: hiDPI) else {
+            throw PlatformError("Display dimensions must be between 1 and \(limit) pixels per side.")
+        }
+        let spec = VirtualSpec(width: normalized.width, height: normalized.height, hiDPI: hiDPI)
         try await apply(spec)
         var next = settings
         next.virtualDisplay = spec
@@ -177,7 +198,7 @@ final class PlatformDisplays {
                 if lastResult == .success { break }
             }
             guard lastResult == .success else {
-                throw PlatformError("macOS could not activate virtual display mode \(mode.ioDisplayModeID) (\(lastResult.rawValue)).")
+                throw PlatformError("macOS could not activate the requested virtual display mode.")
             }
         }
         if CGDisplayIsInMirrorSet(id) != 0 { try extendDisplay(id, origin: prepared.origin, bounds: prepared.bounds) }
@@ -196,10 +217,11 @@ final class PlatformDisplays {
     private func publishedMode(for spec: VirtualSpec, on id: CGDirectDisplayID) async throws -> CGDisplayMode {
         let scale = spec.hiDPI ? 2 : 1
         func lookup() -> CGDisplayMode? {
-            PlatformDisplayMode.available(on: id).first {
+            let matches = PlatformDisplayMode.available(on: id).filter {
                 $0.width == spec.width && $0.height == spec.height &&
                 $0.pixelWidth == spec.width * scale && $0.pixelHeight == spec.height * scale
             }
+            return matches.first(where: { $0.isUsableForDesktopGUI() }) ?? matches.first
         }
         if let mode = lookup() { return mode }
 
