@@ -148,6 +148,7 @@ struct TSAccess: Sendable {
 
     static let defaultCandidatePaths = [
         "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+        "/Applications/Tailscale.localized/Tailscale.app/Contents/MacOS/Tailscale",
         "/opt/homebrew/bin/tailscale",
         "/usr/local/bin/tailscale"
     ]
