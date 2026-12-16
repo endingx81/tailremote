@@ -58,3 +58,13 @@ export function copyTextViaExecCommand(text) {
   ta.remove?.();
   return ok;
 }
+
+export async function copyTextToClipboard(text) {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {}
+  }
+  return copyTextViaExecCommand(text);
+}
