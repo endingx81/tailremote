@@ -144,20 +144,42 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
             tr_tailscale_peer_network_path(&host->ts, s->owner, npath, sizeof(npath));
         }
 
+        char backend[sizeof(s->backend)];
+        char last_error[sizeof(s->last_error)];
+        uint32_t frame_width = 0;
+        uint32_t frame_height = 0;
+        uint32_t target_bitrate_bps = 0;
+        uint32_t max_bitrate_bps = 0;
+        int capture_fps = 0;
+        double total_encode_sec = 0.0;
+
+        pthread_mutex_lock(&s->media_mu);
+        memcpy(backend, s->backend, sizeof(backend));
+        backend[sizeof(backend) - 1] = '\0';
+        frame_width = s->frame_width;
+        frame_height = s->frame_height;
+        target_bitrate_bps = s->target_bitrate_bps;
+        max_bitrate_bps = s->max_bitrate_bps;
+        capture_fps = s->fps;
+        total_encode_sec = s->total_encode_sec;
+        memcpy(last_error, s->last_error, sizeof(last_error));
+        last_error[sizeof(last_error) - 1] = '\0';
+        pthread_mutex_unlock(&s->media_mu);
+
         tr_jb_t jb;
         tr_jb_init(&jb, 512);
         tr_jb_obj_begin(&jb);
-        tr_jb_kv_str(&jb, "encoderImplementation", s->backend[0] ? s->backend : "vaapi");
+        tr_jb_kv_str(&jb, "encoderImplementation", backend[0] ? backend : "vaapi");
         tr_jb_kv_bool(&jb, "powerEfficientEncoder", true);
         tr_jb_kv_uint(&jb, "framesEncoded", atomic_load(&s->frames_encoded));
-        tr_jb_kv_uint(&jb, "frameWidth", s->frame_width);
-        tr_jb_kv_uint(&jb, "frameHeight", s->frame_height);
+        tr_jb_kv_uint(&jb, "frameWidth", frame_width);
+        tr_jb_kv_uint(&jb, "frameHeight", frame_height);
         tr_jb_kv_uint(&jb, "targetBitrate",
-                      rstats.target_bitrate_bps ? rstats.target_bitrate_bps : s->target_bitrate_bps);
-        tr_jb_kv_uint(&jb, "maxBitrate", s->max_bitrate_bps);
-        tr_jb_kv_int(&jb, "captureFps", s->fps);
-        tr_jb_kv_double(&jb, "totalEncodeTime", s->total_encode_sec);
-        tr_jb_kv_str(&jb, "error", s->last_error);
+                      rstats.target_bitrate_bps ? rstats.target_bitrate_bps : target_bitrate_bps);
+        tr_jb_kv_uint(&jb, "maxBitrate", max_bitrate_bps);
+        tr_jb_kv_int(&jb, "captureFps", capture_fps);
+        tr_jb_kv_double(&jb, "totalEncodeTime", total_encode_sec);
+        tr_jb_kv_str(&jb, "error", last_error);
         if (npath[0]) tr_jb_kv_str(&jb, "networkPath", npath);
         tr_jb_obj_end(&jb);
         pthread_mutex_unlock(&host->mu);
@@ -226,25 +248,35 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
             tailhttp_send_error(conn, 404, "Session closed", NULL, false);
             return;
         }
-        int new_fps = s->fps;
+        int new_fps = 0;
         const tr_jv_t *fv = tr_jv_get(body, "fps");
-        if (fv && tr_host_parse_valid_fps(fv, &new_fps)) s->fps = new_fps;
-        if (tr_jv_bool(tr_jv_get(body, "updateBitrate"), false)) {
-            uint32_t cap = s->max_bitrate_bps;
-            if (tr_host_parse_bitrate_limit(body, &cap)) {
-                s->max_bitrate_bps = cap;
-                if (s->rtc) tailrtc_set_bitrate_limits(s->rtc, 300000u, cap);
-                pthread_mutex_lock(&s->media_mu);
-                if (s->enc) tr_encoder_set_bitrate(s->enc, cap);
-                pthread_mutex_unlock(&s->media_mu);
-            }
-        }
+        bool has_fps = fv && tr_host_parse_valid_fps(fv, &new_fps);
+
+        uint32_t new_cap = 0;
+        bool has_bitrate = tr_jv_bool(tr_jv_get(body, "updateBitrate"), false) &&
+                           tr_host_parse_bitrate_limit(body, &new_cap);
+
         const tr_jv_t *sc = tr_jv_get(body, "showCursor");
-        if (tr_jv_is_bool(sc)) {
-            s->show_cursor = tr_jv_bool(sc, s->show_cursor);
+        bool has_cursor = tr_jv_is_bool(sc);
+
+        if (has_fps || has_bitrate || has_cursor) {
             pthread_mutex_lock(&s->media_mu);
-            if (s->cap) tr_capture_set_show_cursor(s->cap, s->show_cursor);
+            if (has_fps) s->fps = new_fps;
+            if (has_bitrate) {
+                s->max_bitrate_bps = new_cap;
+                if (s->target_bitrate_bps > new_cap) {
+                    s->target_bitrate_bps = new_cap;
+                    if (s->enc) tr_encoder_set_bitrate(s->enc, new_cap);
+                }
+            }
+            if (has_cursor) {
+                s->show_cursor = tr_jv_bool(sc, s->show_cursor);
+                if (s->cap) tr_capture_set_show_cursor(s->cap, s->show_cursor);
+            }
             pthread_mutex_unlock(&s->media_mu);
+        }
+        if (has_bitrate && s->rtc) {
+            tailrtc_set_bitrate_limits(s->rtc, 300000u, new_cap);
         }
         pthread_mutex_unlock(&host->mu);
         tr_json_free(body);
@@ -274,10 +306,11 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
             tailhttp_send_error(conn, 404, "Session closed", NULL, false);
             return;
         }
-        int new_fps = s->fps;
+        int new_fps = 0;
         const tr_jv_t *fv = tr_jv_get(body, "fps");
-        if (fv && tr_host_parse_valid_fps(fv, &new_fps)) s->fps = new_fps;
+        bool has_fps = fv && tr_host_parse_valid_fps(fv, &new_fps);
         pthread_mutex_lock(&s->media_mu);
+        if (has_fps) s->fps = new_fps;
         tr_capture_t *old_cap = s->cap;
         s->cap = NULL;
         pthread_mutex_unlock(&s->media_mu);

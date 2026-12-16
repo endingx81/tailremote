@@ -100,6 +100,17 @@ typedef struct {
     bool wake_is_err;
     int wake_evfd;
 
+    /* Async live-state refresh worker */
+    pthread_t refresh_thread;
+    pthread_mutex_t refresh_mu;
+    bool refresh_mu_init;
+    bool refresh_thread_active;
+    bool refresh_done;
+    bool refresh_queued;
+    uint64_t refresh_gen;
+    uint64_t refresh_start_gen;
+    tr_panel_state_t *refresh_result;
+
     /* Async update launcher worker */
     pthread_t update_thread;
     pthread_mutex_t update_mu;
@@ -130,6 +141,10 @@ typedef struct {
 
 void tr_panel_start_peer_probe_async(tr_wl_panel_t *p);
 void tr_panel_poll_peer_probe_result(tr_wl_panel_t *p);
+void tr_panel_start_refresh_async(tr_wl_panel_t *p);
+void tr_panel_invalidate_refresh(tr_wl_panel_t *p);
+void tr_panel_poll_refresh_result(tr_wl_panel_t *p);
+void tr_panel_cleanup_refresh(tr_wl_panel_t *p);
 
 bool tr_panel_gfx_load(tr_gfx_t *g);
 void tr_panel_gfx_unload(tr_gfx_t *g);

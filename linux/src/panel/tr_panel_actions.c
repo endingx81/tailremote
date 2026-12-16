@@ -271,6 +271,7 @@ static void action_toggle_direct(tr_wl_panel_t *p) {
     if (p->state.direct_enabled && p->state.direct_addr_count == 0) {
         p->state.direct_addr_count = tr_tailscale_local_ipv4s(p->state.direct_addrs, 8);
     }
+    tr_panel_invalidate_refresh(p);
     tr_panel_update_direct_url_and_qr(&p->state);
     tr_panel_relayout(p);
 }
@@ -322,6 +323,7 @@ void tr_panel_action_commit_port_edit(tr_wl_panel_t *p) {
     }
     p->state.port_editing = false;
     p->state.port_err = false;
+    tr_panel_invalidate_refresh(p);
     tr_panel_update_direct_url_and_qr(&p->state);
     tr_panel_show_toast(p, "Direct Network port updated", 1800);
 }
@@ -343,6 +345,7 @@ static void action_rotate_direct_token(tr_wl_panel_t *p) {
         tr_panel_show_toast(p, err[0] ? err : "Failed to rotate Direct Network token", 2000);
         return;
     }
+    tr_panel_invalidate_refresh(p);
     tr_panel_update_direct_url_and_qr(&p->state);
     tr_panel_show_toast(p, "Direct Network token rotated", 1600);
 }
@@ -351,6 +354,7 @@ static void action_toggle_launch_at_login(tr_wl_panel_t *p) {
     bool next = !p->state.launch_at_login;
     if (tr_panel_autostart_set_enabled(next)) {
         p->state.launch_at_login = next;
+        tr_panel_invalidate_refresh(p);
         p->dirty = true;
     } else {
         tr_panel_show_toast(p, "Could not update autostart entry", 2000);
