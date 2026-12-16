@@ -16,7 +16,7 @@
 namespace tv::host_detail {
 using Req = http::Request;
 using Res = http::Response;
-struct Active { std::string owner, displayID, hostIP; bool direct = false; std::shared_ptr<Session> session; };
+struct Active { std::string owner, hostIP; bool direct = false; std::shared_ptr<Session> session; };
 using SessionMap = tv::FlatMap<std::string, Active>;
 struct AuthFailures {
     tv::FlatMap<std::string, std::vector<std::chrono::steady_clock::time_point>> byPeer;

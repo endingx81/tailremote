@@ -182,18 +182,6 @@ LRESULT handlePanelAppMessage(HWND w, UINT msg, WPARAM a, LPARAM b) {
         }
         return 0;
     }
-    case vddActionDone: {
-        std::unique_ptr<std::wstring> err((std::wstring *)b);
-        vddBusy = false;
-        if (!window || !IsWindow(w))
-            return 0;
-        if (err && !err->empty()) {
-            auto body = tv::i18n::format(T(tv::i18n::Key::VddFailedBodyFmt), L"{error}", *err);
-            MessageBoxW(window, body.c_str(), T(tv::i18n::Key::VddFailedTitle).c_str(), MB_ICONWARNING);
-        }
-        refresh();
-        return 0;
-    }
     case triggerManualUpdateCheck:
         startUpdateCheck(true);
         return 0;

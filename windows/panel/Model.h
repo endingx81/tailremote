@@ -31,8 +31,6 @@ struct Snapshot {
     std::wstring name, networkError, url;
     int displays = 0, connections = 0;
     bool reachable = false, login = false, remoteUnlock = false, writeFailed = false;
-    bool hasVirtualDisplay = false, vddDriverInstalled = false;
-    std::string virtualDisplayId;
     bool directEnabled = false;
     int directPort = 7444;
     std::wstring directError;
@@ -133,15 +131,7 @@ inline Snapshot fetch(std::optional<bool> setting) {
     if (auto dt = status.str("deviceType"); !dt.empty()) s.deviceType = std::move(dt);
     s.url = wide(status.str("url"));
     s.networkError = wide(status.str("networkError"));
-    auto displays = status["displays"];
-    s.displays = int(displays.size());
-    s.vddDriverInstalled = status.boolean("virtualDisplayDriverInstalled", false);
-    displays.forEachArray([&](tv::JsonVal d) {
-        if (!s.hasVirtualDisplay && d.isObject() && d.boolean("isVirtual", false)) {
-            s.hasVirtualDisplay = true;
-            s.virtualDisplayId = d.str("id", "virtual");
-        }
-    });
+    s.displays = int(status["displays"].size());
     s.connections = status.i32("connections", 0);
     status["sessions"].forEachArray([&](tv::JsonVal sess) {
         if (!sess.isObject()) return;
@@ -176,27 +166,6 @@ inline Snapshot fetch(std::optional<bool> setting) {
 inline bool postSettings(const std::string &payload) {
     auto conn = tv::http::connectDirect(L"127.0.0.1", apiPort(), 2000, 2000, 2000, 4000);
     return conn && static_cast<bool>(request(conn, L"/api/settings", payload));
-}
-inline std::optional<std::wstring> createVirtualDisplay(int width = 1920, int height = 1080, bool hiDPI = false) {
-    auto conn = tv::http::connectDirect(L"127.0.0.1", apiPort(), 2000, 2000, 5000, 15000);
-    if (!conn) return L"Host unavailable";
-    auto body = tv::MutJsonDoc::object();
-    body.root().set("width", width).set("height", height).set("hiDPI", hiDPI);
-    std::string err;
-    if (!request(conn, L"/api/displays", body.dump(), &err))
-        return wide(err.empty() ? "host request failed" : err);
-    return std::nullopt;
-}
-inline std::optional<std::wstring> removeVirtualDisplay(const std::string &id = "virtual") {
-    std::wstring path = L"/api/displays/" + wide(id.empty() ? "virtual" : id);
-    tv::http::RequestOptions opts;
-    opts.method = L"DELETE";
-    opts.path = path.c_str();
-    opts.headers = originHeader().c_str();
-    auto resp = tv::http::requestDirect(L"127.0.0.1", apiPort(), opts, 2000, 2000, 5000, 15000);
-    if (!resp.transportOk) return L"Host unavailable";
-    if (resp.status != 200) return L"Could not remove virtual display";
-    return std::nullopt;
 }
 inline std::optional<std::wstring> updateDirect(const std::string &payload) {
     auto conn = tv::http::connectDirect(L"127.0.0.1", apiPort(), 2000, 2000, 2000, 4000);

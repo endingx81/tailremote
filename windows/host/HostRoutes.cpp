@@ -509,7 +509,6 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         const auto reqOwner=ownerOf(r);
         std::vector<std::shared_ptr<Session>> toNotify;
         std::shared_ptr<Session> initiatorToSwitch;
-        std::string initiatorKey;
         std::string expectedDisplayId;
         Display switchedDisplay{};
         auto responseDoc = MutJsonDoc::object();
@@ -517,16 +516,16 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             d=findDisplay();
             if(d==list.end()) return replyError(res, "Display disconnected", 404);
             for(const auto& [key,active]:sessions) {
-                auto matches=[&](auto& disp){return disp.id==active.displayID;};
+                const auto activeDisplayId = active.session->currentDisplayId();
+                auto matches=[&](auto& disp){return disp.id==activeDisplayId;};
                 auto old=std::find_if(before.begin(),before.end(),matches);
                 if(key==initiator && active.owner==reqOwner &&
-                   (active.displayID==d->id || active.displayID==beforeId)) {
-                    const bool idChanged = active.displayID != d->id;
+                   (activeDisplayId==d->id || activeDisplayId==beforeId)) {
+                    const bool idChanged = activeDisplayId != d->id;
                     if(idChanged || old==before.end() ||
                        !EqualRect(&old->bounds,&d->bounds) || old->refreshRate!=d->refreshRate) {
                         initiatorToSwitch=active.session;
-                        initiatorKey=key;
-                        expectedDisplayId=active.displayID;
+                        expectedDisplayId=activeDisplayId;
                         switchedDisplay=*d;
                     }
                     continue;
@@ -538,17 +537,10 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             modes::writeRow(responseDoc.root(), *d);
         }
         lock.unlock();
-        if (initiatorToSwitch) {
-            if (!initiatorToSwitch->switchDisplay(switchedDisplay, std::nullopt, std::nullopt,
-                                                  std::nullopt, expectedDisplayId)) {
-                responseDoc.root().set("reconnectRequired", true);
-            } else {
-                std::lock_guard relock(mutex);
-                if (auto i = sessions.find(initiatorKey);
-                    i != sessions.end() && i->second.session == initiatorToSwitch) {
-                    i->second.displayID = initiatorToSwitch->currentDisplayId();
-                }
-            }
+        if (initiatorToSwitch &&
+            !initiatorToSwitch->switchDisplay(switchedDisplay, std::nullopt, std::nullopt,
+                                              std::nullopt, expectedDisplayId)) {
+            responseDoc.root().set("reconnectRequired", true);
         }
         for (const auto& s : toNotify) s->displayChanged();
         reply(res, responseDoc);

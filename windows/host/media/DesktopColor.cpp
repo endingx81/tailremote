@@ -291,6 +291,9 @@ ID3D11Texture2D* Desktop::tonemapToBgra(ID3D11Texture2D* texture, const D3D11_TE
 
 ID3D11ShaderResourceView* Desktop::resolveSourceSrv(ID3D11Texture2D* texture,
     const D3D11_TEXTURE2D_DESC& srcDesc, ComPtr<ID3D11ShaderResourceView>& directSrv, std::string* err) {
+    if (texture == composited_.Get() && compositedSrv_) {
+        return compositedSrv_.Get();
+    }
     const DXGI_FORMAT viewFormat = resolveSrvFormat(srcDesc.Format);
     if ((srcDesc.BindFlags & D3D11_BIND_SHADER_RESOURCE) != 0) {
         D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};

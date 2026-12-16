@@ -161,7 +161,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 rejectStatus = 401;
                 rejectMsg = "Authentication required.";
             } else {
-                sessions.emplace(key, Active{owner, targetDisplay.id, ip, isDirect, session});
+                sessions.emplace(key, Active{owner, ip, isDirect, session});
                 idleSince.reset();
             }
         }
@@ -301,12 +301,6 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             if (!session->switchDisplay(targetDisplay, fps, cap, showCursor)) {
                 return replyError(res, session->expired() ? "Session closed" : "Could not switch display",
                                   session->expired() ? 404 : 500);
-            }
-            {
-                std::lock_guard lock(mutex);
-                if (auto i = sessions.find(r.segment); i != sessions.end() && i->second.session == session) {
-                    i->second.displayID = session->currentDisplayId();
-                }
             }
             return replyEmpty(res);
         }

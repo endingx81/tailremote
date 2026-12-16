@@ -442,35 +442,6 @@ void openVddDialog() {
                                         GetModuleHandleW(nullptr), nullptr);
 }
 
-void triggerVirtualDisplayAction() {
-    if (dialogs.vddBusy || !model.reachable)
-        return;
-    if (model.hasVirtualDisplay) {
-        dialogs.vddBusy = true;
-        HWND owner = mainWindow;
-        std::string vid = model.virtualDisplayId;
-        std::thread([owner, vid] {
-            auto err = removeVirtualDisplay(vid);
-            auto *ptr = err ? new std::wstring(*err) : nullptr;
-            if (!PostMessageW(owner, vddActionDone, 0, (LPARAM)ptr))
-                delete ptr;
-        }).detach();
-        return;
-    }
-    if (!model.vddDriverInstalled) {
-        openVddDialog();
-        return;
-    }
-    dialogs.vddBusy = true;
-    HWND owner = mainWindow;
-    std::thread([owner] {
-        auto err = createVirtualDisplay(1920, 1080, false);
-        auto *ptr = err ? new std::wstring(*err) : nullptr;
-        if (!PostMessageW(owner, vddActionDone, 1, (LPARAM)ptr))
-            delete ptr;
-    }).detach();
-}
-
 // --- Software Update ---
 
 void startUpdateCheck(bool manual) {

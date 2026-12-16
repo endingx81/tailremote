@@ -155,6 +155,7 @@ private:
     ComPtr<ID3D11Texture2D> composited_;
     ComPtr<IDXGISurface1> compositedSurface_;
     ComPtr<ID3D11RenderTargetView> compositedRtv_;
+    ComPtr<ID3D11ShaderResourceView> compositedSrv_;
     int width_, height_;
 };
 }

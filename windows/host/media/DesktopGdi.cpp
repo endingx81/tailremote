@@ -11,12 +11,14 @@ bool Desktop::ensureCompositedSurface(UINT width, UINT height) {
     if (composited_) {
         D3D11_TEXTURE2D_DESC cached{};
         composited_->GetDesc(&cached);
-        if (cached.Width == width && cached.Height == height && compositedSurface_ && compositedRtv_) {
+        if (cached.Width == width && cached.Height == height &&
+            compositedSurface_ && compositedRtv_ && compositedSrv_) {
             return true;
         }
         composited_.Reset();
         compositedSurface_.Reset();
         compositedRtv_.Reset();
+        compositedSrv_.Reset();
     }
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = width;
@@ -30,10 +32,12 @@ bool Desktop::ensureCompositedSurface(UINT width, UINT height) {
     desc.MiscFlags = D3D11_RESOURCE_MISC_GDI_COMPATIBLE;
     if (FAILED(device_->CreateTexture2D(&desc, nullptr, &composited_)) ||
         FAILED(composited_.As(&compositedSurface_)) ||
-        FAILED(device_->CreateRenderTargetView(composited_.Get(), nullptr, &compositedRtv_))) {
+        FAILED(device_->CreateRenderTargetView(composited_.Get(), nullptr, &compositedRtv_)) ||
+        FAILED(device_->CreateShaderResourceView(composited_.Get(), nullptr, &compositedSrv_))) {
         composited_.Reset();
         compositedSurface_.Reset();
         compositedRtv_.Reset();
+        compositedSrv_.Reset();
         return false;
     }
     return true;
@@ -234,6 +238,7 @@ bool Desktop::initSoftwareGdiFallback(std::string* err, bool recoverable) {
     formats_.Reset();
     processorContext_.Reset();
     video_.Reset();
+    compositedSrv_.Reset();
     compositedRtv_.Reset();
     compositedSurface_.Reset();
     composited_.Reset();
