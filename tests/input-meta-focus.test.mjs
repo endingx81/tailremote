@@ -530,3 +530,121 @@ test('dismissing a transfer toast restores stage focus only when connection and 
   dismiss.onclick();
   assert.equal(globalThis.document.activeElement, h.stage);
 });
+
+test('Windows host forwards HangulMode as Lang1 across Lang1, AltRight, degraded keyup, and empty code', () => {
+  const winNav = { platform: 'Win32', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' };
+  const { sent, input, dispatchStageKey, dispatchWindowKey } = createHarness({
+    nav: winNav,
+    getHost: () => ({ platform: 'windows' }),
+  });
+
+  // Direct Lang1 + HangulMode
+  const d1 = dispatchStageKey('keydown', { code: 'Lang1', key: 'HangulMode' });
+  const u1 = dispatchStageKey('keyup', { code: 'Lang1', key: 'HangulMode' });
+  assert.equal(d1.prevented, true);
+  assert.equal(u1.prevented, true);
+
+  // AltRight + HangulMode with repeat and degraded keyup (key: 'Alt')
+  dispatchStageKey('keydown', { code: 'AltRight', key: 'HangulMode' });
+  dispatchStageKey('keydown', { code: 'AltRight', key: 'Process', repeat: true });
+  dispatchStageKey('keyup', { code: 'AltRight', key: 'Alt' });
+
+  // AltRight + HangulMode cleared by releaseAll() followed by late degraded keyup
+  dispatchStageKey('keydown', { code: 'AltRight', key: 'HangulMode' });
+  input.releaseAll();
+  dispatchStageKey('keyup', { code: 'AltRight', key: 'Alt' });
+
+  // Omitted keyup on AltRight + HangulMode followed by ordinary AltRight
+  dispatchStageKey('keydown', { code: 'AltRight', key: 'HangulMode' });
+  dispatchStageKey('keydown', { code: 'AltRight', key: 'Alt', altKey: true });
+  dispatchStageKey('keyup', { code: 'AltRight', key: 'Alt', altKey: false });
+
+  // Empty and Unidentified codes with repeat + degraded keyup on both stage and window fallback handlers,
+  // including interleaved unrelated missing-code events and location-preserving repeats.
+  for (const emptyCode of ['', 'Unidentified']) {
+    dispatchStageKey('keydown', { code: emptyCode, key: 'HangulMode', keyCode: 21, location: 2 });
+    dispatchStageKey('keydown', { code: emptyCode, key: 'AudioVolumeUp', keyCode: 175, repeat: true });
+    dispatchStageKey('keyup', { code: emptyCode, key: 'AudioVolumeUp', keyCode: 175 });
+    dispatchStageKey('keyup', { code: emptyCode, key: 'Unidentified', keyCode: 175 });
+    dispatchStageKey('keydown', { code: emptyCode, key: 'Process', keyCode: 229, location: 0, repeat: true });
+    dispatchStageKey('keydown', { code: emptyCode, key: 'Alt', keyCode: 18, location: 1, repeat: true });
+    dispatchStageKey('keyup', { code: emptyCode, key: 'Alt', keyCode: 18, location: 1 });
+    dispatchStageKey('keyup', { code: emptyCode, key: 'Alt', keyCode: 18, location: 2 });
+
+    globalThis.document.activeElement = globalThis.document.body;
+    dispatchWindowKey('keydown', { code: emptyCode, key: 'HangulMode', keyCode: 21, location: 2 });
+    globalThis.document.activeElement = globalThis.document.body;
+    dispatchWindowKey('keydown', { code: emptyCode, key: 'AudioVolumeUp', keyCode: 175, repeat: true });
+    assert.equal(globalThis.document.activeElement, globalThis.document.body);
+    dispatchWindowKey('keyup', { code: emptyCode, key: 'AudioVolumeUp', keyCode: 175 });
+    dispatchWindowKey('keydown', { code: emptyCode, key: 'Process', keyCode: 229, location: 0, repeat: true });
+    globalThis.document.activeElement = globalThis.document.body;
+    dispatchWindowKey('keydown', { code: emptyCode, key: 'Alt', keyCode: 18, location: 1, repeat: true });
+    assert.equal(globalThis.document.activeElement, globalThis.document.body);
+    dispatchWindowKey('keyup', { code: emptyCode, key: 'Alt', keyCode: 18, location: 1 });
+    dispatchWindowKey('keyup', { code: emptyCode, key: 'Alt', keyCode: 18, location: 2 });
+  }
+
+  assert.deepEqual(keyFrames(sent), [
+    { action: 'down', code: 'Lang1', modifiers: 0, repeat: false },
+    { action: 'up', code: 'Lang1', modifiers: 0, repeat: false },
+    { action: 'down', code: 'Lang1', modifiers: 0, repeat: false },
+    { action: 'down', code: 'Lang1', modifiers: 0, repeat: true },
+    { action: 'up', code: 'Lang1', modifiers: 0, repeat: false },
+    { action: 'down', code: 'Lang1', modifiers: 0, repeat: false },
+    { action: 'up', code: 'Lang1', modifiers: 0, repeat: false },
+    { action: 'down', code: 'Lang1', modifiers: 0, repeat: false },
+    { action: 'up', code: 'Lang1', modifiers: 0, repeat: false },
+    { action: 'down', code: 'AltRight', modifiers: 4, repeat: false },
+    { action: 'up', code: 'AltRight', modifiers: 0, repeat: false },
+    // '' via stage + window
+    { action: 'down', code: 'Lang1', modifiers: 0, repeat: false },
+    { action: 'down', code: 'Lang1', modifiers: 0, repeat: true },
+    { action: 'up', code: 'Lang1', modifiers: 0, repeat: false },
+    { action: 'down', code: 'Lang1', modifiers: 0, repeat: false },
+    { action: 'down', code: 'Lang1', modifiers: 0, repeat: true },
+    { action: 'up', code: 'Lang1', modifiers: 0, repeat: false },
+    // 'Unidentified' via stage + window
+    { action: 'down', code: 'Lang1', modifiers: 0, repeat: false },
+    { action: 'down', code: 'Lang1', modifiers: 0, repeat: true },
+    { action: 'up', code: 'Lang1', modifiers: 0, repeat: false },
+    { action: 'down', code: 'Lang1', modifiers: 0, repeat: false },
+    { action: 'down', code: 'Lang1', modifiers: 0, repeat: true },
+    { action: 'up', code: 'Lang1', modifiers: 0, repeat: false },
+  ]);
+});
+
+test('ordinary AltRight/AltGr on Windows and HangulMode on non-Windows hosts remain unchanged', () => {
+  const winNav = { platform: 'Win32', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' };
+  const win = createHarness({
+    nav: winNav,
+    getHost: () => ({ platform: 'windows' }),
+  });
+  win.dispatchStageKey('keydown', { code: 'AltRight', key: 'Alt', altKey: true });
+  win.dispatchStageKey('keyup', { code: 'AltRight', key: 'Alt', altKey: false });
+  win.dispatchStageKey('keydown', { code: 'AltRight', key: 'AltGraph', altKey: true, ctrlKey: true });
+  win.dispatchStageKey('keyup', { code: 'AltRight', key: 'AltGraph', altKey: false, ctrlKey: false });
+
+  assert.deepEqual(keyFrames(win.sent), [
+    { action: 'down', code: 'AltRight', modifiers: 4, repeat: false },
+    { action: 'up', code: 'AltRight', modifiers: 0, repeat: false },
+    { action: 'down', code: 'AltRight', modifiers: 4, repeat: false },
+    { action: 'up', code: 'AltRight', modifiers: 0, repeat: false },
+  ]);
+
+  const mac = createHarness({
+    nav: winNav,
+    getHost: () => ({ platform: 'macos' }),
+  });
+  mac.dispatchStageKey('keydown', { code: 'AltRight', key: 'HangulMode' });
+  mac.dispatchStageKey('keyup', { code: 'AltRight', key: 'HangulMode' });
+  mac.dispatchStageKey('keydown', { code: 'Lang1', key: 'HangulMode' });
+  mac.dispatchStageKey('keyup', { code: 'Lang1', key: 'HangulMode' });
+
+  assert.deepEqual(keyFrames(mac.sent), [
+    { action: 'down', code: 'AltRight', modifiers: 4, repeat: false },
+    { action: 'up', code: 'AltRight', modifiers: 0, repeat: false },
+    { action: 'down', code: 'Lang1', modifiers: 0, repeat: false },
+    { action: 'up', code: 'Lang1', modifiers: 0, repeat: false },
+  ]);
+});

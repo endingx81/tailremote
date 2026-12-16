@@ -146,6 +146,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   let lastClick = { button: -1, count: 0 };
   const held = new Set();
   const wireHeld = new Set();
+  const resolvedCodes = new Map();
   const metaChordKeys = new Set();
   const pendingModReleases = new Map();
   const { latched } = state;
@@ -394,30 +395,78 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     { passive: false },
   );
 
+  const hangulDegradedKeys = new Set(['', 'HangulMode', 'Process', 'Unidentified', 'Alt', 'AltGraph']);
+  const hangulDegradedKeyCodes = new Set([21, 18, 229]);
+  function rawKeyCode(event) {
+    return event.code && event.code !== 'Unidentified' ? event.code : '';
+  }
+  function resolveKeyCode(event) {
+    const raw = rawKeyCode(event);
+    if (getHost?.()?.platform === 'windows' && event.key === 'HangulMode') return 'Lang1';
+    return raw;
+  }
+  function matchesResolvedEntry(raw, event, entry) {
+    if (!entry) return false;
+    if (raw) return true;
+    if (!hangulDegradedKeys.has(event.key || '')) return false;
+    const kc = event.keyCode || 0;
+    if (kc && kc !== entry.keyCode && !hangulDegradedKeyCodes.has(kc)) return false;
+    if (event.location && entry.location && event.location !== entry.location) return false;
+    return true;
+  }
+  function hasResolvedKey(event) {
+    if (resolveKeyCode(event)) return true;
+    if (event.type !== 'keyup' && !event.repeat) return false;
+    const raw = rawKeyCode(event);
+    return matchesResolvedEntry(raw, event, resolvedCodes.get(raw));
+  }
   function hardwareKey(event) {
-    if (!event.code || event.code === 'Unidentified') return;
     const down = event.type === 'keydown';
+    const raw = rawKeyCode(event);
+    let code;
+    if (down) {
+      const entry = resolvedCodes.get(raw);
+      const prev = matchesResolvedEntry(raw, event, entry) ? entry.code : undefined;
+      code = event.repeat && prev ? prev : resolveKeyCode(event);
+      if (!code) return;
+      if (prev && prev !== code) {
+        resolvedCodes.delete(raw);
+        if (held.delete(prev)) key('up', prev, eventModifiers(event), false);
+      }
+      if (code !== raw && !(event.repeat && prev)) {
+        resolvedCodes.set(raw, { code, keyCode: event.keyCode || 0, location: event.location || 0 });
+      }
+    } else {
+      const entry = resolvedCodes.get(raw);
+      if (matchesResolvedEntry(raw, event, entry)) {
+        code = entry.code;
+        resolvedCodes.delete(raw);
+      } else {
+        code = resolveKeyCode(event);
+      }
+      if (!code) return;
+    }
     if (down && getHost?.()?.platform === 'windows' &&
         event.ctrlKey && event.altKey && !event.metaKey &&
-        (event.code === 'End' || event.code === 'Delete')) {
+        (code === 'End' || code === 'Delete')) {
       event.preventDefault();
       if (!event.repeat) sendSas();
       return;
     }
-    const isMod = Boolean(modifierBits[event.code]);
+    const isMod = Boolean(modifierBits[code]);
     const mods = eventModifiers(event);
     if (down && isAppleClient) {
       if (!isMod && !event.repeat && metaChordKeys.size) flushMetaChordKeys(mods);
-      if (!isMod && !held.has(event.code) && (event.metaKey || hasPhysicalMeta())) {
-        metaChordKeys.add(event.code);
+      if (!isMod && !held.has(code) && (event.metaKey || hasPhysicalMeta())) {
+        metaChordKeys.add(code);
       }
     }
-    if (down && !event.repeat && onBeforePaste && event.code === 'KeyV' &&
+    if (down && !event.repeat && onBeforePaste && code === 'KeyV' &&
         ((event.metaKey && !event.shiftKey) || event.ctrlKey) && !event.altKey) {
       const isNativePaste = isMacClient
         ? (event.metaKey && !event.ctrlKey && !event.shiftKey)
         : (event.ctrlKey && !event.metaKey);
-      held.add(event.code);
+      held.add(code);
       clearPendingPaste();
       if (!isNativePaste) {
         event.preventDefault();
@@ -452,31 +501,31 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       return;
     }
     if (down && !event.repeat && onRemoteClipboardAction &&
-        (event.code === 'KeyC' || event.code === 'KeyX') &&
+        (code === 'KeyC' || code === 'KeyX') &&
         ((event.metaKey && !event.shiftKey) || event.ctrlKey) && !event.altKey) {
       enqueue(() => onRemoteClipboardAction());
     }
     event.preventDefault();
     if (down) {
-      held.add(event.code);
+      held.add(code);
     } else {
-      held.delete(event.code);
+      held.delete(code);
       if (metaChordKeys.size) {
-        if (isMetaCode(event.code)) {
+        if (isMetaCode(code)) {
           if (!hasPhysicalMeta()) flushMetaChordKeys(mods);
         } else {
-          metaChordKeys.delete(event.code);
+          metaChordKeys.delete(code);
         }
       }
-      if (latched.delete(event.code)) onModifiersChange?.();
+      if (latched.delete(code)) onModifiersChange?.();
     }
-    key(down ? 'down' : 'up', event.code, mods, event.repeat);
+    key(down ? 'down' : 'up', code, mods, event.repeat);
   }
   const isUnclaimedFocus = (node) =>
     !node || node === window || node === document ||
     node === document.body || node === document.documentElement;
   function fallbackHardwareKey(event) {
-    if (event.defaultPrevented || !event.code || event.code === 'Unidentified') return;
+    if (event.defaultPrevented || !hasResolvedKey(event)) return;
     if (!isUnclaimedFocus(document.activeElement) || !isUnclaimedFocus(event.target)) return;
     const conn = document.getElementById?.('connection');
     if (conn && !conn.hidden) return;
@@ -544,6 +593,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     for (const code of [...wireHeld]) emitKey('up', code, 0);
     held.clear();
     wireHeld.clear();
+    resolvedCodes.clear();
     metaChordKeys.clear();
     latched.clear();
     pendingModReleases.clear();
@@ -571,6 +621,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     const hadLatched = latched.size > 0;
     held.clear();
     wireHeld.clear();
+    resolvedCodes.clear();
     metaChordKeys.clear();
     latched.clear();
     pendingModReleases.clear();
