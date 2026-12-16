@@ -103,6 +103,7 @@ Encoder::~Encoder() {
     mft_.Reset();
     dxgiManager_.Reset();
     pool_.clear();
+    uploadStaging_.Reset();
     staging_.Reset();
     context_.Reset();
     captureContext_.Reset();

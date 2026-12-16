@@ -57,6 +57,7 @@ private:
     static bool createDxgiSurfaceBuffer(ID3D11Texture2D* tex, ComPtr<IMFMediaBuffer>& buffer, std::string* err);
     bool createPoolTexture(ComPtr<ID3D11Texture2D>& out, std::string* err);
     bool acquirePoolTexture(IMFSample* sample, ComPtr<ID3D11Texture2D>& out, std::string* err);
+    bool uploadNv12ToTexture(ID3D11Texture2D* dstTex, const uint8_t* srcData, UINT srcRowPitch, std::string* err);
     bool submitSample(IMFSample* sample, int64_t pts, bool key,
                       std::string* err, bool isStaticSettle);
     bool drainOutput(std::string* err, bool* producedOut = nullptr);
@@ -73,6 +74,7 @@ private:
     ComPtr<ID3D11DeviceContext> context_;
     ComPtr<ID3D11DeviceContext> captureContext_;
     ComPtr<ID3D11Texture2D> staging_;
+    ComPtr<ID3D11Texture2D> uploadStaging_;
     struct PoolToken final : IUnknown {
         std::atomic<ULONG> refs{1};
         bool inUse() const { return refs.load(std::memory_order_acquire) > 1; }

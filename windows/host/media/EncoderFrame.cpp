@@ -278,8 +278,10 @@ bool Encoder::encode(ID3D11Texture2D* texture, int64_t pts, bool key,
             D3D11_MAPPED_SUBRESOURCE src{};
             if (!setHrError(captureContext_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &src), "Read cross-GPU frame", err))
                 return false;
-            context_->UpdateSubresource(dstTex.Get(), 0, nullptr, src.pData, src.RowPitch, 0);
+            const bool uploaded = uploadNv12ToTexture(
+                dstTex.Get(), static_cast<const uint8_t*>(src.pData), src.RowPitch, err);
             captureContext_->Unmap(staging_.Get(), 0);
+            if (!uploaded) return false;
         } else {
             context_->CopySubresourceRegion(dstTex.Get(), 0, 0, 0, 0, texture, 0, nullptr);
         }
@@ -333,6 +335,39 @@ bool Encoder::acquirePoolTexture(IMFSample* sample, ComPtr<ID3D11Texture2D>& out
     return true;
 }
 
+bool Encoder::uploadNv12ToTexture(ID3D11Texture2D* dstTex, const uint8_t* srcData, UINT srcRowPitch, std::string* err) {
+    if (!uploadStaging_) {
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = static_cast<UINT>(width_);
+        td.Height = static_cast<UINT>(height_);
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_NV12;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_STAGING;
+        td.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (!requireHr(encodeDevice_->CreateTexture2D(&td, nullptr, &uploadStaging_),
+                       "Create NV12 upload staging texture", err))
+            return false;
+    }
+    D3D11_MAPPED_SUBRESOURCE dst{};
+    if (!requireHr(context_->Map(uploadStaging_.Get(), 0, D3D11_MAP_WRITE, 0, &dst),
+                   "Map NV12 upload staging texture", err))
+        return false;
+    const int rows = height_ * 3 / 2;
+    const size_t rowBytes = static_cast<size_t>(width_);
+    const auto* srcRow = srcData;
+    auto* dstRow = static_cast<uint8_t*>(dst.pData);
+    for (int y = 0; y < rows; ++y) {
+        memcpy(dstRow, srcRow, rowBytes);
+        srcRow += srcRowPitch;
+        dstRow += dst.RowPitch;
+    }
+    context_->Unmap(uploadStaging_.Get(), 0);
+    context_->CopyResource(dstTex, uploadStaging_.Get());
+    return true;
+}
+
 bool Encoder::encodeNv12(const uint8_t* nv12, int64_t pts, bool key,
                          std::string* err, bool isStaticSettle) {
     if (!nv12) {
@@ -353,7 +388,7 @@ bool Encoder::encodeNv12(const uint8_t* nv12, int64_t pts, bool key,
     } else {
         ComPtr<ID3D11Texture2D> dstTex;
         if (!acquirePoolTexture(sample.Get(), dstTex, err)) return false;
-        context_->UpdateSubresource(dstTex.Get(), 0, nullptr, nv12, static_cast<UINT>(width_), 0);
+        if (!uploadNv12ToTexture(dstTex.Get(), nv12, static_cast<UINT>(width_), err)) return false;
         if (!createDxgiSurfaceBuffer(dstTex.Get(), buffer, err)) return false;
     }
     if (!requireHr(sample->AddBuffer(buffer.Get()), "Add input buffer", err)) return false;
