@@ -7,6 +7,7 @@ body:
     attributes:
       value: |
         TailRemote maintains a clean-room codebase: no PRs, code patches, or implementations are needed. Clear use cases, minimal test cases, diagnostics, and design directions are encouraged.
+        Please do not open requests for new languages or localizations: new languages are added based on tailremote.com traffic once a region crosses the threshold.
   - type: textarea
     id: problem
     attributes:
