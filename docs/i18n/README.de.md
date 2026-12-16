@@ -8,6 +8,8 @@
 
 **0,5 MB nativer Remote-Desktop (macOS · Windows · Omarchy), extrem niedrige Latenz, butterweich, auf Basis von Tailscale.**
 
+[Platz 1 im Benchmark gegen 8 Remote-Desktop-Apps →](https://tailremote.com/blog/fastest-remote-desktop-benchmark) &nbsp;·&nbsp; [Mac-Benchmark →](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)
+
 **[Website](https://tailremote.com/de)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/de/docs)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[Unterstützen](https://buymeacoffee.com/lewisorton)**
 
 <sub>

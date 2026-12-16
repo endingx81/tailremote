@@ -8,6 +8,8 @@
 
 **0.5 MB 原生远程桌面（macOS · Windows · Omarchy），超低延迟、丝滑流畅，基于 Tailscale 构建。**
 
+[对比网易 UU 远程 →](https://tailremote.com/zh/compare/uu-remote) &nbsp;·&nbsp; [9 款主流远程桌面实测第一 →](https://tailremote.com/blog/fastest-remote-desktop-benchmark) &nbsp;·&nbsp; [Mac 专项评测 →](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)
+
 **[官方网站](https://tailremote.com/zh)** &nbsp;·&nbsp; **[文档](https://tailremote.com/zh/docs)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[赞助支持](https://buymeacoffee.com/lewisorton)**
 
 <sub>

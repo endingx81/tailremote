@@ -8,6 +8,8 @@
 
 **Bureau à distance natif de 0,5 Mo (macOS · Windows · Omarchy), latence ultra-faible, ultra-fluide, basé sur Tailscale.**
 
+[N°1 au benchmark face à 8 apps de bureau à distance →](https://tailremote.com/blog/fastest-remote-desktop-benchmark) &nbsp;·&nbsp; [Benchmark Mac →](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)
+
 **[Site web](https://tailremote.com/fr)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/fr/docs)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[Soutenir](https://buymeacoffee.com/lewisorton)**
 
 <sub>

@@ -8,6 +8,8 @@
 
 **0.5 MB ネイティブリモートデスクトップ（macOS · Windows · Omarchy）、超低遅延・滑らか、Tailscale ベース。**
 
+[主要9製品ベンチマーク1位 →](https://tailremote.com/blog/fastest-remote-desktop-benchmark) &nbsp;·&nbsp; [Mac ベンチマーク →](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)
+
 **[ウェブサイト](https://tailremote.com/ja)** &nbsp;·&nbsp; **[ドキュメント](https://tailremote.com/ja/docs)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[サポート](https://buymeacoffee.com/lewisorton)**
 
 <sub>

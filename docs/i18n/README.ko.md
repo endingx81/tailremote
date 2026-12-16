@@ -8,6 +8,8 @@
 
 **0.5 MB 네이티브 원격 데스크톱 (macOS · Windows · Omarchy), 초저지연, 부드러운 화면, Tailscale 기반.**
 
+[주요 9개 원격 데스크톱 벤치마크 1위 →](https://tailremote.com/blog/fastest-remote-desktop-benchmark) &nbsp;·&nbsp; [Mac 벤치마크 →](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)
+
 **[웹사이트](https://tailremote.com/ko)** &nbsp;·&nbsp; **[문서](https://tailremote.com/ko/docs)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[후원하기](https://buymeacoffee.com/lewisorton)**
 
 <sub>
