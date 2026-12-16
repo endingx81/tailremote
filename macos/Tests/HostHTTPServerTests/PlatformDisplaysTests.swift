@@ -203,4 +203,39 @@ final class PlatformDisplaysTests: XCTestCase {
         XCTAssertEqual(rowAfterRestore["width"] as? Int, 1920)
         XCTAssertEqual(rowAfterRestore["height"] as? Int, 1080)
     }
+
+    @MainActor
+    func testMatchNormalizesVirtualDisplayDimensions() async throws {
+        let (displays, fake, _, dir) = try makeTempDisplays()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        try await displays.setVirtual(width: 1920, height: 1080, hiDPI: false)
+        let id = try XCTUnwrap(displays.resolve("virtual"))
+
+        try await displays.match(id, width: 393, height: 852, hiDPI: true)
+        let portrait = try XCTUnwrap(displays.row(id))
+        XCTAssertEqual(portrait["width"] as? Int, 640)
+        XCTAssertEqual(portrait["height"] as? Int, 1388)
+        XCTAssertEqual(portrait["pixelWidth"] as? Int, 1280)
+        XCTAssertEqual(portrait["pixelHeight"] as? Int, 2776)
+
+        // Repeating the same small request short-circuits once already at the normalized size.
+        let appliesBeforeNoop = fake.appliedSpecs.count
+        try await displays.match(id, width: 393, height: 852, hiDPI: true)
+        XCTAssertEqual(fake.appliedSpecs.count, appliesBeforeNoop)
+
+        // Landscape phone request also scales up to the 640x600 floor.
+        try await displays.match(id, width: 852, height: 393, hiDPI: true)
+        let landscape = try XCTUnwrap(displays.row(id))
+        XCTAssertEqual(landscape["width"] as? Int, 1300)
+        XCTAssertEqual(landscape["height"] as? Int, 600)
+
+        // Out-of-range dimensions are rejected with HTTP 400.
+        do {
+            try await displays.match(id, width: 5000, height: 1000, hiDPI: true)
+            XCTFail("Expected out-of-range match to throw")
+        } catch let error as PlatformError {
+            XCTAssertEqual(error.status, 400)
+        }
+    }
 }

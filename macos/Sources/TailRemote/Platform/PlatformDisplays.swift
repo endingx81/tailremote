@@ -292,13 +292,17 @@ final class PlatformDisplays {
         }
         guard width > 0, height > 0 else { throw PlatformError("The display size must be positive.", status: 400) }
         if id == activeVirtualDisplayID {
+            let limit = hiDPI ? 4096 : 8192
+            guard let normalized = Self.normalizedVirtualLogicalSize(width: width, height: height, hiDPI: hiDPI) else {
+                throw PlatformError("Display dimensions must be between 1 and \(limit) pixels per side.", status: 400)
+            }
             guard let current = currentMode(for: id) else {
                 throw PlatformError("This display is unavailable.", status: 404)
             }
             let scale = hiDPI ? 2 : 1
-            if (width, height) == (current.width, current.height),
+            if (normalized.width, normalized.height) == (current.width, current.height),
                current.pixelWidth == current.width * scale && current.pixelHeight == current.height * scale { return }
-            let spec = VirtualSpec(width: width, height: height, hiDPI: hiDPI)
+            let spec = VirtualSpec(width: normalized.width, height: normalized.height, hiDPI: hiDPI)
             try await applyVirtual(spec)
             let next = recordingOriginal(current, applied: currentMode(for: id), for: key)
             try save(next)
