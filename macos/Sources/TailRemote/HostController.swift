@@ -35,6 +35,7 @@ final class HostController {
     private var directUpdating = false
     private var directWaiters: [@MainActor () -> Void] = []
     private var restoreTask: Task<Void, Never>?
+    private var restoreTaskID: UInt64 = 0
     var displayRestoreDelay: Duration = .seconds(3)
     lazy var media: MediaEngine = {
         let engine = MediaEngine()
@@ -59,15 +60,28 @@ final class HostController {
 
     private func cancelDisplayRestore() {
         restoreTask?.cancel()
-        restoreTask = nil
+    }
+
+    private func waitForCancelledDisplayRestore() async {
+        while let task = restoreTask {
+            task.cancel()
+            await task.value
+        }
     }
 
     func scheduleDisplayRestore() {
-        cancelDisplayRestore()
+        let previous = restoreTask
+        previous?.cancel()
+        restoreTaskID &+= 1
+        let id = restoreTaskID
         let delay = displayRestoreDelay
         restoreTask = Task { @MainActor [weak self] in
+            defer {
+                if self?.restoreTaskID == id { self?.restoreTask = nil }
+            }
+            if let previous { await previous.value }
             try? await Task.sleep(for: delay)
-            guard let self, !Task.isCancelled, self.media.sessionCount == 0 else { return }
+            guard let self, !Task.isCancelled, self.restoreTaskID == id, self.media.sessionCount == 0 else { return }
             await self.displays.restoreMatchedModes()
         }
     }
@@ -242,14 +256,6 @@ final class HostController {
             return [:] as [String: String]
         case ("GET", "/api/clipboard"):
             return ["text": transfer.clipboardText()]
-        case ("DELETE", let p) where p.hasPrefix("/api/displays/"):
-            let id = String(p.dropFirst("/api/displays/".count))
-            guard displays.list().contains(where: { $0["isVirtual"] as? Bool == true && $0["id"] as? String == id }) else {
-                throw PlatformError("Virtual display not found.", status: 404)
-            }
-            cancelDisplayRestore()
-            try displays.removeVirtual()
-            return [:] as [String: String]
         default:
             return nil
         }
@@ -565,13 +571,40 @@ final class HostController {
               let hiDPI = JSONObject.bool(v, "hiDPI") else {
             throw PlatformError("Supply width, height and hiDPI.", status: 400)
         }
-        cancelDisplayRestore()
-        try await displays.setVirtual(width: width, height: height, hiDPI: hiDPI)
+        let limit = hiDPI ? 4096 : 8192
+        guard PlatformDisplays.normalizedVirtualLogicalSize(width: width, height: height, hiDPI: hiDPI) != nil else {
+            throw PlatformError("Display dimensions must be between 1 and \(limit) pixels per side.", status: 400)
+        }
+        let hadPendingRestore = restoreTask != nil
+        await waitForCancelledDisplayRestore()
+        do {
+            try await displays.setVirtual(width: width, height: height, hiDPI: hiDPI)
+        } catch {
+            if hadPendingRestore && media.sessionCount == 0 && restoreTask == nil { scheduleDisplayRestore() }
+            throw error
+        }
         displayError = nil
         guard let id = displays.resolve("virtual"), let row = displays.row(id) else {
             throw PlatformError("The virtual display is unavailable.", status: 500)
         }
         return row
+    }
+
+    @inline(never)
+    private func handleDisplayDelete(_ req: HostRequest) async throws -> Any {
+        let id = String(req.path.dropFirst("/api/displays/".count))
+        guard displays.list().contains(where: { $0["isVirtual"] as? Bool == true && $0["id"] as? String == id }) else {
+            throw PlatformError("Virtual display not found.", status: 404)
+        }
+        let hadPendingRestore = restoreTask != nil
+        await waitForCancelledDisplayRestore()
+        do {
+            try displays.removeVirtual()
+        } catch {
+            if hadPendingRestore && media.sessionCount == 0 && restoreTask == nil { scheduleDisplayRestore() }
+            throw error
+        }
+        return [:] as [String: String]
     }
 
     @inline(never)
@@ -581,15 +614,37 @@ final class HostController {
             throw PlatformError("This display is unavailable.", status: 404)
         }
         let mode = try JSONObject.decode(req.body)
-        cancelDisplayRestore()
-        if try JSONObject.optBool(mode, "restore") == true {
-            try await displays.restoreMode(id)
+        let isRestore = try JSONObject.optBool(mode, "restore") == true
+        let target: (width: Int, height: Int, hiDPI: Bool)?
+        if isRestore {
+            target = nil
         } else if let width = try JSONObject.optInt(mode, "width"),
                   let height = try JSONObject.optInt(mode, "height"),
                   let hiDPI = try JSONObject.optBool(mode, "hiDPI") {
-            try await displays.match(id, width: width, height: height, hiDPI: hiDPI)
+            guard width > 0, height > 0 else {
+                throw PlatformError("The display size must be positive.", status: 400)
+            }
+            if id == displays.resolve("virtual") {
+                let limit = hiDPI ? 4096 : 8192
+                guard PlatformDisplays.normalizedVirtualLogicalSize(width: width, height: height, hiDPI: hiDPI) != nil else {
+                    throw PlatformError("Display dimensions must be between 1 and \(limit) pixels per side.", status: 400)
+                }
+            }
+            target = (width, height, hiDPI)
         } else {
             throw PlatformError("Supply width, height and hiDPI, or request restore.", status: 400)
+        }
+        let hadPendingRestore = restoreTask != nil
+        await waitForCancelledDisplayRestore()
+        do {
+            if let target {
+                try await displays.match(id, width: target.width, height: target.height, hiDPI: target.hiDPI)
+            } else {
+                try await displays.restoreMode(id)
+            }
+        } catch {
+            if hadPendingRestore && media.sessionCount == 0 && restoreTask == nil { scheduleDisplayRestore() }
+            throw error
         }
         await media.refreshDisplayGeometry(displayID: id)
         guard let row = displays.row(id) else { throw PlatformError("This display is unavailable.", status: 404) }
@@ -638,6 +693,8 @@ final class HostController {
                 response = try await handleClipboardPost(req)
             case ("POST", "/api/displays"):
                 response = try await handleDisplaysPost(req)
+            case ("DELETE", let p) where p.hasPrefix("/api/displays/"):
+                response = try await handleDisplayDelete(req)
             case ("POST", let p) where p.hasPrefix("/api/displays/") && p.hasSuffix("/mode"):
                 response = try await handleDisplayModePost(req)
             default:

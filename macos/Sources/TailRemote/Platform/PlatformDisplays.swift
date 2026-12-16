@@ -70,6 +70,11 @@ final class PlatformDisplays {
 
     private func applyVirtual(_ spec: VirtualSpec) async throws {
         if let hook = applyVirtualHook {
+            guard !configuringVirtual else {
+                throw PlatformError("A virtual display change is in progress.", status: 409)
+            }
+            configuringVirtual = true
+            defer { configuringVirtual = false }
             try await hook(spec.width, spec.height, spec.hiDPI)
         } else {
             try await apply(spec)

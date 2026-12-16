@@ -205,6 +205,116 @@ final class PlatformDisplaysTests: XCTestCase {
     }
 
     @MainActor
+    func testRejectedDisplayRequestPreservesPendingRestore() async throws {
+        let (displays, _, _, dir) = try makeTempDisplays()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let host = HostController(displays: displays)
+        host.displayRestoreDelay = .milliseconds(120)
+
+        try await displays.setVirtual(width: 1920, height: 1080, hiDPI: false)
+        let id = try XCTUnwrap(displays.resolve("virtual"))
+        try await displays.match(id, width: 1180, height: 820, hiDPI: true)
+
+        host.scheduleDisplayRestore()
+        // Send an invalid /mode request (missing fields) and an out-of-range request while restore is pending.
+        let badBody = try JSONSerialization.data(withJSONObject: ["width": 1024])
+        let badReq = HostRequest(
+            method: "POST",
+            path: "/api/displays/virtual/mode",
+            body: badBody,
+            local: true,
+            direct: false,
+            directToken: nil,
+            clientIP: nil,
+            hostHeader: "127.0.0.1:17581"
+        )
+        let badResp = await host.handle(badReq)
+        XCTAssertEqual(badResp.status, 400)
+
+        let oobBody = try JSONSerialization.data(withJSONObject: ["width": 9999, "height": 9999, "hiDPI": true])
+        let oobReq = HostRequest(
+            method: "POST",
+            path: "/api/displays",
+            body: oobBody,
+            local: true,
+            direct: false,
+            directToken: nil,
+            clientIP: nil,
+            hostHeader: "127.0.0.1:17581"
+        )
+        let oobResp = await host.handle(oobReq)
+        XCTAssertEqual(oobResp.status, 400)
+
+        // Pending restore must still fire and return to 1920x1080.
+        try await Task.sleep(for: .milliseconds(250))
+        let restored = try XCTUnwrap(displays.row(id))
+        XCTAssertEqual(restored["width"] as? Int, 1920)
+        XCTAssertEqual(restored["height"] as? Int, 1080)
+    }
+
+    @MainActor
+    func testConcurrentModeRequestWaitsForInFlightRestoreInsteadOf409() async throws {
+        let (displays, fake, _, dir) = try makeTempDisplays()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let host = HostController(displays: displays)
+        host.displayRestoreDelay = .milliseconds(20)
+
+        try await displays.setVirtual(width: 1920, height: 1080, hiDPI: false)
+        let id = try XCTUnwrap(displays.resolve("virtual"))
+        try await displays.match(id, width: 1180, height: 820, hiDPI: true)
+
+        var restoreEntered: CheckedContinuation<Void, Never>?
+        var restoreRelease: CheckedContinuation<Void, Never>?
+        let baseHook = try XCTUnwrap(displays.applyVirtualHook)
+        displays.applyVirtualHook = { width, height, hiDPI in
+            if width == 1920 && height == 1080 {
+                restoreEntered?.resume()
+                restoreEntered = nil
+                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                    restoreRelease = cont
+                }
+            }
+            try await baseHook(width, height, hiDPI)
+        }
+
+        let entered = Task { @MainActor in
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                restoreEntered = cont
+            }
+        }
+        host.scheduleDisplayRestore()
+        await entered.value
+
+        // Restore is now suspended inside applyVirtual with configuringVirtual == true.
+        let modeBody = try JSONSerialization.data(withJSONObject: ["width": 1024, "height": 768, "hiDPI": true])
+        let modeReq = HostRequest(
+            method: "POST",
+            path: "/api/displays/virtual/mode",
+            body: modeBody,
+            local: true,
+            direct: false,
+            directToken: nil,
+            clientIP: nil,
+            hostHeader: "127.0.0.1:17581"
+        )
+        let modeTask = Task { @MainActor in
+            await host.handle(modeReq)
+        }
+        await Task.yield()
+        restoreRelease?.resume()
+        restoreRelease = nil
+
+        let resp = await modeTask.value
+        XCTAssertEqual(resp.status, 200)
+        let row = try XCTUnwrap(displays.row(id))
+        XCTAssertEqual(row["width"] as? Int, 1024)
+        XCTAssertEqual(row["height"] as? Int, 768)
+        _ = fake
+    }
+
+    @MainActor
     func testMatchNormalizesVirtualDisplayDimensions() async throws {
         let (displays, fake, _, dir) = try makeTempDisplays()
         defer { try? FileManager.default.removeItem(at: dir) }
