@@ -251,6 +251,10 @@ bool respond(SOCKET s, Response& res, bool head, bool close) {
     std::string out = "HTTP/1.1 " + std::to_string(res.status) + " \r\n";
     for (const auto& [k, v] : res.headers) out += k + ": " + v + "\r\n";
     out += "\r\n";
+    if (!head && !res.provider && !res.body.empty() && res.body.size() <= 16384) {
+        out.append(res.body);
+        return writeAll(s, out);
+    }
     if (!writeAll(s, out)) return false;
     if (head) return true;
     if (res.provider) return res.provider([s](const char* p, size_t n){ return writeAll(s, {p, n}); });
@@ -521,6 +525,8 @@ void Server::listen_after_bind() {
             break;
         }
         if (listener == INVALID_SOCKET || workers.size() >= 64) { closesocket(s); continue; }
+        BOOL nodelay = TRUE;
+        (void)setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
         DWORD ms = 30000;
         if (setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&ms), sizeof(ms)) ||
             setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<char*>(&ms), sizeof(ms))) {

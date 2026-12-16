@@ -702,3 +702,60 @@ test('installInput reconciles stale mouse buttons from event.buttons without tel
   assert.equal(sent[0].action, 'move');
   assert.equal(sent[0].buttons, 0);
 });
+
+test('installInput paste timeout aborts hung sync and drains queued keyboard input', async () => {
+  let receivedSignal = null;
+  const { sent, dispatchKey, dispatchWindow } = createStageHarness({
+    pasteTimeoutMs: 40,
+    onBeforePaste: (_ready, opts) => {
+      receivedSignal = opts?.signal || null;
+      return new Promise(() => {}); // hung forever
+    },
+  });
+
+  dispatchKey('keydown', { code: 'ControlLeft', ctrlKey: true });
+  dispatchKey('keydown', { code: 'KeyV', ctrlKey: true });
+  dispatchKey('keydown', { code: 'KeyA', ctrlKey: false });
+  dispatchKey('keyup', { code: 'ControlLeft', ctrlKey: false });
+
+  assert.ok(receivedSignal);
+  assert.equal(receivedSignal.aborted, false);
+
+  await new Promise((r) => setTimeout(r, 150));
+
+  assert.equal(receivedSignal.aborted, true);
+  assert.equal(sent.some((e) => e.action === 'down' && e.code === 'KeyV'), false);
+  assert.equal(sent.some((e) => e.action === 'down' && e.code === 'KeyA'), true);
+  assert.equal(sent.some((e) => e.action === 'up' && e.code === 'ControlLeft'), true);
+
+  // Blur / releaseAll aborts in-flight paste immediately
+  receivedSignal = null;
+  dispatchKey('keydown', { code: 'ControlLeft', ctrlKey: true });
+  dispatchKey('keydown', { code: 'KeyV', ctrlKey: true });
+  assert.ok(receivedSignal);
+  assert.equal(receivedSignal.aborted, false);
+  dispatchWindow('blur', {});
+  assert.equal(receivedSignal.aborted, true);
+});
+
+test('installInput paste timeout resets on keepAlive progress and completes long uploads', async () => {
+  const { sent, dispatchKey } = createStageHarness({
+    pasteTimeoutMs: 40,
+    onBeforePaste: (_ready, opts) => new Promise((resolve) => {
+      let ticks = 0;
+      const iv = setInterval(() => {
+        ticks++;
+        opts?.keepAlive?.();
+        if (ticks >= 4) {
+          clearInterval(iv);
+          resolve(true);
+        }
+      }, 20);
+    }),
+  });
+
+  dispatchKey('keydown', { code: 'ControlLeft', ctrlKey: true });
+  dispatchKey('keydown', { code: 'KeyV', ctrlKey: true });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(sent.some((e) => e.action === 'down' && e.code === 'KeyV'), true);
+});

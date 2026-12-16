@@ -34,10 +34,34 @@ function makeTransferId() {
   return `tr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function sendUploadXhr({ file, isDir = false, name = '', relPath, destination, destPath = '', transferId, onProgress, onRegister }) {
+function sendUploadXhr({ file, isDir = false, name = '', relPath, destination, destPath = '', transferId, onProgress, onRegister, signal, timeoutMs = 0, onActivity }) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error(t('transfer.cancelled')), { aborted: true }));
+      return;
+    }
     const xhr = new XMLHttpRequest();
     if (onRegister) onRegister(xhr);
+    let timedOut = false;
+    let stallTimer = null;
+    let lastLoaded = -1;
+    const cleanup = () => {
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+    };
+    const armStall = () => {
+      if (timeoutMs <= 0) return;
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        timedOut = true;
+        xhr.abort();
+      }, timeoutMs);
+    };
+    const onAbort = () => xhr.abort();
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
     xhr.open('POST', '/api/files/upload');
     const leafName = isDir ? (name || 'folder') : (file?.name || name || 'file');
     xhr.setRequestHeader('X-Filename', encodeURIComponent(leafName));
@@ -49,9 +73,15 @@ function sendUploadXhr({ file, isDir = false, name = '', relPath, destination, d
       xhr.setRequestHeader('X-Destination-Path', encodeURIComponent(destPath));
     }
     xhr.upload.onprogress = (e) => {
+      if (e.loaded !== lastLoaded) {
+        lastLoaded = e.loaded;
+        armStall();
+        onActivity?.();
+      }
       if (onProgress && e.lengthComputable) onProgress(e.loaded, e.total);
     };
     xhr.onload = () => {
+      cleanup();
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           resolve(JSON.parse(xhr.responseText));
@@ -67,26 +97,54 @@ function sendUploadXhr({ file, isDir = false, name = '', relPath, destination, d
         reject(new Error(message));
       }
     };
-    xhr.onerror = () => reject(new Error(t('transfer.networkError')));
-    xhr.onabort = () => reject(Object.assign(new Error(t('transfer.cancelled')), { aborted: true }));
+    xhr.onerror = () => {
+      cleanup();
+      reject(new Error(t('transfer.networkError')));
+    };
+    xhr.onabort = () => {
+      cleanup();
+      reject(Object.assign(new Error(timedOut ? t('transfer.networkError') : t('transfer.cancelled')), { aborted: !timedOut, timedOut }));
+    };
+    armStall();
     xhr.send(isDir ? null : file);
   });
 }
 
-export async function uploadPastedFiles(files) {
+export async function uploadPastedFiles(files, { signal, timeoutMs = 10000, keepAlive } = {}) {
   const transferId = makeTransferId();
   const uploadedPaths = [];
   for (const file of files) {
+    if (signal?.aborted) throw Object.assign(new Error(t('transfer.cancelled')), { aborted: true });
+    keepAlive?.();
     const res = await sendUploadXhr({
       file,
       relPath: '',
       destination: 'clipboard',
       transferId,
+      signal,
+      timeoutMs,
+      onActivity: keepAlive,
     });
+    if (signal?.aborted) throw Object.assign(new Error(t('transfer.cancelled')), { aborted: true });
+    keepAlive?.();
     uploadedPaths.push(res?.path || `${transferId}/${res?.name || file.name}`);
   }
   if (uploadedPaths.length > 0) {
-    await api('/api/clipboard', 'POST', { files: uploadedPaths });
+    if (signal?.aborted) throw Object.assign(new Error(t('transfer.cancelled')), { aborted: true });
+    const commitCtrl = new AbortController();
+    let timedOut = false;
+    const onParentAbort = () => commitCtrl.abort();
+    if (signal) signal.addEventListener('abort', onParentAbort, { once: true });
+    const timer = setTimeout(() => { timedOut = true; commitCtrl.abort(); }, 5000);
+    try {
+      await api('/api/clipboard', 'POST', { files: uploadedPaths }, { signal: commitCtrl.signal });
+    } catch (err) {
+      if (timedOut) throw Object.assign(new Error(t('transfer.networkError')), { timedOut: true });
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onParentAbort);
+    }
   }
 }
 

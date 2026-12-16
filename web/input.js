@@ -18,7 +18,7 @@ const buttonBits = [1, 4, 2, 8, 16];
 const isMetaCode = (code) => code === 'MetaLeft' || code === 'MetaRight';
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, onBeforePaste, onRemoteClipboardAction }) {
+export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
   const rawTransmit = send;
   let wireButtons = 0;
   function transmit(event) {
@@ -72,27 +72,61 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     queuedMove = null;
     enqueue(() => transmit(event));
   };
+  const activePasteControllers = new Set();
   function paste(command, payloadPromise, onCancel) {
     const generation = inputGeneration;
     const prev = pendingInput;
+    const controller = new AbortController();
+    activePasteControllers.add(controller);
     const ready = (async () => {
       if (prev) await prev;
       const payload = payloadPromise ? await payloadPromise : undefined;
-      if (generation !== inputGeneration) return { cancelled: true };
+      if (generation !== inputGeneration || controller.signal.aborted) return { cancelled: true };
       return payload;
     })();
+    let resetTimer = null;
     let syncPromise;
     try {
-      syncPromise = Promise.resolve(onBeforePaste(ready)).catch(() => false);
+      syncPromise = Promise.resolve(
+        onBeforePaste(ready, { signal: controller.signal, keepAlive: () => resetTimer?.() }),
+      ).catch(() => false);
     } catch {
       syncPromise = Promise.resolve(false);
     }
     enqueue(async () => {
-      await ready;
-      let proceed;
-      try { proceed = await syncPromise; } catch { proceed = false; }
-      if (generation === inputGeneration && proceed !== false) command();
-      else if (generation === inputGeneration) onCancel?.();
+      let timer = null;
+      let onAbort = null;
+      try {
+        await ready;
+        let proceed;
+        if (controller.signal.aborted) {
+          proceed = false;
+        } else {
+          const raceAbort = new Promise((resolve) => {
+            onAbort = () => resolve(false);
+            controller.signal.addEventListener('abort', onAbort, { once: true });
+            const armTimer = () => {
+              if (timer) clearTimeout(timer);
+              if (pasteTimeoutMs > 0 && !controller.signal.aborted) {
+                timer = setTimeout(() => {
+                  controller.abort('timeout');
+                  resolve(false);
+                }, pasteTimeoutMs);
+              }
+            };
+            resetTimer = armTimer;
+            armTimer();
+          });
+          proceed = await Promise.race([syncPromise.catch(() => false), raceAbort]);
+        }
+        if (generation === inputGeneration && !controller.signal.aborted && proceed !== false) command();
+        else if (generation === inputGeneration) onCancel?.();
+      } finally {
+        resetTimer = null;
+        if (timer) clearTimeout(timer);
+        if (onAbort) controller.signal.removeEventListener('abort', onAbort);
+        activePasteControllers.delete(controller);
+      }
     });
   }
   const isAppleClient =
@@ -494,7 +528,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
         paste(
           () => emitKey('down', 'KeyV', mods, false),
           undefined,
-          () => { held.delete('KeyV'); },
+          () => { held.delete('KeyV'); metaChordKeys.delete('KeyV'); },
         );
         return;
       }
@@ -517,7 +551,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       paste(
         () => emitKey('down', 'KeyV', mods, false),
         payloadPromise,
-        () => { held.delete('KeyV'); },
+        () => { held.delete('KeyV'); metaChordKeys.delete('KeyV'); },
       );
       return;
     }
@@ -606,6 +640,10 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     rawTransmit.cancelPending?.();
     cancelSoftKeyboard();
     inputGeneration++;
+    for (const ctrl of activePasteControllers) {
+      try { ctrl.abort('release'); } catch {}
+    }
+    activePasteControllers.clear();
     clearPendingPaste();
     pendingInput = null;
     queuedMove = null;

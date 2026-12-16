@@ -15,6 +15,10 @@ struct SessionUserImpersonation {
     SessionUserImpersonation& operator=(const SessionUserImpersonation&) = delete;
 };
 
+enum class ClipboardTextStatus { Empty, Ok, TooLarge };
+ClipboardTextStatus decodeBoundedUtf16ToUtf8(const wchar_t* wptr, size_t maxWchars,
+                                             size_t maxUtf8Bytes, std::string& out);
+
 bool clipboardTempDir(std::wstring& out, std::string* err = nullptr);
 bool isReparsePoint(const std::wstring& p);
 std::string randomToken();

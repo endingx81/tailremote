@@ -538,23 +538,45 @@ final class PlatformTransfer {
         guard current != lastChangeCount else { return }
         lastChangeCount = current
 
-        // Check for copied file URL first (Finder ⌘C).
+        // Check for copied file URLs first (Finder ⌘C).
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-           let first = urls.first {
-            var isDir: ObjCBool = false
-            if FileManager.default.fileExists(atPath: first.path, isDirectory: &isDir), !isDir.boolValue,
-               let attrs = try? FileManager.default.attributesOfItem(atPath: first.path),
-               let size = attrs[.size] as? Int64, size > 0 {
-                let token = UUID().uuidString
-                let entry = DownloadEntry(url: first, name: first.lastPathComponent, size: size)
-                // Keep at most 8 recent download tokens in strict FIFO order.
-                while downloadOrder.count >= 8 {
-                    let oldest = downloadOrder.removeFirst()
-                    downloads.removeValue(forKey: oldest)
+           !urls.isEmpty {
+            let maxClipboardExportFiles = 16
+            let maxScanUrls = 64
+            let maxDownloadEntries = 64
+            var exported: [(token: String, entry: DownloadEntry)] = []
+            for url in urls.prefix(maxScanUrls) {
+                if exported.count >= maxClipboardExportFiles { break }
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue,
+                   let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                   let size = attrs[.size] as? Int64, size > 0 {
+                    let token = UUID().uuidString
+                    let entry = DownloadEntry(url: url, name: url.lastPathComponent, size: size)
+                    exported.append((token: token, entry: entry))
                 }
-                downloads[token] = entry
-                downloadOrder.append(token)
-                emit(["type": "clipboard-file", "name": entry.name, "size": entry.size, "token": token])
+            }
+            if let first = exported.first {
+                for item in exported {
+                    while downloadOrder.count >= maxDownloadEntries {
+                        let oldest = downloadOrder.removeFirst()
+                        downloads.removeValue(forKey: oldest)
+                    }
+                    downloads[item.token] = item.entry
+                    downloadOrder.append(item.token)
+                }
+                var payload: [String: Any] = [
+                    "type": "clipboard-file",
+                    "name": first.entry.name,
+                    "size": first.entry.size,
+                    "token": first.token,
+                ]
+                if exported.count > 1 {
+                    payload["files"] = exported.map { item -> [String: Any] in
+                        ["name": item.entry.name, "size": item.entry.size, "token": item.token]
+                    }
+                }
+                emit(payload)
                 return
             }
         }

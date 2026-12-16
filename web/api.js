@@ -1,6 +1,6 @@
 import { localizeError, localizeUnexpectedResponse } from './i18n.js';
 
-export async function api(path, method = 'GET', body) {
+export async function api(path, method = 'GET', body, { signal } = {}) {
   if (method === 'GET' && path === '/api/status' && body === undefined && window.__trInitialStatus) {
     const initial = window.__trInitialStatus;
     window.__trInitialStatus = null;
@@ -17,6 +17,7 @@ export async function api(path, method = 'GET', body) {
       cache: 'no-store',
       headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
     });
   }
   const text = await response.text();

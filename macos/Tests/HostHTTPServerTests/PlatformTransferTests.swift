@@ -121,4 +121,44 @@ final class PlatformTransferTests: XCTestCase {
         controller.transfer.pollPasteboard()
         XCTAssertTrue(events.isEmpty)
     }
+
+    func testPollEmitsMultiFileClipboardBatchAndSkipsDirsAndEmptyFiles() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tailremote-multi-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let dirURL = tmp.appendingPathComponent("subdir", isDirectory: true)
+        try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        let emptyURL = tmp.appendingPathComponent("empty.txt")
+        try Data().write(to: emptyURL)
+        let file1 = tmp.appendingPathComponent("one.txt")
+        try Data("alpha".utf8).write(to: file1)
+        let file2 = tmp.appendingPathComponent("two.bin")
+        try Data("beta123".utf8).write(to: file2)
+
+        let transfer = PlatformTransfer()
+        var events: [String] = []
+        transfer.onClipboardEvent = { events.append($0) }
+
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        XCTAssertTrue(pb.writeObjects([dirURL as NSURL, emptyURL as NSURL, file1 as NSURL, file2 as NSURL]))
+
+        transfer.pollPasteboard()
+        XCTAssertEqual(events.count, 1)
+        let payload = try decodeEvent(events[0])
+        XCTAssertEqual(payload["type"] as? String, "clipboard-file")
+        XCTAssertEqual(payload["name"] as? String, "one.txt")
+        let files = try XCTUnwrap(payload["files"] as? [[String: Any]])
+        XCTAssertEqual(files.count, 2)
+        XCTAssertEqual(files[0]["name"] as? String, "one.txt")
+        XCTAssertEqual(files[1]["name"] as? String, "two.bin")
+
+        for item in files {
+            let token = try XCTUnwrap(item["token"] as? String)
+            let entry = try XCTUnwrap(transfer.download(for: token))
+            XCTAssertEqual(entry.name, item["name"] as? String)
+        }
+    }
 }

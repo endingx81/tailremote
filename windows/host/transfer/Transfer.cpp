@@ -579,13 +579,17 @@ bool Transfer::createUploadEntry(bool isDirectory, const std::string& rawFilenam
 }
 
 std::optional<Transfer::DownloadEntry> Transfer::lookupDownload(const std::string& token) const {
-    std::lock_guard lock(mutex_);
-    for (const auto& [key, entry] : downloads_) {
-        if (key == token) {
-            if (fs::isRegularFile(entry.path)) return entry;
-            return std::nullopt;
+    std::optional<DownloadEntry> found;
+    {
+        std::lock_guard lock(mutex_);
+        for (const auto& [key, entry] : downloads_) {
+            if (key == token) {
+                found = entry;
+                break;
+            }
         }
     }
+    if (found && fs::isRegularFile(found->path)) return found;
     return std::nullopt;
 }
 

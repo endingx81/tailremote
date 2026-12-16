@@ -68,6 +68,7 @@ private:
                            const std::string& rawDestinationPath) const;
 
     std::wstring fixtureDirectory_;
+    mutable std::mutex clipboardMutex_;
     mutable std::mutex mutex_;
     mutable std::mutex dirReservationMutex_;
     mutable transfer_path::TopDirReservationTable dirReservations_;
