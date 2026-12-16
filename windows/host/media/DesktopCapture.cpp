@@ -86,7 +86,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
     if (softwareGdiFallback_) {
         return captureSoftwareGdi(timeout, showCursor, err);
     }
-    const bool secureActive = isSecureDesktopActive();
+    bool secureActive = isSecureDesktopActive();
     if (monitorCapture_) {
         const ULONGLONG now = GetTickCount64();
         if (now >= nextHdrCheckAt_) {
@@ -163,6 +163,7 @@ CaptureResult Desktop::captureFrame(unsigned timeout, bool showCursor, std::stri
             fallbackDupDeadline_ = 0;
             return sizeMismatch ? CaptureResult::Recreate : CaptureResult::Frame;
         }
+        secureActive = isSecureDesktopActive();
         if (readErr) {
             if (!monitorCapture_) return CaptureResult::Error;
             if (device_->GetDeviceRemovedReason() != S_OK) return CaptureResult::Recreate;
