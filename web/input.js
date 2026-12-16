@@ -115,7 +115,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       if (!capturingPaste) return;
       capturingPaste = false;
       pasteCatcher.textContent = '';
-      releaseAll({ cancelPaste: true });
+      releaseAll();
     });
     stage.append(pasteCatcher);
   }
@@ -580,7 +580,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     onRemoteClipboardAction,
   });
 
-  function releaseAll() {
+  function releaseAll(emitWire = true) {
     cancelPending?.();
     rawTransmit.cancelPending?.();
     cancelSoftKeyboard();
@@ -590,7 +590,9 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     queuedMove = null;
     endPinch();
     const hadLatched = latched.size > 0;
-    for (const code of [...wireHeld]) emitKey('up', code, 0);
+    if (emitWire) {
+      for (const code of [...wireHeld]) emitKey('up', code, 0);
+    }
     held.clear();
     wireHeld.clear();
     resolvedCodes.clear();
@@ -598,9 +600,11 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     latched.clear();
     pendingModReleases.clear();
     if (hadLatched) onModifiersChange?.();
-    const buttonsToRelease = wireButtons | state.buttons;
-    for (let button = 0; button < buttonBits.length; button++)
-      if (buttonsToRelease & buttonBits[button]) pointer('up', button);
+    if (emitWire) {
+      const buttonsToRelease = wireButtons | state.buttons;
+      for (let button = 0; button < buttonBits.length; button++)
+        if (buttonsToRelease & buttonBits[button]) pointer('up', button);
+    }
     state.buttons = 0;
     wireButtons = 0;
     cancelGesture();
@@ -609,36 +613,15 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     releaseAll();
     return transmit({ type: 'sas' });
   }
-  function resetOnChannelClose() {
-    cancelPending?.();
-    rawTransmit.cancelPending?.();
-    cancelSoftKeyboard();
-    inputGeneration++;
-    clearPendingPaste();
-    pendingInput = null;
-    queuedMove = null;
-    endPinch();
-    const hadLatched = latched.size > 0;
-    held.clear();
-    wireHeld.clear();
-    resolvedCodes.clear();
-    metaChordKeys.clear();
-    latched.clear();
-    pendingModReleases.clear();
-    if (hadLatched) onModifiersChange?.();
-    state.buttons = 0;
-    wireButtons = 0;
-    cancelGesture();
-  }
-  setReliableChannelCloseHandler(resetOnChannelClose);
+  setReliableChannelCloseHandler(() => releaseAll(false));
   // Release device state on deactivation.
-  window.addEventListener('blur', () => releaseAll({ cancelPaste: true }));
+  window.addEventListener('blur', () => releaseAll());
   stage.addEventListener('blur', () => {
     if (capturingPaste) return;
-    releaseAll({ cancelPaste: true });
+    releaseAll();
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) releaseAll({ cancelPaste: true });
+    if (document.hidden) releaseAll();
   });
   return {
     releaseAll,

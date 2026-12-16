@@ -1521,12 +1521,6 @@ dialog[open] {
     opacity: 0;
   }
 }
-@keyframes slideDown {
-  from {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-}
 dialog button,
 dialog select {
   background-color: rgba(255, 255, 255, 0.08);
@@ -1537,18 +1531,6 @@ dialog button:hover:not(:disabled),
 dialog select:hover {
   background-color: rgba(255, 255, 255, 0.14);
   border-color: rgba(255, 255, 255, 0.22);
-}
-.sectionLabel {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--faint);
-  margin: 12px 0 6px;
-  padding: 0 2px;
-}
-.sectionLabel.first {
-  margin-top: 0;
 }
 .displaySection { display: flex; flex-direction: column; gap: 2px; }
 .panelDivider {
@@ -1757,7 +1739,7 @@ dialog select:hover {
   gap: 5px;
   padding: 4px 9px;
   border-radius: 7px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   background: var(--surface-2, rgba(128, 128, 128, 0.12));
   color: var(--ink);
   font-size: 12px;
@@ -1771,7 +1753,7 @@ dialog select:hover {
 .wolSection {
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
 }
 .wolTitle {
   font-size: 11px;
@@ -1791,7 +1773,7 @@ dialog select:hover {
   gap: 10px;
   padding: 6px 8px;
   border-radius: 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   background: var(--surface-2, rgba(128, 128, 128, 0.08));
 }
 .wolInfo {
@@ -1815,7 +1797,7 @@ dialog select:hover {
   flex: none;
   padding: 4px 10px;
   border-radius: 7px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   background: var(--surface-2, rgba(128, 128, 128, 0.14));
   color: var(--ink);
   font-size: 12px;
@@ -2006,13 +1988,6 @@ body:not(.touch-mode) .touch-only {
 }
 #keyBar .keyBarArrows button:active {
   background: rgba(255, 255, 255, 0.16);
-}
-#keyBar .keyBarSep {
-  width: 1px;
-  height: 18px;
-  flex: none;
-  background: rgba(255, 255, 255, 0.14);
-  margin: 0 2px;
 }
 body.touch-mode #full,
 body.touch-mode #toolbar .divider {

@@ -87,8 +87,6 @@ export function installMobileUI({
         draggingCount = Math.max(0, draggingCount - 1);
         if (draggingCount === 0) {
           mouseDock.classList.remove('dragging');
-          mouseDock.style.setProperty('--dock-tx', '0px');
-          mouseDock.style.setProperty('--dock-ty', '0px');
           mouseDock.style.transition = 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)';
           mouseDock.style.transform = '';
         }
@@ -130,8 +128,6 @@ export function installMobileUI({
       }
       const tx = (14 * Math.tanh(ox / 60)).toFixed(2);
       const ty = ((oy < 0 ? 6 : 2) * Math.tanh(oy / 50)).toFixed(2);
-      mouseDock.style.setProperty('--dock-tx', tx + 'px');
-      mouseDock.style.setProperty('--dock-ty', ty + 'px');
       mouseDock.style.transition = 'none';
       mouseDock.style.transform = `translate3d(calc(-50% + ${tx}px), ${ty}px, 0) scale(var(--dock-scale, 1))`;
       const dx = e.clientX - activeDrag.lastX;
@@ -289,9 +285,11 @@ export function installMobileUI({
     const inset = keyBar.hidden ? 0 : kbOffset + barHeight;
     zoom?.setKeyboardInset?.(inset, input.getAnchorClientY?.(), rowMargin);
   }
-  window.addEventListener('resize', syncKeyBarPosition);
-  window.visualViewport?.addEventListener('resize', syncKeyBarPosition);
-  window.visualViewport?.addEventListener('scroll', syncKeyBarPosition);
+  if (touchViewer) {
+    window.addEventListener('resize', syncKeyBarPosition);
+    window.visualViewport?.addEventListener('resize', syncKeyBarPosition);
+    window.visualViewport?.addEventListener('scroll', syncKeyBarPosition);
+  }
 
   const modButtons = new Map();
   input.onModifiersChange = () => {

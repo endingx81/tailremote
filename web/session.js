@@ -21,6 +21,10 @@ import {
 const AUTO_RECONNECT_DELAYS = [250, 500, 1000, 2000, 3500, 5000];
 const AUTO_RECONNECT_STEADY_DELAY_MS = 5000;
 const AUTO_RECONNECT_MAX_MS = 120000;
+const ALLOWED_CURSOR_SHAPES = new Set([
+  'default', 'text', 'pointer', 'ew-resize', 'ns-resize', 'nwse-resize',
+  'nesw-resize', 'move', 'wait', 'progress', 'crosshair', 'not-allowed', 'grab', 'grabbing',
+]);
 
 export function codecName(name) {
   return String(name)
@@ -280,7 +284,7 @@ export function initSession({
     clearFirstFrameWatchdog(session, false);
     session.sendInput?.cancelPending?.();
     if (session === current) {
-      getInput().releaseAll({ cancelPaste: true });
+      getInput().releaseAll();
       getTransfer?.()?.resetSession?.();
     }
     session.pc.close();
@@ -385,7 +389,7 @@ export function initSession({
         ++version;
         current = null;
         session.sendInput?.cancelPending?.();
-        getInput().releaseAll({ cancelPaste: true });
+        getInput().releaseAll();
         getTransfer?.()?.resetSession?.();
         session.pc.close();
         video.srcObject = null;
@@ -414,12 +418,9 @@ export function initSession({
               return;
             }
             if (msg?.type === 'cursor-shape' && current === session && typeof msg.cursor === 'string') {
-              const allowed = new Set([
-                'default', 'text', 'pointer', 'ew-resize', 'ns-resize', 'nwse-resize',
-                'nesw-resize', 'move', 'wait', 'progress', 'crosshair', 'not-allowed', 'grab', 'grabbing',
-              ]);
-              const nextCursor = allowed.has(msg.cursor) ? msg.cursor : 'default';
-              stage.style.cursor = allowed.has(msg.cursor) ? msg.cursor : '';
+              const valid = ALLOWED_CURSOR_SHAPES.has(msg.cursor);
+              const nextCursor = valid ? msg.cursor : 'default';
+              stage.style.cursor = valid ? msg.cursor : '';
               setTouchCursorShape(nextCursor);
               return;
             }

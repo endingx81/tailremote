@@ -210,11 +210,10 @@ test('mouse dock button hold-and-slide enforces 3px deadzone and drags smoothly'
   const leftBtn = makeButton(0);
   const rightBtn = makeButton(2);
   const dockClasses = new Set();
-  const dockProps = new Map();
   const dockStyle = {
     transform: '',
     transition: '',
-    setProperty: (k, v) => dockProps.set(k, v),
+    setProperty() {},
   };
   const noopEl = {
     hidden: true,
@@ -282,17 +281,20 @@ test('mouse dock button hold-and-slide enforces 3px deadzone and drags smoothly'
   assert.equal(dockClasses.has('dragging'), true);
   assert.equal(dockStyle.transition, 'none');
   rightBtn.dispatch('pointermove', { pointerId: 7, clientX: 60, clientY: 52 });
-  const txUp = parseFloat(dockProps.get('--dock-tx'));
-  const tyDown = parseFloat(dockProps.get('--dock-ty'));
+  const parseDockOffset = (transform) => {
+    const m = transform.match(/translate3d\(calc\(-50% \+ ([^)]+)px\), ([^)]+)px, 0\)/);
+    assert.ok(m, `unexpected transform: ${transform}`);
+    return [parseFloat(m[1]), parseFloat(m[2])];
+  };
+  const [txUp, tyDown] = parseDockOffset(dockStyle.transform);
   assert.ok(txUp > 0 && txUp <= 14);
   assert.ok(tyDown > 0 && tyDown <= 2);
   rightBtn.dispatch('pointermove', { pointerId: 7, clientX: -500, clientY: -500 }); // extreme drag bounded
-  assert.ok(Math.abs(parseFloat(dockProps.get('--dock-tx'))) <= 14);
-  assert.ok(parseFloat(dockProps.get('--dock-ty')) >= -6 && parseFloat(dockProps.get('--dock-ty')) < 0);
+  const [txExtreme, tyExtreme] = parseDockOffset(dockStyle.transform);
+  assert.ok(Math.abs(txExtreme) <= 14);
+  assert.ok(tyExtreme >= -6 && tyExtreme < 0);
   rightBtn.dispatch('pointercancel', { pointerId: 7 });
   assert.equal(dockClasses.has('dragging'), false);
-  assert.equal(dockProps.get('--dock-tx'), '0px');
-  assert.equal(dockProps.get('--dock-ty'), '0px');
   assert.equal(dockStyle.transition, 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)');
   assert.equal(dockStyle.transform, '');
   rightBtn.dispatch('pointermove', { pointerId: 7, clientX: 70, clientY: 60 }); // after release: ignored
@@ -358,7 +360,7 @@ test('releaseAll cancels pending paced moves, wheels, and settle timers on input
   assert.equal(relFrames.length, 1);
   assert.equal(relFrames[0][0], 0x01);
 
-  input.releaseAll({ cancelPaste: true });
+  input.releaseAll();
   channel.bufferedAmount = 0;
   channel.onbufferedamountlow?.();
   mouseChannel.onbufferedamountlow?.();
@@ -399,7 +401,7 @@ test('releaseAll cancels pending sender timers through production wrapper callba
   assert.equal(relFrames.length, 1);
   assert.equal(relFrames[0][0], 0x01);
 
-  input.releaseAll({ cancelPaste: true });
+  input.releaseAll();
   channel.bufferedAmount = 0;
   channel.onbufferedamountlow?.();
   mouseChannel.onbufferedamountlow?.();
