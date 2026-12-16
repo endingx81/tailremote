@@ -302,6 +302,19 @@ if(BUILD_TESTING)
   target_link_libraries(test_wol PRIVATE dl)
   add_test(NAME test_wol COMMAND test_wol)
 
+  add_executable(test_vaapi_hevc_geom
+    tests/test_vaapi_hevc_geom.c
+    src/encoder/tr_vaapi_buffers.c
+    src/encoder/tr_vaapi_bitstream.c
+  )
+  target_include_directories(test_vaapi_hevc_geom PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_vaapi_hevc_geom PRIVATE _GNU_SOURCE)
+  target_compile_options(test_vaapi_hevc_geom PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME test_vaapi_hevc_geom COMMAND test_vaapi_hevc_geom)
+
   add_executable(tailhttp_test_host
     tests/tailhttp_test_host.c
     src/tr_json.c
