@@ -520,7 +520,8 @@ int tailrtc_handle_offer(tailrtc_t *rtc,
 
     atomic_store_explicit(&rtc->video_enabled, offer_video_send_enabled(&rtc->offer), memory_order_release);
 
-    if (rtc->offer.has_audio && rtc->offer.audio_pt > 0) {
+    int audio_enabled = tailrtc_sdp_audio_send_enabled(&rtc->offer);
+    if (audio_enabled) {
         atomic_store_explicit(&rtc->audio_pt, rtc->offer.audio_pt, memory_order_release);
         atomic_store_explicit(&rtc->audio_stereo, rtc->offer.audio_stereo, memory_order_release);
         atomic_store_explicit(&rtc->audio_enabled, 1, memory_order_release);
@@ -572,7 +573,7 @@ int tailrtc_handle_offer(tailrtc_t *rtc,
     ap.video_ssrc = rtc->video_ssrc;
     ap.rtx_ssrc = rtc->rtx_ssrc;
     ap.audio_ssrc = rtc->audio_ssrc;
-    ap.accept_audio = rtc->offer.has_audio ? 1 : 0;
+    ap.accept_audio = audio_enabled;
     ap.accept_application = rtc->offer.has_application ? 1 : 0;
     ap.sdp_version = rtc->sdp_version;
     ap.local_port = rtc->local_port;
@@ -648,6 +649,7 @@ int tailrtc_renegotiate_offer(tailrtc_t *rtc,
 
     rtc->sdp_version++;
 
+    int audio_enabled = tailrtc_sdp_audio_send_enabled(&new_offer);
     tailrtc_sdp_answer_params_t ap;
     memset(&ap, 0, sizeof(ap));
     ap.offer = &new_offer;
@@ -658,7 +660,7 @@ int tailrtc_renegotiate_offer(tailrtc_t *rtc,
     ap.video_ssrc = rtc->video_ssrc;
     ap.rtx_ssrc = rtc->rtx_ssrc;
     ap.audio_ssrc = rtc->audio_ssrc;
-    ap.accept_audio = new_offer.has_audio ? 1 : 0;
+    ap.accept_audio = audio_enabled;
     ap.accept_application = (new_offer.has_application && rtc->sctp != NULL) ? 1 : 0;
     ap.sdp_version = rtc->sdp_version;
     ap.local_port = rtc->local_port;
@@ -679,7 +681,7 @@ int tailrtc_renegotiate_offer(tailrtc_t *rtc,
 
     atomic_store_explicit(&rtc->video_enabled, offer_video_send_enabled(&new_offer), memory_order_release);
 
-    if (new_offer.has_audio && new_offer.audio_pt > 0) {
+    if (audio_enabled) {
         atomic_store_explicit(&rtc->audio_pt, new_offer.audio_pt, memory_order_release);
         atomic_store_explicit(&rtc->audio_stereo, new_offer.audio_stereo, memory_order_release);
         atomic_store_explicit(&rtc->audio_enabled, 1, memory_order_release);

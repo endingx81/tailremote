@@ -151,13 +151,84 @@ function applyHEVCLevelUpgrade(sdp, h265PTs, verifiedLevel) {
   }).join('\r\n');
 }
 
+function applyOpusStereo(sdp) {
+  const lines = sdp.split('\r\n');
+  const out = [];
+  for (let i = 0; i < lines.length; ) {
+    if (!lines[i].startsWith('m=audio ')) {
+      out.push(lines[i++]);
+      continue;
+    }
+    let end = i + 1;
+    while (end < lines.length && !lines[end].startsWith('m=')) end++;
+    const section = lines.slice(i, end);
+    const opusPTs = new Set();
+    for (const line of section) {
+      const m = /^a=rtpmap:(\d+)\s+opus\/48000\/2\b/i.exec(line);
+      if (m) opusPTs.add(m[1]);
+    }
+    if (!opusPTs.size) {
+      out.push(...section);
+      i = end;
+      continue;
+    }
+    const seenFmtp = new Set();
+    for (const line of section) {
+      const m = /^a=fmtp:(\d+)\s+(.*)$/.exec(line);
+      if (m && opusPTs.has(m[1])) seenFmtp.add(m[1]);
+    }
+    for (const line of section) {
+      const fmtpMatch = /^a=fmtp:(\d+)\s+(.*)$/.exec(line);
+      if (fmtpMatch && opusPTs.has(fmtpMatch[1])) {
+        const params = fmtpMatch[2].trim();
+        if (!params) {
+          out.push(`a=fmtp:${fmtpMatch[1]} stereo=1`);
+        } else if (/(?:^|;)\s*stereo=/i.test(params)) {
+          out.push(line);
+        } else {
+          out.push(params.endsWith(';')
+            ? `a=fmtp:${fmtpMatch[1]} ${params}stereo=1`
+            : `a=fmtp:${fmtpMatch[1]} ${params};stereo=1`);
+        }
+        continue;
+      }
+      out.push(line);
+      const rtpmapMatch = /^a=rtpmap:(\d+)\s+opus\/48000\/2\b/i.exec(line);
+      if (rtpmapMatch && !seenFmtp.has(rtpmapMatch[1])) {
+        out.push(`a=fmtp:${rtpmapMatch[1]} stereo=1`);
+      }
+    }
+    i = end;
+  }
+  return out.join('\r\n');
+}
+
+async function applyOfferCandidates(pc, offer, candidates) {
+  const tried = new Set();
+  for (const sdp of candidates) {
+    if (tried.has(sdp)) continue;
+    tried.add(sdp);
+    try {
+      await pc.setLocalDescription(sdp === offer.sdp ? offer : { type: offer.type, sdp });
+      return;
+    } catch (error) {
+      if (error?.name !== 'InvalidModificationError' || sdp === offer.sdp) throw error;
+    }
+  }
+}
+
+export async function setAudioOffer(pc) {
+  const offer = await pc.createOffer();
+  await applyOfferCandidates(pc, offer, [applyOpusStereo(offer.sdp), offer.sdp]);
+}
+
 export async function setViewerOffer(pc, display, fps, codec) {
   const offer = await pc.createOffer();
   const normalizedCodec = String(codec || 'auto').toUpperCase();
   const wantH264 = normalizedCodec === 'AUTO' || normalizedCodec === 'H264';
   const wantH265 = normalizedCodec === 'AUTO' || normalizedCodec === 'H265' || normalizedCodec === 'HEVC';
   if ((!wantH264 && !wantH265) || !navigator.mediaCapabilities?.decodingInfo) {
-    await pc.setLocalDescription(offer);
+    await applyOfferCandidates(pc, offer, [applyOpusStereo(offer.sdp), offer.sdp]);
     return { hevcLevel: null };
   }
 
@@ -206,28 +277,17 @@ export async function setViewerOffer(pc, display, fps, codec) {
   const [, verifiedHEVCLevel] = await Promise.all([h264Work, hevcWork]);
 
   const sdpWithH264 = applyH264LevelUpgrades(offer.sdp, replacements);
-  const sdpWithBoth = applyHEVCLevelUpgrade(sdpWithH264, h265PTs, verifiedHEVCLevel);
+  const sdpWithVideo = applyHEVCLevelUpgrade(sdpWithH264, h265PTs, verifiedHEVCLevel);
+  const sdpWithAll = applyOpusStereo(sdpWithVideo);
 
-  if (sdpWithBoth === offer.sdp) {
-    await pc.setLocalDescription(offer);
-    return { hevcLevel: verifiedHEVCLevel };
-  }
-
-  try {
-    await pc.setLocalDescription({ type: offer.type, sdp: sdpWithBoth });
-  } catch (error) {
-    // Browsers that forbid configuring fmtp through the SDP use their own offer.
-    if (error.name !== 'InvalidModificationError') throw error;
-    if (sdpWithBoth !== sdpWithH264 && sdpWithH264 !== offer.sdp) {
-      try {
-        await pc.setLocalDescription({ type: offer.type, sdp: sdpWithH264 });
-        return { hevcLevel: verifiedHEVCLevel };
-      } catch (h264Error) {
-        if (h264Error.name !== 'InvalidModificationError') throw h264Error;
-      }
-    }
-    await pc.setLocalDescription(offer);
-  }
+  await applyOfferCandidates(pc, offer, [
+    sdpWithAll,
+    applyOpusStereo(sdpWithH264),
+    sdpWithVideo,
+    sdpWithH264,
+    applyOpusStereo(offer.sdp),
+    offer.sdp,
+  ]);
   return { hevcLevel: verifiedHEVCLevel };
 }
 

@@ -635,9 +635,12 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
                 /* Check if stereo=1 or sprop-stereo=1 was offered */
                 const char *fp = out->audio_fmtp;
                 while (*fp) {
-                    while (*fp == ' ' || *fp == ';') fp++;
+                    while (*fp == ' ' || *fp == '\t' || *fp == ';') fp++;
                     const char *semi = strchr(fp, ';');
                     size_t tlen = semi ? (size_t)(semi - fp) : strlen(fp);
+                    while (tlen > 0 && (fp[tlen - 1] == ' ' || fp[tlen - 1] == '\t')) {
+                        tlen--;
+                    }
                     if ((tlen == 8u && strncasecmp(fp, "stereo=1", 8) == 0) ||
                         (tlen == 14u && strncasecmp(fp, "sprop-stereo=1", 14) == 0)) {
                         out->audio_stereo = 1;

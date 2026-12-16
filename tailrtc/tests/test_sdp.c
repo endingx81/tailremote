@@ -397,7 +397,7 @@ int main(void)
     CHECK(strstr(answer, "a=max-message-size:262144\r\n") != NULL);
     CHECK(strstr(answer, "m=audio 40123 UDP/TLS/RTP/SAVPF 111\r\n") != NULL);
     CHECK(strstr(answer, "a=rtpmap:111 opus/48000/2\r\n") != NULL);
-    CHECK(strstr(answer, "a=fmtp:111 minptime=10;useinbandfec=1;stereo=1\r\n") != NULL);
+    CHECK(strstr(answer, "a=fmtp:111 minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1\r\n") != NULL);
     CHECK(strstr(answer, "a=ssrc:1431660134 cname:tailrtc\r\n") != NULL);
 
     /* P1-1: a=inactive (and a=sendonly) audio offer -> a=inactive answer (non-zero port) + has_audio == 0 */
@@ -629,6 +629,85 @@ int main(void)
     CHECK(strstr(answer, "a=group:BUNDLE v a\r\n") != NULL);
     CHECK(strstr(answer, "m=audio 40123 UDP/TLS/RTP/SAVPF 111\r\n") != NULL);
     CHECK(strstr(answer, "m=video 40123 UDP/TLS/RTP/SAVPF 104\r\n") != NULL);
+    CHECK(strstr(answer, "a=fmtp:111 minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1\r\n") != NULL);
+
+    /* Opus stereo answer formatting & direction helper coverage */
+    {
+        const char *chrome_default_offer =
+            "v=0\r\n"
+            "o=- 784 2 IN IP4 127.0.0.1\r\n"
+            "s=-\r\n"
+            "t=0 0\r\n"
+            "a=group:BUNDLE 0 1\r\n"
+            "m=video 9 UDP/TLS/RTP/SAVPF 104\r\n"
+            "c=IN IP4 0.0.0.0\r\n"
+            "a=ice-ufrag:stuf\r\n"
+            "a=ice-pwd:stpassword12345678901234\r\n"
+            "a=fingerprint:sha-256 AA:BB:CC\r\n"
+            "a=setup:actpass\r\n"
+            "a=mid:0\r\n"
+            "a=recvonly\r\n"
+            "a=rtcp-mux\r\n"
+            "a=rtpmap:104 H264/90000\r\n"
+            "a=fmtp:104 packetization-mode=1;profile-level-id=640032\r\n"
+            "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+            "c=IN IP4 0.0.0.0\r\n"
+            "a=mid:1\r\n"
+            "a=recvonly\r\n"
+            "a=rtcp-mux\r\n"
+            "a=rtpmap:111 opus/48000/2\r\n"
+            "a=fmtp:111 minptime=10;useinbandfec=1\r\n";
+
+        CHECK(tailrtc_sdp_parse_offer(chrome_default_offer, &offer) == 0);
+        CHECK(tailrtc_sdp_audio_send_enabled(&offer) == 1);
+        ap.offer = &offer;
+        ap.accept_audio = 1;
+        CHECK(tailrtc_sdp_generate_answer(&ap, answer, sizeof(answer)) == 0);
+        CHECK(strstr(answer, "a=fmtp:111 minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1\r\n") != NULL);
+
+        /* Explicit stereo=0 preserved while sprop-stereo=0 is rewritten to sprop-stereo=1 */
+        snprintf(offer.audio_fmtp, sizeof(offer.audio_fmtp),
+                 " minptime=10 ; stereo=0 ; sprop-stereo=0 ; useinbandfec=1 ; ");
+        CHECK(tailrtc_sdp_generate_answer(&ap, answer, sizeof(answer)) == 0);
+        CHECK(strstr(answer, "a=fmtp:111 minptime=10;stereo=0;sprop-stereo=1;useinbandfec=1\r\n") != NULL);
+
+        /* Trailing spaces around stereo=1 parsed cleanly */
+        const char *spaced_stereo_offer =
+            "v=0\r\n"
+            "o=- 785 2 IN IP4 127.0.0.1\r\n"
+            "s=-\r\n"
+            "t=0 0\r\n"
+            "a=group:BUNDLE 0 1\r\n"
+            "m=video 9 UDP/TLS/RTP/SAVPF 104\r\n"
+            "c=IN IP4 0.0.0.0\r\n"
+            "a=ice-ufrag:spuf\r\n"
+            "a=ice-pwd:sppassword12345678901234\r\n"
+            "a=fingerprint:sha-256 AA:BB:CC\r\n"
+            "a=setup:actpass\r\n"
+            "a=mid:0\r\n"
+            "a=recvonly\r\n"
+            "a=rtcp-mux\r\n"
+            "a=rtpmap:104 H264/90000\r\n"
+            "a=fmtp:104 packetization-mode=1;profile-level-id=640032\r\n"
+            "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+            "c=IN IP4 0.0.0.0\r\n"
+            "a=mid:1\r\n"
+            "a=sendrecv\r\n"
+            "a=rtcp-mux\r\n"
+            "a=rtpmap:111 opus/48000/2\r\n"
+            "a=fmtp:111 minptime=10; stereo=1 \t; useinbandfec=1\r\n";
+        CHECK(tailrtc_sdp_parse_offer(spaced_stereo_offer, &offer) == 0);
+        CHECK(offer.audio_stereo == 1);
+        CHECK(tailrtc_sdp_audio_send_enabled(&offer) == 1);
+
+        /* Direction helper enforces recvonly/sendrecv only */
+        offer.msections[offer.audio_mline_idx].direction = TAILRTC_DIR_INACTIVE;
+        CHECK(tailrtc_sdp_audio_send_enabled(&offer) == 0);
+        offer.msections[offer.audio_mline_idx].direction = TAILRTC_DIR_SENDONLY;
+        CHECK(tailrtc_sdp_audio_send_enabled(&offer) == 0);
+        offer.msections[offer.audio_mline_idx].direction = TAILRTC_DIR_RECVONLY;
+        CHECK(tailrtc_sdp_audio_send_enabled(&offer) == 1);
+    }
 
     printf("test_sdp: PASS\n");
     return 0;

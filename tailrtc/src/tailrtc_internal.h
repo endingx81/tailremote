@@ -148,6 +148,7 @@ typedef struct tailrtc_sdp_answer_params_s {
 
 int tailrtc_sdp_parse_offer(const char *sdp, tailrtc_sdp_offer_t *out);
 int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tailrtc_sdp_offer_t *out);
+int tailrtc_sdp_audio_send_enabled(const tailrtc_sdp_offer_t *offer);
 int tailrtc_sdp_generate_answer(const tailrtc_sdp_answer_params_t *params,
                                 char *out_buf,
                                 size_t out_cap);

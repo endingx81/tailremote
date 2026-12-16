@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { setAudioOffer } from './codec.js';
 import { viewerMatchTarget } from './display-mode.js';
 import { installDisplaySwitcher } from './display-switcher.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
@@ -213,7 +214,7 @@ function startViewer() {
       if (!session.audio) {
         sound.disabled = true;
         session.pc.addTransceiver('audio', { direction: 'recvonly' });
-        await session.pc.setLocalDescription(await session.pc.createOffer());
+        await setAudioOffer(session.pc);
         const answer = await api('/api/sessions/' + encodeURIComponent(session.id) + '/audio', 'POST', {
           sdp: session.pc.localDescription.sdp,
         });
