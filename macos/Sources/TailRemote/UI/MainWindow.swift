@@ -52,8 +52,8 @@ final class HubViewController: NSViewController {
     private var lastFooterLanguageCode: String?
     private var lastFooterAppVersion: String?
     private let displayErrorLabel = HubTheme.makeLabel("", size: 12, color: .systemRed)
-    private let remoteUnlockCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-    private let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    let remoteUnlockCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
 
     private var observers: [NSObjectProtocol] = []
     private var peerRowsByID: [String: PeerRow] = [:]

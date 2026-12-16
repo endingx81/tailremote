@@ -1,6 +1,7 @@
 #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
 import AppKit
 import Foundation
+import ServiceManagement
 
 @MainActor
 enum UITestHarness {
@@ -28,6 +29,13 @@ enum UITestHarness {
 
     private static func pump(_ sec: TimeInterval) {
         RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: sec))
+    }
+
+    private static func pumpUntil(timeout: TimeInterval = 0.5, _ condition: () -> Bool) {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while !condition() && Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+        }
     }
 
     private static func nextRand(_ s: inout UInt64) -> UInt64 {
@@ -175,6 +183,8 @@ enum UITestHarness {
             checkInvariants(win, "smoke-lang")
         }
 
+        runServiceSettingsSmoke(model: model, vc: vc, win: win)
+
         win.close()
         pump(0.03)
         check(!win.isVisible, "smoke-closed")
@@ -185,6 +195,88 @@ enum UITestHarness {
         checkInvariants(win, "smoke-reopen-bounds")
 
         log("[ui-smoke] PASS")
+    }
+
+    private static func runServiceSettingsSmoke(model: HubViewModel, vc: HubViewController, win: HubWindow) {
+        let originalHooks = model.serviceHooks
+        let savedPasteboard = NSPasteboard.general.string(forType: .string)
+        defer {
+            NonModalAlert.dismiss(tag: "launch-at-login-error")
+            NonModalAlert.dismiss(tag: "remote-unlock-error")
+            model.serviceHooks = originalHooks
+            model.refreshLocal()
+            NSPasteboard.general.clearContents()
+            if let savedPasteboard {
+                NSPasteboard.general.setString(savedPasteboard, forType: .string)
+            }
+        }
+
+        var launchStatus: SMAppService.Status = .notRegistered
+        var daemonStatus: SMAppService.Status = .notRegistered
+        var shouldFail = true
+
+        var hooks = HubViewModel.ServiceHooks()
+        hooks.launchAtLoginStatus = { launchStatus }
+        hooks.setLaunchAtLogin = { enabled in
+            if shouldFail {
+                throw NSError(domain: "SMAppServiceErrorDomain", code: 1, userInfo: [NSLocalizedDescriptionKey: "Operation not permitted"])
+            }
+            launchStatus = enabled ? .enabled : .notRegistered
+        }
+        hooks.lockScreenStatus = { daemonStatus }
+        hooks.setLockScreen = { enabled in
+            if shouldFail {
+                throw NSError(domain: "SMAppServiceErrorDomain", code: 2, userInfo: [NSLocalizedDescriptionKey: "Daemon registration failed"])
+            }
+            daemonStatus = enabled ? .enabled : .notRegistered
+        }
+        hooks.openLoginItemsSettings = {}
+        model.serviceHooks = hooks
+        model.refreshLocal()
+        win.layoutIfNeeded()
+        check(vc.launchAtLoginCheckbox.state == .off && vc.remoteUnlockCheckbox.state == .off, "smoke-service-initial")
+
+        vc.launchAtLoginCheckbox.performClick(nil)
+        pumpUntil { NonModalAlert.activeAlert(tag: "launch-at-login-error") != nil }
+        guard let launchAlert = NonModalAlert.activeAlert(tag: "launch-at-login-error") else {
+            fail("smoke-launch-alert-missing")
+        }
+        check(launchAlert.messageText == AppLanguage.t("alert.launchAtLoginFailed"), "smoke-launch-alert-title")
+        check(vc.launchAtLoginCheckbox.state == .off, "smoke-launch-reverted")
+        check(NonModalAlert.clickButton(tag: "launch-at-login-error", index: 1), "smoke-launch-copy-ai")
+        let launchCopied = NSPasteboard.general.string(forType: .string) ?? ""
+        check(launchCopied.contains("SMAppServiceErrorDomain (1)") && launchCopied.contains("status=notRegistered"), "smoke-launch-ai-payload")
+
+        launchStatus = .requiresApproval
+        vc.launchAtLoginCheckbox.performClick(nil)
+        pumpUntil { launchAlert.informativeText == AppLanguage.t("alert.loginItemRequiresApproval") }
+        check(launchAlert.informativeText == AppLanguage.t("alert.loginItemRequiresApproval"), "smoke-launch-alert-updated")
+        check(launchAlert.buttons.count > 1 && launchAlert.buttons[1].isEnabled, "smoke-launch-copy-reenabled")
+        check(NonModalAlert.clickButton(tag: "launch-at-login-error", index: 1), "smoke-launch-copy-ai-updated")
+        let launchUpdatedCopied = NSPasteboard.general.string(forType: .string) ?? ""
+        check(launchUpdatedCopied.contains("status=requiresApproval"), "smoke-launch-ai-payload-updated")
+        launchStatus = .notRegistered
+        NonModalAlert.dismiss(tag: "launch-at-login-error")
+
+        vc.remoteUnlockCheckbox.performClick(nil)
+        pumpUntil { NonModalAlert.activeAlert(tag: "remote-unlock-error") != nil }
+        guard let daemonAlert = NonModalAlert.activeAlert(tag: "remote-unlock-error") else {
+            fail("smoke-daemon-alert-missing")
+        }
+        check(daemonAlert.messageText == AppLanguage.t("alert.remoteUnlockFailed"), "smoke-daemon-alert-title")
+        check(vc.remoteUnlockCheckbox.state == .off, "smoke-daemon-reverted")
+        check(NonModalAlert.clickButton(tag: "remote-unlock-error", index: 1), "smoke-daemon-copy-ai")
+        let daemonCopied = NSPasteboard.general.string(forType: .string) ?? ""
+        check(daemonCopied.contains("SMAppServiceErrorDomain (2)") && daemonCopied.contains(PrivilegedDaemonService.plistName), "smoke-daemon-ai-payload")
+        NonModalAlert.dismiss(tag: "remote-unlock-error")
+
+        shouldFail = false
+        vc.launchAtLoginCheckbox.performClick(nil)
+        vc.remoteUnlockCheckbox.performClick(nil)
+        pumpUntil { vc.launchAtLoginCheckbox.state == .on && vc.remoteUnlockCheckbox.state == .on }
+        check(NonModalAlert.activeAlert(tag: "launch-at-login-error") == nil, "smoke-launch-ok-no-alert")
+        check(NonModalAlert.activeAlert(tag: "remote-unlock-error") == nil, "smoke-daemon-ok-no-alert")
+        check(vc.launchAtLoginCheckbox.state == .on && vc.remoteUnlockCheckbox.state == .on, "smoke-service-enabled")
     }
 
     private static func runFuzz(_ delegate: AppDelegate, seed: UInt64, steps: Int) {

@@ -15,16 +15,9 @@ enum PrivilegedDaemonService {
         SMAppService.daemon(plistName: plistName)
     }
 
-    static var isEnabled: Bool {
-        service.status == .enabled
-    }
-
     static func setEnabled(_ enabled: Bool) throws {
         if enabled {
             try service.register()
-            if service.status == .requiresApproval {
-                SMAppService.openSystemSettingsLoginItems()
-            }
         } else {
             try service.unregister()
         }

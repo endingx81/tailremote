@@ -129,7 +129,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     fputs("[ui-test] server failed\n", stderr)
                     exit(1)
                 }
-                UITestHarness.run(delegate: self, args: CommandLine.arguments)
+                RunLoop.main.perform(inModes: [.default]) {
+                    MainActor.assumeIsolated {
+                        UITestHarness.run(delegate: self, args: CommandLine.arguments)
+                    }
+                }
             }
             return
         }
