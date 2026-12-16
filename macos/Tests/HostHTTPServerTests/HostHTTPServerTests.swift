@@ -128,15 +128,22 @@ final class HostHTTPServerTests: XCTestCase {
         body: (HostHTTPServer, UInt16) async throws -> Void
     ) async throws {
         let directory = uploads!
+        let transfer = await MainActor.run { PlatformTransfer() }
         let instance = HostHTTPServer(
             webRoot: root.appendingPathComponent("Web"),
             port: 0,
             handler: { _ in try .json(["ok": true]) },
-            createUpload: { name, _, _, _, _, _ in
+            createUpload: { name, destination, relPath, transferId, isDirectory, destinationPath in
                 try await HTTPFileIO.run {
-                    let url = directory.appendingPathComponent(name)
-                    FileManager.default.createFile(atPath: url.path, contents: nil)
-                    return (url, try FileHandle(forWritingTo: url), name, nil)
+                    try transfer.createUploadFileWithLease(
+                        filename: name,
+                        destination: destination,
+                        relativePath: relPath,
+                        transferId: transferId,
+                        isDirectory: isDirectory,
+                        destinationPath: destinationPath,
+                        baseDirectoryOverride: destination == "folder" ? nil : directory
+                    )
                 }
             },
             downloadLookup: downloadLookup,

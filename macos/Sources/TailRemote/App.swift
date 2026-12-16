@@ -76,15 +76,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let resources = Bundle.main.resourceURL!.appendingPathComponent("Web")
+        let transfer = host.transfer
         server = HostHTTPServer(
             webRoot: resources,
             port: uiTestMode ? 0 : TSAccess.localPort,
             handler: { [host] request in
                 await host.handle(request)
             },
-            createUpload: { [host] filename, destination, relativePath, transferId, isDirectory, destinationPath in
-                try await MainActor.run {
-                    try host.transfer.createUploadFileWithLease(
+            createUpload: { filename, destination, relativePath, transferId, isDirectory, destinationPath in
+                try await HTTPFileIO.run {
+                    try transfer.createUploadFileWithLease(
                         filename: filename,
                         destination: destination,
                         relativePath: relativePath,

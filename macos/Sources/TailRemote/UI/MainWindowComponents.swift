@@ -74,13 +74,20 @@ enum HubTheme {
 
     private final class FullWidthStackView: NSStackView {
         private let trackedViews = NSHashTable<NSView>.weakObjects()
+        private let pinnedConstraints = NSMapTable<NSView, NSArray>.weakToStrongObjects()
 
         private func pinFullWidth(_ view: NSView) {
             guard view.superview === self else { return }
-            NSLayoutConstraint.activate([
+            if let existing = pinnedConstraints.object(forKey: view) as? [NSLayoutConstraint] {
+                if existing.allSatisfy(\.isActive) { return }
+                NSLayoutConstraint.deactivate(existing)
+            }
+            let constraints = [
                 view.leadingAnchor.constraint(equalTo: leadingAnchor),
                 view.trailingAnchor.constraint(equalTo: trailingAnchor),
-            ])
+            ]
+            NSLayoutConstraint.activate(constraints)
+            pinnedConstraints.setObject(constraints as NSArray, forKey: view)
         }
 
         override func addArrangedSubview(_ view: NSView) {
@@ -97,6 +104,10 @@ enum HubTheme {
 
         override func removeArrangedSubview(_ view: NSView) {
             trackedViews.remove(view)
+            if let existing = pinnedConstraints.object(forKey: view) as? [NSLayoutConstraint] {
+                NSLayoutConstraint.deactivate(existing)
+                pinnedConstraints.removeObject(forKey: view)
+            }
             super.removeArrangedSubview(view)
         }
 
