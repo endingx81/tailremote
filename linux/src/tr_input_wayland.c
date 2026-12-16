@@ -211,7 +211,7 @@ static void sync_hypr_group_locked(struct tr_input *in, bool mark_dirty) {
     }
 }
 
-void tr_input_sync_events_locked(struct tr_input *in, bool force_roundtrip) {
+void tr_input_sync_events_locked(struct tr_input *in, bool force_roundtrip, bool poll_hypr) {
     if (!in || !in->display) {
         return;
     }
@@ -257,7 +257,7 @@ void tr_input_sync_events_locked(struct tr_input *in, bool force_roundtrip) {
         rebind_virtual_pointer_locked(in);
     }
 
-    if (in->xkb.num_layouts > 1u) {
+    if ((poll_hypr || in->keymap_dirty) && in->xkb.num_layouts > 1u) {
         if (in->hypr.event_fd < 0 && !in->hypr.probed_dir) {
             tr_input_hypr_open_events(&in->hypr);
         }
@@ -419,7 +419,7 @@ tr_input_t *tr_input_create_for_display(const char *display_id) {
     tr_input_hypr_init(&in->hypr);
 
     wl_registry_add_listener(in->registry, &k_registry_listener, in);
-    tr_input_sync_events_locked(in, true);
+    tr_input_sync_events_locked(in, true, false);
     in->outputs_dirty = false;
 
     rebind_virtual_pointer_locked(in);
@@ -464,7 +464,7 @@ void tr_input_set_output(tr_input_t *in, const char *display_id) {
         in->target_output_name[0] = '\0';
     }
     if (in->display) {
-        tr_input_sync_events_locked(in, true);
+        tr_input_sync_events_locked(in, true, false);
         in->outputs_dirty = false;
         rebind_virtual_pointer_locked(in);
     }
@@ -561,7 +561,7 @@ void tr_input_mouse_move(tr_input_t *in, double norm_x, double norm_y) {
     const uint32_t y = (uint32_t)(norm_y * 65535.0 + 0.5);
 
     pthread_mutex_lock(&in->lock);
-    tr_input_sync_events_locked(in, false);
+    tr_input_sync_events_locked(in, false, false);
     if (in->vptr && in->display) {
         zwlr_virtual_pointer_v1_motion_absolute(in->vptr, tr_input_now_ms(), x, y, 65535u, 65535u);
         zwlr_virtual_pointer_v1_frame(in->vptr);
@@ -581,7 +581,7 @@ void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down) {
     }
 
     pthread_mutex_lock(&in->lock);
-    tr_input_sync_events_locked(in, false);
+    tr_input_sync_events_locked(in, false, false);
     if (in->vptr && in->display) {
         const uint32_t bit = 1u << button_index;
         if (down) {
@@ -617,7 +617,7 @@ void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy) {
     if (dy >  10000.0) dy =  10000.0;
 
     pthread_mutex_lock(&in->lock);
-    tr_input_sync_events_locked(in, false);
+    tr_input_sync_events_locked(in, false, false);
     if (in->vptr && in->display) {
         const uint32_t ts = tr_input_now_ms();
         zwlr_virtual_pointer_v1_axis_source(in->vptr, WL_POINTER_AXIS_SOURCE_CONTINUOUS);

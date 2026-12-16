@@ -239,8 +239,8 @@ struct TSAccess: Sendable {
                                 if let path = node.networkPath { next[node.ID] = path }
                             }
                             self.paths = next
-                            self.fetchedAt = Date()
                         }
+                        self.fetchedAt = Date()
                         self.refreshing = false
                     }
                 }

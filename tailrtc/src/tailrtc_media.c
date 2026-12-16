@@ -71,9 +71,6 @@ static int is_path_impaired(const tailrtc_t *rtc, uint64_t now_us)
     if (in_overuse || rtc->bwe.qdelay_ms >= 8.0 || rtc->bwe.last_loss_rate >= 0.005) {
         return 1;
     }
-    if (rtc->last_nack_us > 0 && now_us <= rtc->last_nack_us + 8000000ULL) {
-        return 1;
-    }
     if (rtc->last_impairment_us > 0 && now_us <= rtc->last_impairment_us + 8000000ULL) {
         return 1;
     }
@@ -345,7 +342,6 @@ void tailrtc_handle_rtcp_packet(tailrtc_t *rtc, uint8_t *rx_buf, size_t len)
             if (ev.got_nack) rtc->nack_count++;
             tailrtc_mutex_unlock(&rtc->stats_lock);
             if (ev.got_nack && ev.nack_seq_count > 0) {
-                rtc->last_nack_us = now_us;
                 rtc->last_impairment_us = now_us;
                 update_pd = 1;
             }

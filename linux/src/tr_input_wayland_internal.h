@@ -103,7 +103,7 @@ extern const struct wl_keyboard_listener tr_input_keyboard_listener;
 uint32_t tr_input_now_ms(void);
 bool tr_input_key_bitset_get(const uint64_t bits[4], uint32_t keycode);
 void tr_input_key_bitset_set(uint64_t bits[4], uint32_t keycode, bool down);
-void tr_input_sync_events_locked(struct tr_input *in, bool force_roundtrip);
+void tr_input_sync_events_locked(struct tr_input *in, bool force_roundtrip, bool poll_hypr);
 void tr_input_ensure_default_keymap(struct tr_input *in);
 int tr_input_upload_xkb_keymap(struct tr_input *in);
 void tr_input_push_modifiers_locked(struct tr_input *in, uint32_t dep, uint32_t lat,

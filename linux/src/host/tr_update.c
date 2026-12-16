@@ -3,28 +3,15 @@
 #include "tr_proc.h"
 
 #include <ctype.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <poll.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <time.h>
-#include <unistd.h>
 
 typedef struct {
     int parts[4];
     int count;
     char prerelease[64];
 } tr_semver_t;
-
-static int64_t monotonic_ms(void) {
-    struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
-    return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);
-}
 
 static bool validate_dot_identifiers(const char *s, size_t len) {
     if (!s || len == 0) return false;
@@ -214,7 +201,6 @@ bool tr_update_is_safe_url(const char *url) {
 
 static bool is_trusted_pkg_url(const char *url) {
     if (!tr_update_is_safe_url(url)) return false;
-    if (strchr(url, '\'') != NULL) return false;
     return strncmp(url, "https://github.com/LewisOrton/tailremote/releases/download/", 59) == 0 ||
            strncmp(url, "https://dl.tailremote.com/releases/", 35) == 0;
 }
@@ -355,117 +341,6 @@ bool tr_update_build_terminal_argv(const char *term, const char *cmd, const char
     return true;
 }
 
-static bool spawn_terminal_detached(const char *const *argv) {
-    if (!argv || !argv[0]) return false;
-
-    int sp[2];
-    if (pipe(sp) != 0) return false;
-    (void)fcntl(sp[0], F_SETFD, FD_CLOEXEC);
-    (void)fcntl(sp[1], F_SETFD, FD_CLOEXEC);
-
-    pid_t mid = fork();
-    if (mid < 0) {
-        close(sp[0]);
-        close(sp[1]);
-        return false;
-    }
-    if (mid == 0) {
-        close(sp[0]);
-        int ep[2];
-        if (pipe(ep) != 0) {
-            unsigned char res = 0;
-            (void)write(sp[1], &res, 1);
-            close(sp[1]);
-            _exit(0);
-        }
-        (void)fcntl(ep[0], F_SETFD, FD_CLOEXEC);
-        (void)fcntl(ep[1], F_SETFD, FD_CLOEXEC);
-
-        pid_t child = fork();
-        if (child < 0) {
-            close(ep[0]);
-            close(ep[1]);
-            unsigned char res = 0;
-            (void)write(sp[1], &res, 1);
-            close(sp[1]);
-            _exit(0);
-        }
-        if (child == 0) {
-            close(sp[1]);
-            close(ep[0]);
-            (void)setsid();
-            int devnull = open("/dev/null", O_RDWR);
-            if (devnull >= 0) {
-                (void)dup2(devnull, STDIN_FILENO);
-                (void)dup2(devnull, STDOUT_FILENO);
-                (void)dup2(devnull, STDERR_FILENO);
-                if (devnull > 2) close(devnull);
-            }
-            int keep_ep = dup(ep[1]);
-            if (keep_ep >= 0) {
-                (void)fcntl(keep_ep, F_SETFD, FD_CLOEXEC);
-            }
-            close(ep[1]);
-            if (keep_ep >= 3) {
-                for (int fd = 3; fd < keep_ep; ++fd) close(fd);
-                tr_proc_close_fds_from(keep_ep + 1);
-            } else {
-                tr_proc_close_fds_from(3);
-            }
-            execvp(argv[0], (char *const *)argv);
-            if (keep_ep >= 0) {
-                unsigned char err_b = 1;
-                (void)write(keep_ep, &err_b, 1);
-                close(keep_ep);
-            }
-            _exit(127);
-        }
-
-        close(ep[1]);
-        unsigned char exec_err = 0;
-        ssize_t en = 0;
-        do {
-            en = read(ep[0], &exec_err, 1);
-        } while (en < 0 && errno == EINTR);
-        close(ep[0]);
-
-        unsigned char res = (en == 0) ? 1 : 0;
-        int st = 0;
-        if (res == 1) {
-            for (int i = 0; i < 25; ++i) {
-                pid_t r = waitpid(child, &st, WNOHANG);
-                if (r == child) {
-                    res = (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 1 : 0;
-                    break;
-                }
-                if (r < 0 && errno != EINTR) {
-                    res = 0;
-                    break;
-                }
-                struct timespec nap = { 0, 10 * 1000 * 1000 };
-                nanosleep(&nap, NULL);
-            }
-        } else {
-            while (waitpid(child, &st, 0) < 0 && errno == EINTR) {}
-        }
-        (void)write(sp[1], &res, 1);
-        close(sp[1]);
-        _exit(0);
-    }
-
-    close(sp[1]);
-    unsigned char res = 0;
-    ssize_t n = 0;
-    do {
-        n = read(sp[0], &res, 1);
-    } while (n < 0 && errno == EINTR);
-    close(sp[0]);
-
-    int mid_st = 0;
-    while (waitpid(mid, &mid_st, 0) < 0 && errno == EINTR) {}
-    return n == 1 && res == 1;
-}
-
 bool tr_update_launch_terminal(const char *latest_version, const char *pkg_url) {
     char cmd[512];
     if (!tr_update_format_command(latest_version, pkg_url, cmd, sizeof(cmd))) {
@@ -495,156 +370,12 @@ bool tr_update_launch_terminal(const char *latest_version, const char *pkg_url) 
         if (!tr_proc_find_in_path(k_terms[i])) continue;
         const char *argv[8];
         if (!tr_update_build_terminal_argv(k_terms[i], cmd, script, argv)) continue;
-        if (spawn_terminal_detached(argv)) {
+        int early_exit_ms = (strcmp(k_terms[i], "xdg-terminal-exec") == 0) ? 150 : 0;
+        if (tr_proc_spawn_detached_check(argv, NULL, early_exit_ms) == 0) {
             return true;
         }
     }
     return false;
-}
-
-static void kill_and_reap(pid_t pid) {
-    if (pid <= 0) return;
-    int st = 0;
-    if (waitpid(pid, &st, WNOHANG) == pid) return;
-    (void)kill(pid, SIGTERM);
-    int64_t term_deadline = monotonic_ms() + 150;
-    while (monotonic_ms() < term_deadline) {
-        if (waitpid(pid, &st, WNOHANG) == pid) return;
-        struct timespec ts = { 0, 10 * 1000 * 1000 };
-        nanosleep(&ts, NULL);
-    }
-    (void)kill(pid, SIGKILL);
-    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-}
-
-static int capture_cancellable(const char *const *argv,
-                               int timeout_ms,
-                               size_t max_bytes,
-                               const atomic_bool *stop_flag,
-                               char **out_buf,
-                               size_t *out_len,
-                               int *out_exit_code) {
-    if (out_buf) *out_buf = NULL;
-    if (out_len) *out_len = 0;
-    if (out_exit_code) *out_exit_code = -1;
-    if (!argv || !argv[0]) return -1;
-    if (stop_flag && atomic_load(stop_flag)) return -1;
-
-    int pfd[2];
-    if (pipe(pfd) != 0) return -1;
-    (void)fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
-    (void)fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
-    int rflags = fcntl(pfd[0], F_GETFL, 0);
-    if (rflags >= 0) (void)fcntl(pfd[0], F_SETFL, rflags | O_NONBLOCK);
-
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(pfd[0]);
-        close(pfd[1]);
-        return -1;
-    }
-    if (pid == 0) {
-        int devnull = open("/dev/null", O_RDWR);
-        if (devnull >= 0) {
-            (void)dup2(devnull, STDIN_FILENO);
-            (void)dup2(devnull, STDERR_FILENO);
-            if (devnull > 2) close(devnull);
-        }
-        (void)dup2(pfd[1], STDOUT_FILENO);
-        tr_proc_close_fds_from(3);
-        execvp(argv[0], (char *const *)argv);
-        _exit(127);
-    }
-
-    close(pfd[1]);
-    size_t cap = 4096;
-    size_t len = 0;
-    char *buf = (char *)malloc(cap);
-    if (!buf) {
-        close(pfd[0]);
-        kill_and_reap(pid);
-        return -1;
-    }
-
-    int64_t deadline = monotonic_ms() + timeout_ms;
-    bool failed = false;
-    for (;;) {
-        if (stop_flag && atomic_load(stop_flag)) {
-            failed = true;
-            break;
-        }
-        int64_t rem = deadline - monotonic_ms();
-        if (rem <= 0) {
-            failed = true;
-            break;
-        }
-        int wait_ms = (rem > 50) ? 50 : (int)rem;
-        struct pollfd fds = { .fd = pfd[0], .events = POLLIN };
-        int pr = poll(&fds, 1, wait_ms);
-        if (pr < 0) {
-            if (errno == EINTR) continue;
-            failed = true;
-            break;
-        }
-        if (pr == 0) continue;
-
-        char chunk[4096];
-        ssize_t n = read(pfd[0], chunk, sizeof(chunk));
-        if (n > 0) {
-            if (len + (size_t)n > max_bytes) {
-                failed = true;
-                break;
-            }
-            if (len + (size_t)n + 1 > cap) {
-                size_t next_cap = cap * 2;
-                while (next_cap < len + (size_t)n + 1) next_cap *= 2;
-                char *nb = (char *)realloc(buf, next_cap);
-                if (!nb) {
-                    failed = true;
-                    break;
-                }
-                buf = nb;
-                cap = next_cap;
-            }
-            memcpy(buf + len, chunk, (size_t)n);
-            len += (size_t)n;
-        } else if (n == 0) {
-            break;
-        } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-            failed = true;
-            break;
-        }
-    }
-
-    close(pfd[0]);
-    if (failed) {
-        free(buf);
-        kill_and_reap(pid);
-        return -1;
-    }
-
-    int st = 0;
-    pid_t wr = 0;
-    while ((wr = waitpid(pid, &st, WNOHANG)) == 0) {
-        if ((stop_flag && atomic_load(stop_flag)) || monotonic_ms() >= deadline) {
-            free(buf);
-            kill_and_reap(pid);
-            return -1;
-        }
-        struct timespec ts = { 0, 10 * 1000 * 1000 };
-        nanosleep(&ts, NULL);
-    }
-    if (wr != pid || !WIFEXITED(st)) {
-        free(buf);
-        return -1;
-    }
-
-    buf[len] = '\0';
-    if (out_buf) *out_buf = buf;
-    else free(buf);
-    if (out_len) *out_len = len;
-    if (out_exit_code) *out_exit_code = WEXITSTATUS(st);
-    return 0;
 }
 
 bool tr_update_fetch(const char *current_version, const atomic_bool *stop_flag,
@@ -676,8 +407,8 @@ bool tr_update_fetch(const char *current_version, const atomic_bool *stop_flag,
     char *body = NULL;
     size_t body_len = 0;
     int exit_code = -1;
-    if (capture_cancellable(argv, 10000, 256 * 1024, stop_flag,
-                            &body, &body_len, &exit_code) != 0) {
+    if (tr_proc_capture_cancellable(argv, 10000, 256 * 1024, false, stop_flag,
+                                    &body, &body_len, &exit_code) != 0) {
         free(body);
         return false;
     }

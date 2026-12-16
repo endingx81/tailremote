@@ -523,7 +523,6 @@ struct tailrtc_s {
     int tx_mid_frame;
     uint32_t tx_mid_frame_ts;
     uint64_t socket_stall_since_ms;
-    uint64_t last_nack_us;
     uint64_t last_impairment_us;
     uint64_t last_slab_flush_ms;
     int playout_elevated;
