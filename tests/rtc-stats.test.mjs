@@ -479,3 +479,56 @@ test('visibilitychange foreground watchdog checks decoded frame progress and rec
     globalThis.BroadcastChannel = prevBroadcastChannel;
   }
 });
+
+test('setTouchCursorShape hides touch cursor on none and restores on default', async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const svg = { innerHTML: '' };
+  const touchCursor = {
+    style: {
+      display: '',
+      props: new Map(),
+      setProperty(k, v) { this.props.set(k, v); },
+    },
+    querySelector(sel) { return sel === 'svg' ? svg : null; },
+  };
+  const elements = new Map([
+    ['stage', { style: { cursor: '' }, classList: { remove() {}, add() {}, toggle() {} }, hidden: false }],
+    ['touchCursor', touchCursor],
+    ['authForm', { hidden: true, onsubmit: null }],
+    ['authToken', { value: '', focus() {} }],
+    ['authError', { hidden: true, textContent: '' }],
+    ['authSubmit', { disabled: false }],
+    ['reconnect', { hidden: true }],
+    ['overlay', { hidden: true }],
+    ['overlayTitle', { textContent: '' }],
+    ['overlayMsg', { textContent: '' }],
+    ['overlayDetail', { hidden: true, textContent: '' }],
+    ['overlayActions', { hidden: true, innerHTML: '' }],
+    ['hud', { hidden: true }],
+    ['hudText', { textContent: '' }],
+  ]);
+  globalThis.document = {
+    getElementById: (id) => elements.get(id) || { style: {}, classList: { add() {}, remove() {}, toggle() {} }, hidden: false },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  try {
+    const overlay = await import('../web/overlay.js');
+    overlay.initOverlay({ onAuth: () => {}, onReconnect: () => {} });
+    overlay.setTouchCursorShape('none');
+    assert.equal(touchCursor.style.display, 'none');
+    overlay.setTouchCursorShape('default');
+    assert.equal(touchCursor.style.display, '');
+    assert.notEqual(svg.innerHTML, '');
+    overlay.setTouchCursorShape('none');
+    assert.equal(touchCursor.style.display, 'none');
+    overlay.resetRemoteCursor();
+    assert.equal(touchCursor.style.display, '');
+    assert.equal(elements.get('stage').style.cursor, '');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

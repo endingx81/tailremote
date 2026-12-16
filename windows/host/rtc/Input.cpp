@@ -165,10 +165,32 @@ void Input::handleKey(std::string_view code, bool down) {
         sendKey(encoded, true);
     }
 }
+void Input::handleWheel(double dxRaw, double dyRaw) {
+    if (!std::isfinite(dxRaw) || !std::isfinite(dyRaw)) return;
+    auto stepAxis = [](double& acc, double delta) -> LONG {
+        constexpr double kEps = 1e-5;
+        const double clamped = std::clamp(delta, -2000.0, 2000.0);
+        if ((acc > 0.0 && clamped < 0.0) || (acc < 0.0 && clamped > 0.0)) {
+            acc = 0.0;
+        }
+        acc = std::clamp(acc + clamped, -2000.0, 2000.0);
+        const auto whole = static_cast<LONG>(std::trunc(acc + (acc >= 0.0 ? kEps : -kEps)));
+        if (whole != 0) {
+            acc -= static_cast<double>(whole);
+            if (std::abs(acc) < kEps) acc = 0.0;
+        }
+        return whole;
+    };
+    const LONG dy = stepAxis(wheelY_, -dyRaw);
+    const LONG dx = stepAxis(wheelX_, dxRaw);
+    if (dy) mouse(MOUSEEVENTF_WHEEL, 0, 0, static_cast<DWORD>(dy));
+    if (dx) mouse(MOUSEEVENTF_HWHEEL, 0, 0, static_cast<DWORD>(dx));
+}
 void Input::receiveBinary(const uint8_t* data, size_t len) {
     if (!data || len == 0) return;
     const uint8_t tag = data[0];
     std::lock_guard lock(mutex_);
+    if (closed_) return;
     if (!sink_) syncDesktop();
     switch (tag) {
     case 0x01: { // mousemove: type(u8=1), mods(u8), x(u16), y(u16), seq(u32)
@@ -219,10 +241,7 @@ void Input::receiveBinary(const uint8_t* data, size_t len) {
                 normCoord(static_cast<double>(xRaw) / 65535.0, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
                 normCoord(static_cast<double>(yRaw) / 65535.0, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
         }
-        const auto dy = LONG(std::clamp(-static_cast<double>(dyRaw), -2000., 2000.));
-        const auto dx = LONG(std::clamp(static_cast<double>(dxRaw), -2000., 2000.));
-        if (dy) mouse(MOUSEEVENTF_WHEEL, 0, 0, dy);
-        if (dx) mouse(MOUSEEVENTF_HWHEEL, 0, 0, dx);
+        handleWheel(static_cast<double>(dxRaw), static_cast<double>(dyRaw));
         break;
     }
     case 0x05:   // keydown: type(u8=5), mods(u8), repeat(u8), codeLen(u8), utf8(code)
@@ -244,6 +263,7 @@ void Input::receive(std::string_view message) {
     auto e = doc.root();
     if (!e.isObject()) return;
     std::lock_guard lock(mutex_);
+    if (closed_) return;
     if (!sink_) syncDesktop();
     auto type = e.str("type");
     auto action = e.str("action");
@@ -289,17 +309,13 @@ void Input::receive(std::string_view message) {
             coord(xv, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
             coord(yv, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
         if (type == "wheel") {
-            auto dy = LONG(std::clamp(-e.num("dy", 0.), -2000., 2000.));
-            auto dx = LONG(std::clamp(e.num("dx", 0.), -2000., 2000.));
-            if (dy) mouse(MOUSEEVENTF_WHEEL, 0, 0, dy);
-            if (dx) mouse(MOUSEEVENTF_HWHEEL, 0, 0, dx);
+            handleWheel(e.num("dx", 0.), e.num("dy", 0.));
         } else if (action == "down" || action == "up") {
             mouseButton(static_cast<uint8_t>(button), action == "down");
         }
     }
 }
-void Input::release() {
-    std::lock_guard lock(mutex_);
+void Input::releaseLocked() {
     for (unsigned w = 0; w < 4; ++w) {
         uint64_t bits = keys_[w];
         keys_[w] = 0;
@@ -311,5 +327,16 @@ void Input::release() {
         if (buttons_ & (1u << btn)) mouse(upFlags[btn], 0, 0, buttonData[btn]);
     }
     buttons_ = 0;
+    wheelX_ = 0.0;
+    wheelY_ = 0.0;
+}
+void Input::release() {
+    std::lock_guard lock(mutex_);
+    releaseLocked();
+}
+void Input::close() {
+    std::lock_guard lock(mutex_);
+    closed_ = true;
+    releaseLocked();
 }
 }

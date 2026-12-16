@@ -538,6 +538,12 @@ export function initOverlay({
 
   setTouchCursorShape = (shape) => {
     if (!touchCursor) return;
+    if (shape === 'none') {
+      activeTouchCursorShape = 'none';
+      touchCursor.style.display = 'none';
+      return;
+    }
+    touchCursor.style.display = '';
     const key = TOUCH_CURSORS[shape] ? shape : 'default';
     if (key === activeTouchCursorShape) return;
     activeTouchCursorShape = key;

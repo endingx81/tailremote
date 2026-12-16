@@ -624,3 +624,81 @@ test('installInput normalizes outermost right and bottom pixels to exact 1.0', (
   assert.deepEqual({ x: sent[1].x, y: sent[1].y }, { x: 1, y: 1 });
   assert.deepEqual({ x: sent[2].x, y: sent[2].y }, { x: 1, y: 1 });
 });
+
+test('installInput distinguishes physical Ctrl+Wheel from browser pinch magnify', () => {
+  const { sent, dispatchKey, dispatchStage, dispatchWindow } = createStageHarness();
+
+  // Browser pinch (ctrlKey: true, deltaMode: 0, no physical Control held) -> magnify
+  dispatchStage('wheel', { clientX: 640, clientY: 360, ctrlKey: true, deltaMode: 0, deltaY: -10 });
+  assert.equal(sent.some((e) => e.type === 'magnify' && e.phase === 'begin'), true);
+  assert.equal(sent.some((e) => e.type === 'magnify' && e.phase === 'change'), true);
+
+  // Transition to physical Ctrl+Wheel ends active pinch before sending wheel
+  sent.length = 0;
+  dispatchKey('keydown', { code: 'ControlLeft', ctrlKey: true });
+  const w1 = dispatchStage('wheel', { clientX: 640, clientY: 360, ctrlKey: true, deltaMode: 0, deltaY: 120 });
+  assert.equal(w1.prevented, true);
+  assert.equal(sent.some((e) => e.type === 'magnify' && e.phase === 'end'), true);
+  assert.equal(sent.some((e) => e.type === 'wheel' && e.dy === 120), true);
+
+  // Release physical Control -> browser pinch works again
+  sent.length = 0;
+  dispatchKey('keyup', { code: 'ControlLeft', ctrlKey: false });
+  dispatchStage('wheel', { clientX: 640, clientY: 360, ctrlKey: true, deltaMode: 0, deltaY: -10 });
+  assert.equal(sent.some((e) => e.type === 'magnify' && e.phase === 'begin'), true);
+
+  // Line/page deltaMode with ctrlKey emits wheel even without prior Control keydown
+  sent.length = 0;
+  dispatchStage('wheel', { clientX: 640, clientY: 360, ctrlKey: true, deltaMode: 1, deltaY: 3 });
+  assert.equal(sent.some((e) => e.type === 'wheel' && e.dy === 48), true);
+  assert.equal(sent.some((e) => e.type === 'magnify' && e.phase === 'begin'), false);
+
+  // Blur clears physical Control state cleanly
+  dispatchKey('keydown', { code: 'ControlRight', ctrlKey: true });
+  dispatchWindow('blur', {});
+  sent.length = 0;
+  dispatchStage('wheel', { clientX: 640, clientY: 360, ctrlKey: true, deltaMode: 0, deltaY: -10 });
+  assert.equal(sent.some((e) => e.type === 'magnify' && e.phase === 'begin'), true);
+});
+
+test('installInput reconciles stale mouse buttons from event.buttons without teleporting', () => {
+  const { stage, sent, dispatchStage, dispatchWindow } = createStageHarness();
+
+  // Press button 0 at (100, 100), then miss mouseup and re-enter with buttons: 0
+  dispatchStage('mousedown', { button: 0, clientX: 100, clientY: 100, buttons: 1 });
+  const downPos = { x: sent[0].x, y: sent[0].y };
+  sent.length = 0;
+
+  dispatchWindow('mousemove', { clientX: 640, clientY: 360, buttons: 0, target: stage });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].action, 'up');
+  assert.equal(sent[0].button, 0);
+  assert.deepEqual({ x: sent[0].x, y: sent[0].y }, downPos);
+  assert.equal(sent[1].action, 'move');
+  assert.equal(sent[1].buttons, 0);
+
+  // Multi-button drag: partial release drops only released bit
+  sent.length = 0;
+  dispatchStage('mousedown', { button: 0, clientX: 200, clientY: 200, buttons: 1 });
+  dispatchStage('mousedown', { button: 2, clientX: 200, clientY: 200, buttons: 3 });
+  sent.length = 0;
+  dispatchWindow('mousemove', { clientX: 300, clientY: 200, buttons: 1, target: stage });
+  assert.equal(sent[0].action, 'up');
+  assert.equal(sent[0].button, 2);
+  assert.equal(sent[1].action, 'move');
+  assert.equal(sent[1].buttons, 1);
+
+  // Move outside stage with buttons: 0 releases remaining button and emits no clamped move
+  sent.length = 0;
+  dispatchWindow('mousemove', { clientX: 10, clientY: 10, buttons: 0, target: {} });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action, 'up');
+  assert.equal(sent[0].button, 0);
+
+  // External drag-in (state.buttons === 0, event.buttons === 1) never synthesizes down
+  sent.length = 0;
+  dispatchWindow('mousemove', { clientX: 400, clientY: 300, buttons: 1, target: stage });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action, 'move');
+  assert.equal(sent[0].buttons, 0);
+});

@@ -43,7 +43,8 @@ struct SessionDiag {
 
 class Session {
 public:
-    Session(Rtc&, Display, int fps, int maxBitrate, bool showCursor = false);
+    Session(Rtc&, Display, int fps, int maxBitrate, bool showCursor = false,
+            Input::InputSink inputSink = nullptr, void* inputSinkCtx = nullptr);
     ~Session();
     bool valid() const { return transport_ != nullptr; }
 
@@ -72,6 +73,7 @@ private:
     static void onDataChannelOpenCb(void* ud, const char* label);
     static void onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len);
 
+    void closeSession();
     void configureStream(int fps, int maxBitrate);
     void startVideoLocked(VideoCodec codec, H264Profile h264Profile, CaptureFitPolicy fitPolicy);
     void syncAudioLocked(bool wantAudio);

@@ -22,7 +22,7 @@ const AUTO_RECONNECT_DELAYS = [250, 500, 1000, 2000, 3500, 5000];
 const AUTO_RECONNECT_STEADY_DELAY_MS = 5000;
 const AUTO_RECONNECT_MAX_MS = 120000;
 const ALLOWED_CURSOR_SHAPES = new Set([
-  'default', 'text', 'pointer', 'ew-resize', 'ns-resize', 'nwse-resize',
+  'default', 'none', 'text', 'pointer', 'ew-resize', 'ns-resize', 'nwse-resize',
   'nesw-resize', 'move', 'wait', 'progress', 'crosshair', 'not-allowed', 'grab', 'grabbing',
 ]);
 

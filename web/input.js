@@ -151,6 +151,9 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   const pendingModReleases = new Map();
   const { latched } = state;
   const hasPhysicalMeta = () => held.has('MetaLeft') || held.has('MetaRight');
+  const hasPhysicalControl = () =>
+    held.has('ControlLeft') || held.has('ControlRight') ||
+    latched.has('ControlLeft') || latched.has('ControlRight');
   function flushMetaChordKeys(mods) {
     if (!metaChordKeys.size) return;
     const codes = [...metaChordKeys];
@@ -298,8 +301,19 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     renderCursor();
   }
 
+  function reconcileButtons(event) {
+    if (!state.buttons || typeof event.buttons !== 'number' || isTouchGestureActive()) return;
+    const stale = state.buttons & ~event.buttons;
+    if (!stale) return;
+    const mods = modifiers(event);
+    for (let button = 0; button < buttonBits.length; button++) {
+      if (stale & buttonBits[button]) pointer('up', button, mods);
+    }
+  }
+
   // Mouse events supply the OS multi-click count. Keep a drag active across the video edges.
   stage.addEventListener('mousedown', (event) => {
+    reconcileButtons(event);
     if (event.button === 3 || event.button === 4) event.preventDefault();
     const p = pointAt(event.clientX, event.clientY);
     if (!p || !buttonBits[event.button]) return;
@@ -310,6 +324,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   });
   window.addEventListener('mousemove', (event) => {
     updateHudAvoidance(event.clientX, event.clientY);
+    reconcileButtons(event);
     if (!state.buttons && !stage.contains(event.target)) return;
     const p = pointAt(event.clientX, event.clientY, Boolean(state.buttons));
     if (!p) return;
@@ -376,7 +391,12 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       if (!p) return;
       event.preventDefault();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? stage.clientHeight : 1;
-      if (event.ctrlKey) {
+      const isPinchWheel =
+        event.ctrlKey &&
+        !event.deltaMode &&
+        !hasPhysicalControl() &&
+        !(event.altKey && held.has('AltRight'));
+      if (isPinchWheel) {
         const rawExp = (-event.deltaY * unit) / 100;
         const exp = Number.isFinite(rawExp) ? Math.max(-4, Math.min(4, rawExp)) : 0;
         changePinch(p, Math.expm1(exp));
@@ -384,6 +404,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
         pinchTimer = setTimeout(endPinch, 120);
         return;
       }
+      if (pinch) endPinch();
       send({
         type: 'wheel',
         ...p,

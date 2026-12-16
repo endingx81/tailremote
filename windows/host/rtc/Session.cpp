@@ -43,8 +43,9 @@ bool Rtc::ensureHevcSupported() {
     return false;
 }
 
-Session::Session(Rtc& rtc, Display display, int fps, int maxBitrate, bool showCursor)
-    : rtc_(rtc), display_(std::move(display)), input_(display_.bounds),
+Session::Session(Rtc& rtc, Display display, int fps, int maxBitrate, bool showCursor,
+                 Input::InputSink inputSink, void* inputSinkCtx)
+    : rtc_(rtc), display_(std::move(display)), input_(display_.bounds, inputSink, inputSinkCtx),
       fps_(fps), maxBitrate_(maxBitrate),
       maxBitrateLimit_(std::max(kMinBitrateBps, maxBitrate)),
       lastTargetBitrate_(std::min(kDefaultBweStartBps, std::max(kMinBitrateBps, maxBitrate))),
@@ -80,6 +81,7 @@ Session::Session(Rtc& rtc, Display display, int fps, int maxBitrate, bool showCu
 }
 
 Session::~Session() {
+    closeSession();
     const bool hadTransport = (transport_ != nullptr);
     if (hadTransport) http::globalTransferPacer().sessionEnded();
     loopback_.stop();
@@ -93,11 +95,16 @@ Session::~Session() {
         tailrtc_destroy(transport_);
         transport_ = nullptr;
     }
-    input_.release();
+    input_.close();
     if (timerPeriodActive_) {
         timeEndPeriod(1);
         timerPeriodActive_ = false;
     }
+}
+
+void Session::closeSession() {
+    closed_.store(true, std::memory_order_release);
+    input_.close();
 }
 
 void Session::onConnectedCb(void* ud) {
@@ -109,7 +116,7 @@ void Session::onConnectedCb(void* ud) {
 
 void Session::onDisconnectedCb(void* ud) {
     auto* self = static_cast<Session*>(ud);
-    self->closed_.store(true, std::memory_order_release);
+    self->closeSession();
 }
 
 void Session::onRequestKeyframeCb(void* ud) {
@@ -146,7 +153,7 @@ void Session::onDataChannelOpenCb(void* ud, const char* label) {
 
 void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) {
     auto* self = static_cast<Session*>(ud);
-    if (!data || len == 0) return;
+    if (!data || len == 0 || self->closed_.load(std::memory_order_acquire)) return;
     self->peerEventCount_.fetch_add(1, std::memory_order_relaxed);
     if (data[0] != '{') {
         if (data[0] >= 0x01 && data[0] <= 0x06) {
@@ -215,7 +222,7 @@ void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile, Captur
             tailrtc_send_video_frame_ex(transport_, &vf);
         },
         [this](RECT b) { input_.setBounds(b); },
-        [this] { closed_.store(true, std::memory_order_release); },
+        [this] { closeSession(); },
         [this](bool embedded) {
             sendMessage(embedded ? R"({"type":"cursor-embedded","embedded":true})"
                                  : R"({"type":"cursor-embedded","embedded":false})");

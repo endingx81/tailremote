@@ -200,12 +200,21 @@ static void testSoftwareBridgeRecoveryPolicy() {
     CHECK(softwareBridgeSuppressedPid(state) == 0u);
 }
 
+void testSystemCursorHiddenPolicy() {
+    CHECK(!isSystemCursorHidden(false, 0u, false));
+    CHECK(isSystemCursorHidden(true, 0u, true));
+    CHECK(isSystemCursorHidden(true, 0x00000002u, true));
+    CHECK(isSystemCursorHidden(true, 0x00000001u, false));
+    CHECK(!isSystemCursorHidden(true, 0x00000001u, true));
+}
+
 int main() {
     testSoftwareFallbackPolicy();
     testSoftwareBridgeRecoveryPolicy();
     testDesktopSwitchPolicy();
     testBgraToNv12Bt709Colors();
     testBgraToNv12OddDimensionsAndSubsampling();
+    testSystemCursorHiddenPolicy();
     std::printf("PASS test_software_fallback (%d checks)\n", g_checks);
     return 0;
 }

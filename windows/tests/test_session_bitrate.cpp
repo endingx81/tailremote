@@ -3,7 +3,9 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 #define CHECK(cond)                                                                                \
     do {                                                                                           \
@@ -40,6 +42,12 @@ struct SessionBitrateTestAccess {
     static bool hasTransportTarget(Session& s) {
         std::lock_guard lock(s.videoMutex_);
         return s.hasTransportTarget_;
+    }
+    static void onDataChannelMessage(Session& s, const uint8_t* data, size_t len) {
+        Session::onDataChannelMessageCb(&s, data, len);
+    }
+    static void onDisconnected(Session& s) {
+        Session::onDisconnectedCb(&s);
     }
 };
 
@@ -190,6 +198,53 @@ int main() {
         const int limit = tv::SessionBitrateTestAccess::maxLimit(s);
         CHECK(target == last);
         CHECK(target >= 300000 && target <= limit);
+    }
+
+    // 7. Disconnect releases held keys and mouse buttons immediately and ignores subsequent input.
+    {
+        struct Sink {
+            std::mutex m;
+            std::vector<INPUT> events;
+            static void cb(void* ctx, UINT count, const INPUT* ev) {
+                auto* self = static_cast<Sink*>(ctx);
+                std::lock_guard lock(self->m);
+                for (UINT i = 0; i < count; ++i) self->events.push_back(ev[i]);
+            }
+        } sink;
+        {
+            tv::Session s(rtc, makeTestDisplay(), 60, 25000000, false, &Sink::cb, &sink);
+            CHECK(s.valid());
+            const char keyDown[] = R"({"type":"key","action":"down","code":"KeyA"})";
+            const char btnDown[] = R"({"type":"pointer","action":"down","button":0,"x":0.5,"y":0.5})";
+            tv::SessionBitrateTestAccess::onDataChannelMessage(
+                s, reinterpret_cast<const uint8_t*>(keyDown), sizeof(keyDown) - 1);
+            tv::SessionBitrateTestAccess::onDataChannelMessage(
+                s, reinterpret_cast<const uint8_t*>(btnDown), sizeof(btnDown) - 1);
+            {
+                std::lock_guard lock(sink.m);
+                sink.events.clear();
+            }
+            tv::SessionBitrateTestAccess::onDisconnected(s);
+            bool sawKeyUp = false, sawBtnUp = false;
+            {
+                std::lock_guard lock(sink.m);
+                for (const auto& ev : sink.events) {
+                    if (ev.type == INPUT_KEYBOARD && (ev.ki.dwFlags & KEYEVENTF_KEYUP)) sawKeyUp = true;
+                    if (ev.type == INPUT_MOUSE && (ev.mi.dwFlags & MOUSEEVENTF_LEFTUP)) sawBtnUp = true;
+                }
+                sink.events.clear();
+            }
+            CHECK(sawKeyUp && sawBtnUp);
+            tv::SessionBitrateTestAccess::onDataChannelMessage(
+                s, reinterpret_cast<const uint8_t*>(keyDown), sizeof(keyDown) - 1);
+            {
+                std::lock_guard lock(sink.m);
+                CHECK(sink.events.empty());
+            }
+        }
+        // Destruction emits no duplicate releases.
+        std::lock_guard lock(sink.m);
+        CHECK(sink.events.empty());
     }
 
     WSACleanup();
