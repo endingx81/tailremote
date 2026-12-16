@@ -2,6 +2,7 @@
 
 #include "tr_host.h"
 #include "tr_capture_fit.h"
+#include "tr_vdisp_state.h"
 #include "tr_update.h"
 #include "tr_audio.h"
 #include "tr_capture.h"
@@ -86,10 +87,7 @@ struct tr_host {
     const char *device_type;
     char direct_token[65];
     char url[320];
-    char headless_name[64];
-    bool dynamic_headless;
-    uint64_t idle_since_ms;
-    uint64_t vdisp_lease_until_ms;
+    tr_vdisp_state_t vdisp;
     bool serve_started;
     bool serve_owned;
 

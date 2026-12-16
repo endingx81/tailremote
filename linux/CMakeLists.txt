@@ -235,6 +235,24 @@ if(BUILD_TESTING)
   target_compile_options(test_proc PRIVATE -Wall -Wextra -Werror)
   add_test(NAME test_proc COMMAND test_proc)
 
+  add_executable(test_vdisp_lifecycle
+    tests/test_vdisp_lifecycle.c
+    src/capture/tr_capture_displays.c
+    src/tr_json.c
+    src/tr_proc.c
+  )
+  target_include_directories(test_vdisp_lifecycle PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_vdisp_lifecycle PRIVATE _GNU_SOURCE)
+  target_compile_options(test_vdisp_lifecycle PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_vdisp_lifecycle PRIVATE pthread m)
+  add_test(NAME test_vdisp_lifecycle COMMAND test_vdisp_lifecycle)
+
   add_executable(test_update_check
     tests/test_update_check.c
     src/host/tr_update.c

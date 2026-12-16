@@ -222,25 +222,7 @@ bool tr_host_update_idle_state_locked(tr_host_t *host) {
             any_active = true;
         }
     }
-    if (any_active) {
-        host->idle_since_ms = 0;
-        return false;
-    }
-    if (host->dynamic_headless && host->headless_name[0] != '\0') {
-        uint64_t now = tr_host_now_ms();
-        if (host->vdisp_lease_until_ms > now) {
-            host->idle_since_ms = 0;
-            return true;
-        }
-        if (host->idle_since_ms == 0) {
-            host->idle_since_ms = now;
-            return true;
-        }
-    } else {
-        host->idle_since_ms = 0;
-        host->vdisp_lease_until_ms = 0;
-    }
-    return false;
+    return tr_vdisp_update_idle(&host->vdisp, any_active, tr_host_now_ms());
 }
 
 void tr_host_reap_stale_sessions(tr_host_t *host) {
@@ -385,28 +367,11 @@ static void cleanup_idle_virtual_display(tr_host_t *host) {
             any_active = true;
         }
     }
-    if (any_active) {
-        host->idle_since_ms = 0;
-    } else if (host->dynamic_headless && host->headless_name[0] != '\0') {
-        if (host->vdisp_lease_until_ms > now) {
-            host->idle_since_ms = 0;
-        } else if (host->idle_since_ms == 0) {
-            host->idle_since_ms = now;
-        } else if (now >= host->idle_since_ms &&
-                   (now - host->idle_since_ms) >= TR_IDLE_VDISP_CLEANUP_MS) {
-            snprintf(vdisp, sizeof(vdisp), "%s", host->headless_name);
-            host->headless_name[0] = '\0';
-            host->dynamic_headless = false;
-            host->idle_since_ms = 0;
-            host->vdisp_lease_until_ms = 0;
-        }
-    } else {
-        host->idle_since_ms = 0;
-        host->vdisp_lease_until_ms = 0;
-    }
+    bool should_remove = tr_vdisp_poll_cleanup(&host->vdisp, any_active, now,
+                                               TR_IDLE_VDISP_CLEANUP_MS, vdisp, sizeof(vdisp));
     pthread_mutex_unlock(&host->mu);
 
-    if (vdisp[0]) {
+    if (should_remove && vdisp[0]) {
         tr_capture_remove_headless(vdisp);
     }
     pthread_mutex_unlock(&host->vdisp_mu);
@@ -461,8 +426,7 @@ static void *reaper_thread_main(void *arg) {
     while (!host->reaper_stop) {
         pthread_mutex_unlock(&host->reaper_mu);
         pthread_mutex_lock(&host->mu);
-        bool idle_pending = host->dynamic_headless && host->headless_name[0] != '\0' &&
-                            (host->idle_since_ms > 0 || host->vdisp_lease_until_ms > 0);
+        bool idle_pending = tr_vdisp_idle_pending(&host->vdisp);
         pthread_mutex_unlock(&host->mu);
         pthread_mutex_lock(&host->reaper_mu);
         if (host->reaper_stop) break;
@@ -561,8 +525,11 @@ int tr_host_start(tr_host_t *host) {
     if (host->cfg.headless) {
         tr_display_t d[4];
         if (tr_capture_list_displays(d, 4) <= 0) {
-            tr_capture_ensure_headless(1920, 1080, 60, 1.0f,
-                                       host->headless_name, sizeof(host->headless_name));
+            char name[64] = {0};
+            if (tr_capture_ensure_headless(1920, 1080, 60, 1.0f,
+                                           name, sizeof(name), NULL) == 0) {
+                tr_vdisp_record_startup(&host->vdisp, name);
+            }
         }
     }
 
@@ -673,9 +640,9 @@ void tr_host_stop(tr_host_t *host) {
         tr_host_teardown_session_resources(to_close[i]);
     }
 
-    if (host->headless_name[0]) {
-        tr_capture_remove_headless(host->headless_name);
-        host->headless_name[0] = '\0';
+    if (host->vdisp.name[0]) {
+        tr_capture_remove_headless(host->vdisp.name);
+        tr_vdisp_clear(&host->vdisp);
     }
 }
 

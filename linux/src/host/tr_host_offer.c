@@ -233,7 +233,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
                      sizeof(host->pending_offers_list[pend_slot].owner), "%s", owner);
             host->pending_offers_list[pend_slot].invalidated = false;
             host->pending_offers++;
-            host->idle_since_ms = 0;
+            host->vdisp.idle_since_ms = 0;
         }
     }
     pthread_mutex_unlock(&host->mu);
@@ -437,10 +437,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
             if (!host->sessions[i]) {
                 s->created_ms = tr_host_now_ms();
                 host->sessions[i] = s;
-                host->idle_since_ms = 0;
-                if (host->headless_name[0] && strcmp(s->display_id, host->headless_name) == 0) {
-                    host->vdisp_lease_until_ms = 0;
-                }
+                tr_vdisp_on_session_attached(&host->vdisp, s->display_id);
                 published = true;
                 tr_host_refresh_idle_inhibit_locked(host);
                 break;

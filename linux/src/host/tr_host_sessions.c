@@ -328,7 +328,7 @@ static bool is_virtual_display_id(tr_host_t *host, const char *id) {
     if (!id || !id[0]) return false;
     if (strcmp(id, "virtual") == 0 || strcmp(id, "TAILREMOTE") == 0) return true;
     pthread_mutex_lock(&host->mu);
-    bool match_headless = host->headless_name[0] && strcmp(id, host->headless_name) == 0;
+    bool match_headless = host->vdisp.name[0] && strcmp(id, host->vdisp.name) == 0;
     pthread_mutex_unlock(&host->mu);
     if (match_headless) return true;
 
@@ -377,6 +377,38 @@ static void send_virtual_display_response(tailhttp_conn_t *conn, const char *out
     free(json);
 }
 
+static void apply_virtual_display_request(tr_host_t *host, tailhttp_conn_t *conn,
+                                          int pw, int ph, float scale,
+                                          int err_status, const char *err_msg) {
+    char out_name[64] = {0};
+    bool created = false;
+    pthread_mutex_lock(&host->vdisp_mu);
+    if (tr_capture_ensure_headless(pw, ph, 60, scale, out_name, sizeof(out_name), &created) != 0) {
+        pthread_mutex_unlock(&host->vdisp_mu);
+        tailhttp_send_error(conn, err_status, err_msg, NULL, false);
+        return;
+    }
+    pthread_mutex_lock(&host->mu);
+    bool has_session_on_display = false;
+    for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
+        tr_session_t *s = host->sessions[i];
+        if (s && strcmp(s->display_id, out_name) == 0) {
+            has_session_on_display = true;
+            if (s->input) {
+                tr_input_set_output(s->input, s->display_id);
+            }
+        }
+    }
+    tr_vdisp_record_api(&host->vdisp, out_name, created, has_session_on_display,
+                        tr_host_now_ms(), TR_VDISP_CREATE_LEASE_MS);
+    bool need_wake = tr_host_update_idle_state_locked(host);
+    pthread_mutex_unlock(&host->mu);
+    pthread_mutex_unlock(&host->vdisp_mu);
+    if (need_wake) tr_host_wake_reaper(host);
+
+    send_virtual_display_response(conn, out_name, pw, ph, scale);
+}
+
 void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req) {
     if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/displays") == 0) {
         tr_jv_t *body = tr_json_parse(req->body ? req->body : "", req->body_len);
@@ -393,30 +425,8 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
         float scale = 1.0f;
         compute_virtual_pixels(w, h, hidpi, &pw, &ph, &scale);
 
-        char out_name[64] = {0};
-        pthread_mutex_lock(&host->vdisp_mu);
-        int ensure_rc = tr_capture_ensure_headless(pw, ph, 60, scale, out_name, sizeof(out_name));
-        if (ensure_rc != 0) {
-            pthread_mutex_unlock(&host->vdisp_mu);
-            tailhttp_send_error(conn, 500, "Could not create headless virtual display.", NULL, false);
-            return;
-        }
-        pthread_mutex_lock(&host->mu);
-        snprintf(host->headless_name, sizeof(host->headless_name), "%s", out_name);
-        host->dynamic_headless = true;
-        host->vdisp_lease_until_ms = tr_host_now_ms() + TR_VDISP_CREATE_LEASE_MS;
-        for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
-            tr_session_t *s = host->sessions[i];
-            if (s && s->input && strcmp(s->display_id, out_name) == 0) {
-                tr_input_set_output(s->input, s->display_id);
-            }
-        }
-        bool need_wake = tr_host_update_idle_state_locked(host);
-        pthread_mutex_unlock(&host->mu);
-        pthread_mutex_unlock(&host->vdisp_mu);
-        if (need_wake) tr_host_wake_reaper(host);
-
-        send_virtual_display_response(conn, out_name, pw, ph, scale);
+        apply_virtual_display_request(host, conn, pw, ph, scale,
+                                      500, "Could not create headless virtual display.");
         return;
     }
 
@@ -429,15 +439,7 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
             return;
         }
         pthread_mutex_lock(&host->mu);
-        if (host->headless_name[0] &&
-            (strcmp(host->headless_name, id) == 0 ||
-             strcmp(id, "virtual") == 0 ||
-             strcmp(id, "TAILREMOTE") == 0)) {
-            host->headless_name[0] = '\0';
-            host->dynamic_headless = false;
-            host->idle_since_ms = 0;
-            host->vdisp_lease_until_ms = 0;
-        }
+        tr_vdisp_clear_if_matches(&host->vdisp, id);
         pthread_mutex_unlock(&host->mu);
         pthread_mutex_unlock(&host->vdisp_mu);
         tailhttp_send_json(conn, 200, "{}", 2, NULL);
@@ -477,29 +479,8 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
             float scale = 1.0f;
             compute_virtual_pixels(w, h, hidpi, &pw, &ph, &scale);
 
-            char out_name[64] = {0};
-            pthread_mutex_lock(&host->vdisp_mu);
-            if (tr_capture_ensure_headless(pw, ph, 60, scale, out_name, sizeof(out_name)) != 0) {
-                pthread_mutex_unlock(&host->vdisp_mu);
-                tailhttp_send_error(conn, 422, "Could not apply display mode.", NULL, false);
-                return;
-            }
-            pthread_mutex_lock(&host->mu);
-            snprintf(host->headless_name, sizeof(host->headless_name), "%s", out_name);
-            host->dynamic_headless = true;
-            host->vdisp_lease_until_ms = tr_host_now_ms() + TR_VDISP_CREATE_LEASE_MS;
-            for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
-                tr_session_t *s = host->sessions[i];
-                if (s && s->input && strcmp(s->display_id, out_name) == 0) {
-                    tr_input_set_output(s->input, s->display_id);
-                }
-            }
-            bool need_wake = tr_host_update_idle_state_locked(host);
-            pthread_mutex_unlock(&host->mu);
-            pthread_mutex_unlock(&host->vdisp_mu);
-            if (need_wake) tr_host_wake_reaper(host);
-
-            send_virtual_display_response(conn, out_name, pw, ph, scale);
+            apply_virtual_display_request(host, conn, pw, ph, scale,
+                                          422, "Could not apply display mode.");
             return;
         }
     }
