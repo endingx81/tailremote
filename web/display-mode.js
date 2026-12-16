@@ -70,7 +70,7 @@ export function viewerMatchTarget(platform, { hiDPI } = {}) {
   return { width, height, hiDPI: hiDPI ?? dpr >= 1.5 };
 }
 
-export function resolveOfferMaxSize(touchViewer) {
+export function resolveOfferMaxSize(touchViewer, display = null) {
   const dpr = (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1;
   const base = touchViewer
     ? viewerScreenSize()
@@ -81,7 +81,10 @@ export function resolveOfferMaxSize(touchViewer) {
     const valid = Number.isFinite(rawW) && Number.isFinite(rawH) && rawW > 0 && rawH > 0;
     const longCap = Math.min(3840, Math.max(1920, (valid ? Math.max(rawW, rawH) : 0) || 1920));
     const shortCap = Math.min(2160, Math.max(1080, (valid ? Math.min(rawW, rawH) : 0) || 1080));
-    return valid && rawH > rawW
+    const hostW = Number(display?.pixelWidth ?? display?.width) || 0;
+    const hostH = Number(display?.pixelHeight ?? display?.height) || 0;
+    const hostPortrait = hostW > 0 && hostH > 0 && hostH > hostW;
+    return hostPortrait
       ? { maxWidth: shortCap, maxHeight: longCap }
       : { maxWidth: longCap, maxHeight: shortCap };
   }

@@ -398,37 +398,60 @@ test('touch standalone PWA uses visible stage while desktop PWA and browser tabs
   );
 });
 
-test('resolveOfferMaxSize orients touchViewer caps to portrait and landscape while preserving 3840/2160 bounds', () => {
-  // Portrait iPad (820x1180 @2x = 1640x2360) must keep portrait maxHeight=2360 instead of clamping to 1640.
+test('resolveOfferMaxSize orients touchViewer caps to the remote display orientation', () => {
+  // Portrait phone (420x933 @3x = 1260x2800) viewing a landscape desktop (3456x2234) must keep landscape caps.
+  withViewerEnv(
+    {
+      screen: { width: 420, height: 933, orientation: { type: 'portrait-primary', angle: 0 } },
+      dpr: 3,
+    },
+    () => {
+      assert.deepEqual(resolveOfferMaxSize(true, { pixelWidth: 3456, pixelHeight: 2234 }), {
+        maxWidth: 2798,
+        maxHeight: 1260,
+      });
+    },
+  );
+
+  // Portrait iPad (820x1180 @2x = 1640x2360) viewing a portrait virtual display keeps portrait maxHeight=2360.
   withViewerEnv(
     {
       screen: { width: 820, height: 1180, orientation: { type: 'portrait-primary', angle: 0 } },
       dpr: 2,
     },
     () => {
-      assert.deepEqual(resolveOfferMaxSize(true), { maxWidth: 1640, maxHeight: 2360 });
+      assert.deepEqual(resolveOfferMaxSize(true, { pixelWidth: 1640, pixelHeight: 2360 }), {
+        maxWidth: 1640,
+        maxHeight: 2360,
+      });
     },
   );
 
-  // Landscape iPad swaps portrait-fixed screen dims and keeps landscape maxWidth/maxHeight.
+  // Landscape iPad viewing a landscape host keeps landscape maxWidth/maxHeight.
   withViewerEnv(
     {
       screen: { width: 820, height: 1180, orientation: { type: 'landscape-primary', angle: 90 } },
       dpr: 2,
     },
     () => {
-      assert.deepEqual(resolveOfferMaxSize(true), { maxWidth: 2360, maxHeight: 1640 });
+      assert.deepEqual(resolveOfferMaxSize(true, { pixelWidth: 2560, pixelHeight: 1440 }), {
+        maxWidth: 2360,
+        maxHeight: 1640,
+      });
     },
   );
 
-  // Oversized portrait tablet respects 2160x3840 swapped cap.
+  // Oversized portrait tablet viewing a portrait host respects 2160x3840 cap.
   withViewerEnv(
     {
       screen: { width: 1200, height: 2100, orientation: { type: 'portrait-primary', angle: 0 } },
       dpr: 2,
     },
     () => {
-      assert.deepEqual(resolveOfferMaxSize(true), { maxWidth: 2160, maxHeight: 3840 });
+      assert.deepEqual(resolveOfferMaxSize(true, { pixelWidth: 2160, pixelHeight: 3840 }), {
+        maxWidth: 2160,
+        maxHeight: 3840,
+      });
     },
   );
 });
