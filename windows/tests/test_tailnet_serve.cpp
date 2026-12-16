@@ -149,9 +149,53 @@ static void testConflictsAndPublicFunnel() {
     })") == ServeRouteState::PublicFunnel);
 }
 
+static void testTailscaleCliFromServiceBinaryPath() {
+    CHECK(tailscaleCliFromServiceBinaryPath(
+              LR"("C:\Users\Jane Doe\scoop\apps\tailscale\current\tailscaled.exe" --flag)") ==
+          LR"(C:\Users\Jane Doe\scoop\apps\tailscale\current\tailscale.exe)");
+    CHECK(tailscaleCliFromServiceBinaryPath(
+              LR"("C:\Program Files\Tailscale\tailscaled.exe")") ==
+          LR"(C:\Program Files\Tailscale\tailscale.exe)");
+    CHECK(tailscaleCliFromServiceBinaryPath(
+              LR"(C:\Users\Jane Doe\scoop\apps\tailscale\current\tailscaled.exe --flag)") ==
+          LR"(C:\Users\Jane Doe\scoop\apps\tailscale\current\tailscale.exe)");
+    CHECK(tailscaleCliFromServiceBinaryPath(
+              LR"(C:\scoop\apps\tailscale\current\tailscaled.exe)") ==
+          LR"(C:\scoop\apps\tailscale\current\tailscale.exe)");
+    CHECK(tailscaleCliFromServiceBinaryPath(
+              LR"(C:\scoop\apps\tailscale\current\Tailscaled.EXE --tun=userspace)") ==
+          LR"(C:\scoop\apps\tailscale\current\tailscale.exe)");
+    CHECK(tailscaleCliFromServiceBinaryPath(LR"(C:\tailscaled.exe)") ==
+          LR"(C:\tailscale.exe)");
+    CHECK(tailscaleCliFromServiceBinaryPath(LR"(C:/scoop/tailscaled.exe --flag)") ==
+          LR"(C:/scoop/tailscale.exe)");
+    CHECK(tailscaleCliFromServiceBinaryPath(
+              LR"(  	"C:\scoop\tailscaled.exe" --flag)") ==
+          LR"(C:\scoop\tailscale.exe)");
+    CHECK(tailscaleCliFromServiceBinaryPath(
+              LR"(  	C:\scoop\tailscaled.exe --flag)") ==
+          LR"(C:\scoop\tailscale.exe)");
+
+    // Reject malformed, relative, UNC, device, or non-tailscaled paths.
+    CHECK(tailscaleCliFromServiceBinaryPath(L"").empty());
+    CHECK(tailscaleCliFromServiceBinaryPath(L"   \t ").empty());
+    CHECK(tailscaleCliFromServiceBinaryPath(LR"("C:\scoop\tailscaled.exe)").empty());
+    CHECK(tailscaleCliFromServiceBinaryPath(LR"("")").empty());
+    CHECK(tailscaleCliFromServiceBinaryPath(LR"("C:\scoop\tailscaled.exe"extra)").empty());
+    CHECK(tailscaleCliFromServiceBinaryPath(LR"(tailscaled.exe)").empty());
+    CHECK(tailscaleCliFromServiceBinaryPath(LR"(..\tailscaled.exe)").empty());
+    CHECK(tailscaleCliFromServiceBinaryPath(LR"(\\server\share\tailscaled.exe)").empty());
+    CHECK(tailscaleCliFromServiceBinaryPath(LR"(\\?\C:\scoop\tailscaled.exe)").empty());
+    CHECK(tailscaleCliFromServiceBinaryPath(LR"(C:\Program Files\Other\other.exe)").empty());
+    CHECK(tailscaleCliFromServiceBinaryPath(LR"(C:\scoop\a"b\tailscaled.exe)").empty());
+    CHECK(tailscaleCliFromServiceBinaryPath(
+              LR"(C:\Program Files\Other\other.exe --arg C:\scoop\tailscaled.exe)").empty());
+}
+
 int main() {
     testCurrentAndStaleOwnMappings();
     testConflictsAndPublicFunnel();
+    testTailscaleCliFromServiceBinaryPath();
     std::printf("test_tailnet_serve: %d checks passed\n", g_checks);
     return 0;
 }
