@@ -20,7 +20,6 @@
 #include <cwchar>
 #include <optional>
 #include <thread>
-#include <vector>
 
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -32,7 +31,7 @@ constexpr UINT kInstallDoneMsg = WM_APP + 1;
 
 enum ControlId {
     IdClose = 10, IdRemoteUnlock = 11, IdDesktopShortcut = 12, IdChangeDir = 13,
-    IdPrivacy = 14, IdAction = 15, IdLanguage = 16
+    IdPrivacy = 14, IdAction = 15
 };
 
 enum class Mode { Install, Uninstall };
@@ -48,11 +47,11 @@ std::wstring gInstallDir;
 std::wstring gErrorMsg;
 std::string gLang;
 HWND gWnd = nullptr, gHot = nullptr;
-HWND gCloseBtn = nullptr, gLangBtn = nullptr, gRemoteBtn = nullptr, gDesktopBtn = nullptr, gChangeBtn = nullptr,
+HWND gCloseBtn = nullptr, gRemoteBtn = nullptr, gDesktopBtn = nullptr, gChangeBtn = nullptr,
      gPrivacyBtn = nullptr, gActionBtn = nullptr;
 int gDpi = 96, gTextScale = 100;
 bool gDark = false, gHighContrast = false;
-COLORREF cBg, cCard, cLine, cInk, cMuted, cAccent, cAccentText, cTint, cBtnHover, cGood, cWarn;
+COLORREF cBg, cCard, cLine, cInk, cMuted, cAccent, cAccentText, cGood, cWarn;
 ComPtr<ID2D1Factory> gD2D;
 ComPtr<ID2D1DCRenderTarget> gRT;
 ComPtr<ID2D1Bitmap> gBrandBmp;
@@ -136,8 +135,6 @@ void initColors() {
     cLine = pick(COLOR_WINDOWTEXT, RGB(232, 234, 238), RGB(56, 56, 60));
     cAccent = pick(COLOR_HIGHLIGHT, RGB(52, 124, 243), RGB(66, 138, 255));
     cAccentText = RGB(255, 255, 255);
-    cTint = pick(COLOR_WINDOW, RGB(236, 243, 255), RGB(38, 50, 70));
-    cBtnHover = pick(COLOR_WINDOW, RGB(245, 246, 249), RGB(50, 50, 55));
     cGood = pick(COLOR_WINDOWTEXT, RGB(52, 199, 89), RGB(68, 214, 106));
     cWarn = pick(COLOR_WINDOWTEXT, RGB(214, 118, 24), RGB(245, 166, 62));
 }
@@ -333,11 +330,6 @@ void layoutControls() {
     GetClientRect(gWnd, &cr);
     int cw = cr.right, ch = cr.bottom;
     MoveWindow(gCloseBtn, cw - px(44), px(14), px(30), px(30), TRUE);
-    MoveWindow(gLangBtn, cw - px(80), px(14), px(30), px(30), TRUE);
-    SetWindowTextW(gRemoteBtn, T(i18n::Key::InstRemoteUnlockOpt).c_str());
-    SetWindowTextW(gDesktopBtn, T(i18n::Key::InstDesktopShortcutOpt).c_str());
-    SetWindowTextW(gChangeBtn, T(i18n::Key::InstChangeFolder).c_str());
-    SetWindowTextW(gPrivacyBtn, T(i18n::Key::InstPrivacyLink).c_str());
     bool showOpts = (gMode == Mode::Install && gState == State::Ready);
     ShowWindow(gRemoteBtn, showOpts ? SW_SHOWNA : SW_HIDE);
     ShowWindow(gDesktopBtn, showOpts ? SW_SHOWNA : SW_HIDE);
@@ -539,23 +531,6 @@ void drawButtonItem(const DRAWITEMSTRUCT &d) {
         float cx = float(bw) * 0.5f, cy = float(bh) * 0.5f, rad = pxf(4.2f);
         gRT->DrawLine(D2D1::Point2F(cx - rad, cy - rad), D2D1::Point2F(cx + rad, cy + rad), br.Get(), pxf(1.3f), st.Get());
         gRT->DrawLine(D2D1::Point2F(cx + rad, cy - rad), D2D1::Point2F(cx - rad, cy + rad), br.Get(), pxf(1.3f), st.Get());
-    } else if (d.CtlID == IdLanguage) {
-        gRT->Clear(d2dColor(cBg));
-        if (hot || pressed) {
-            fillRoundRect(pxf(1.0f), pxf(1.0f), float(bw) - pxf(2.0f), float(bh) - pxf(2.0f), pxf(6.0f),
-                          pressed ? cTint : cBtnHover, cLine, 0.0f, 0.0f);
-        }
-        auto br = makeBrush((hot || pressed) ? cInk : cMuted);
-        auto st = roundStroke();
-        float cx = float(bw) * 0.5f, cy = float(bh) * 0.5f, rad = pxf(6.2f);
-        float sw = std::max(1.1f, pxf(1.15f));
-        gRT->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad, rad), br.Get(), sw);
-        gRT->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad * 0.48f, rad), br.Get(), sw);
-        gRT->DrawLine(D2D1::Point2F(cx - rad, cy), D2D1::Point2F(cx + rad, cy), br.Get(), sw, st.Get());
-        gRT->DrawLine(D2D1::Point2F(cx - rad * 0.84f, cy - rad * 0.48f),
-                      D2D1::Point2F(cx + rad * 0.84f, cy - rad * 0.48f), br.Get(), sw, st.Get());
-        gRT->DrawLine(D2D1::Point2F(cx - rad * 0.84f, cy + rad * 0.48f),
-                      D2D1::Point2F(cx + rad * 0.84f, cy + rad * 0.48f), br.Get(), sw, st.Get());
     } else if (d.CtlID == IdRemoteUnlock || d.CtlID == IdDesktopShortcut) {
         gRT->Clear(d2dColor(cCard));
         bool checked = (d.CtlID == IdRemoteUnlock) ? gOptRemoteUnlock : gOptDesktopShortcut;
@@ -602,7 +577,6 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         DwmSetWindowAttribute(w, 33, &corner, sizeof corner);
 
         gCloseBtn = makeBtn(IdClose, L"");
-        gLangBtn = makeBtn(IdLanguage, L"");
         gRemoteBtn = makeBtn(IdRemoteUnlock, T(i18n::Key::InstRemoteUnlockOpt));
         gDesktopBtn = makeBtn(IdDesktopShortcut, T(i18n::Key::InstDesktopShortcutOpt));
         gChangeBtn = makeBtn(IdChangeDir, T(i18n::Key::InstChangeFolder));
@@ -657,27 +631,6 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         int id = LOWORD(a);
         if (id == IdClose && gState != State::Working) {
             DestroyWindow(w);
-            return 0;
-        }
-        if (id == IdLanguage) {
-            HMENU menu = CreatePopupMenu();
-            const auto &opts = i18n::allOptions();
-            std::vector<std::string> codes;
-            for (const auto &opt : opts) {
-                if (std::string_view(opt.code) == "system") continue;
-                codes.emplace_back(opt.code);
-                UINT flags = MF_STRING | (gLang == opt.code ? MF_CHECKED : MF_UNCHECKED);
-                AppendMenuW(menu, flags, 100 + codes.size(), opt.label);
-            }
-            RECT br{};
-            GetWindowRect(gLangBtn, &br);
-            int cmd = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_TOPALIGN,
-                                       br.right, br.bottom + px(4), w, nullptr);
-            DestroyMenu(menu);
-            if (cmd > 100 && size_t(cmd - 101) < codes.size()) {
-                gLang = codes[size_t(cmd - 101)];
-                layoutControls();
-            }
             return 0;
         }
         if (id == IdRemoteUnlock && gState == State::Ready) {

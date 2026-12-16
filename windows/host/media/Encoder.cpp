@@ -41,31 +41,6 @@ constexpr GUID kTextureLeaseKey = {
     0x9a3e2d4b, 0x6c15, 0x4d88, {0x9f, 0x42, 0x51, 0xb7, 0xd0, 0x8a, 0x2e, 0x31}
 };
 
-struct TextureLease final : IUnknown {
-    std::atomic<ULONG> refs{1};
-    std::shared_ptr<std::atomic<bool>> inUse;
-    explicit TextureLease(std::shared_ptr<std::atomic<bool>> flag) : inUse(std::move(flag)) {
-        inUse->store(true, std::memory_order_release);
-    }
-    ~TextureLease() { inUse->store(false, std::memory_order_release); }
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
-        if (!ppv) return E_POINTER;
-        if (riid == IID_IUnknown) {
-            *ppv = static_cast<IUnknown*>(this);
-            AddRef();
-            return S_OK;
-        }
-        *ppv = nullptr;
-        return E_NOINTERFACE;
-    }
-    ULONG STDMETHODCALLTYPE AddRef() override { return refs.fetch_add(1, std::memory_order_relaxed) + 1; }
-    ULONG STDMETHODCALLTYPE Release() override {
-        const ULONG n = refs.fetch_sub(1, std::memory_order_acq_rel) - 1;
-        if (n == 0) delete this;
-        return n;
-    }
-};
-
 std::string wideToUtf8(const wchar_t* w) {
     if (!w || !*w) return {};
     int len = static_cast<int>(wcslen(w));
@@ -263,7 +238,9 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
         for (int i = 0; i < 4; ++i) {
             ComPtr<ID3D11Texture2D> tex;
             if (!createPoolTexture(tex, err)) return false;
-            pool_.push_back({std::move(tex), std::make_shared<std::atomic<bool>>(false)});
+            ComPtr<PoolToken> token;
+            token.Attach(new PoolToken());
+            pool_.push_back({std::move(tex), std::move(token)});
         }
     }
 
@@ -517,11 +494,9 @@ bool Encoder::acquirePoolTexture(IMFSample* sample, ComPtr<ID3D11Texture2D>& out
     const size_t n = pool_.size();
     for (size_t i = 0; i < n; ++i) {
         auto& slot = pool_[(poolIndex_ + i) % n];
-        if (!slot.inUse->load(std::memory_order_acquire)) {
+        if (!slot.token->inUse()) {
             poolIndex_ = (poolIndex_ + i + 1) % n;
-            ComPtr<IUnknown> lease;
-            lease.Attach(new TextureLease(slot.inUse));
-            if (!requireHr(sample->SetUnknown(kTextureLeaseKey, lease.Get()), "Attach texture lease", err))
+            if (!requireHr(sample->SetUnknown(kTextureLeaseKey, slot.token.Get()), "Attach texture lease", err))
                 return false;
             out = slot.texture;
             return true;
@@ -530,12 +505,11 @@ bool Encoder::acquirePoolTexture(IMFSample* sample, ComPtr<ID3D11Texture2D>& out
     ComPtr<ID3D11Texture2D> tex;
     if (!createPoolTexture(tex, err)) return false;
     if (pool_.size() < 16) {
-        auto flag = std::make_shared<std::atomic<bool>>(false);
-        ComPtr<IUnknown> lease;
-        lease.Attach(new TextureLease(flag));
-        if (!requireHr(sample->SetUnknown(kTextureLeaseKey, lease.Get()), "Attach texture lease", err))
+        ComPtr<PoolToken> token;
+        token.Attach(new PoolToken());
+        if (!requireHr(sample->SetUnknown(kTextureLeaseKey, token.Get()), "Attach texture lease", err))
             return false;
-        pool_.push_back({tex, std::move(flag)});
+        pool_.push_back({tex, std::move(token)});
         poolIndex_ = 0;
     }
     out = std::move(tex);

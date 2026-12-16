@@ -44,36 +44,6 @@ constexpr bool isPackedSetupError(uint32_t code) noexcept {
            unpackSetupStage(code) != SetupStage::None;
 }
 
-constexpr const char* setupStageName(SetupStage stage) noexcept {
-    switch (stage) {
-    case SetupStage::InvalidInstallDir: return "invalid_install_dir";
-    case SetupStage::ExtractPayload:    return "extract_payload";
-    case SetupStage::PrepareInstallDir: return "prepare_install_dir";
-    case SetupStage::HardenPermissions: return "harden_permissions";
-    case SetupStage::CopyFiles:         return "copy_files";
-    case SetupStage::ServiceOpenScm:    return "service_open_scm";
-    case SetupStage::ServiceConfig:     return "service_config";
-    case SetupStage::ServiceStart:      return "service_start";
-    case SetupStage::ServiceLaunch:     return "service_launch";
-    case SetupStage::ServiceRemove:     return "service_remove";
-    case SetupStage::Uninstall:         return "uninstall";
-    case SetupStage::None:              return "none";
-    }
-    return "unknown";
-}
-
-inline std::string formatSetupDiagnostic(uint32_t code) {
-    if (!isPackedSetupError(code)) {
-        return "code=" + std::to_string(code);
-    }
-    std::string out = std::string("stage=") + setupStageName(unpackSetupStage(code));
-    const uint32_t winErr = unpackSetupWinErr(code);
-    if (winErr != 0) {
-        out += " win32=" + std::to_string(winErr);
-    }
-    return out;
-}
-
 inline std::wstring formatSetupError(uint32_t code, bool uninstall = false) {
     if (!isPackedSetupError(code)) {
         return uninstall ? L"Uninstall could not be completed." : L"Installation could not be completed.";

@@ -140,12 +140,6 @@ void testFormatSetupError() {
         CHECK(msg.find(L"code ") == std::wstring::npos);
         CHECK(msg.find(L"1053") == std::wstring::npos);
     }
-
-    CHECK(formatSetupDiagnostic(packSetupError(SetupStage::CopyFiles, 32u)) == "stage=copy_files win32=32");
-    CHECK(formatSetupDiagnostic(packSetupError(SetupStage::ServiceConfig, 2u)) == "stage=service_config win32=2");
-    CHECK(formatSetupDiagnostic(packSetupError(SetupStage::ServiceStart, 1053u)) == "stage=service_start win32=1053");
-    CHECK(formatSetupDiagnostic(packSetupError(SetupStage::ExtractPayload, 0u)) == "stage=extract_payload");
-    CHECK(formatSetupDiagnostic(1u) == "code=1");
 }
 
 void testServiceFlowMatrix() {

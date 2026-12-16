@@ -57,9 +57,29 @@ private:
     ComPtr<ID3D11DeviceContext> context_;
     ComPtr<ID3D11DeviceContext> captureContext_;
     ComPtr<ID3D11Texture2D> staging_;
+    struct PoolToken final : IUnknown {
+        std::atomic<ULONG> refs{1};
+        bool inUse() const { return refs.load(std::memory_order_acquire) > 1; }
+        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+            if (!ppv) return E_POINTER;
+            if (riid == IID_IUnknown) {
+                *ppv = static_cast<IUnknown*>(this);
+                AddRef();
+                return S_OK;
+            }
+            *ppv = nullptr;
+            return E_NOINTERFACE;
+        }
+        ULONG STDMETHODCALLTYPE AddRef() override { return refs.fetch_add(1, std::memory_order_relaxed) + 1; }
+        ULONG STDMETHODCALLTYPE Release() override {
+            const ULONG n = refs.fetch_sub(1, std::memory_order_acq_rel) - 1;
+            if (n == 0) delete this;
+            return n;
+        }
+    };
     struct PoolSlot {
         ComPtr<ID3D11Texture2D> texture;
-        std::shared_ptr<std::atomic<bool>> inUse;
+        ComPtr<PoolToken> token;
     };
     std::vector<PoolSlot> pool_;
     size_t poolIndex_ = 0;

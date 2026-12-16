@@ -215,6 +215,25 @@ bool checkBodyLimit(const Req& r, Res& res) {
     }
     return true;
 }
+
+enum class DirectAuthResult { Wrong, Ok, RateLimited };
+
+DirectAuthResult attemptDirectTokenAuth(std::mutex& mutex, const DirectConfig& directCfg,
+                                        AuthFailures& authFailures, const std::string& peer,
+                                        const std::string& candidate, int& retryAfterOut,
+                                        std::string& matchedTokenOut) {
+    const auto now = Clock::now();
+    std::lock_guard lock(mutex);
+    retryAfterOut = rateLimitRetryAfterLocked(authFailures, peer, now);
+    if (retryAfterOut > 0) return DirectAuthResult::RateLimited;
+    if (directTokenMatches(candidate, directCfg.token)) {
+        clearAuthFailuresLocked(authFailures, peer);
+        matchedTokenOut = directCfg.token;
+        return DirectAuthResult::Ok;
+    }
+    recordAuthFailureLocked(authFailures, peer, now);
+    return DirectAuthResult::Wrong;
+}
 } // namespace
 
 void registerTailnetAuth(http::Server& server, const bool& test, const int& port,
@@ -275,25 +294,11 @@ void registerDirectAuth(http::Server& srv, std::mutex& mutex, const DirectConfig
         if (r.method == "GET" && (r.path.starts_with("/T/") || r.path.starts_with("/t/"))) {
             const std::string pathToken = r.path.substr(3);
             if (!pathToken.empty() && pathToken.find('/') == std::string::npos) {
-                const auto now = Clock::now();
-                int authOutcome = 0; // 0 = wrong, 1 = ok, 2 = rate limited
                 int retryAfter = 0;
                 std::string matchedToken;
-                {
-                    std::lock_guard lock(mutex);
-                    retryAfter = rateLimitRetryAfterLocked(authFailures, peer, now);
-                    if (retryAfter > 0) {
-                        authOutcome = 2;
-                    } else if (directTokenMatches(pathToken, directCfg.token)) {
-                        clearAuthFailuresLocked(authFailures, peer);
-                        matchedToken = directCfg.token;
-                        authOutcome = 1;
-                    } else {
-                        recordAuthFailureLocked(authFailures, peer, now);
-                        authOutcome = 0;
-                    }
-                }
-                if (authOutcome == 2) {
+                const auto outcome =
+                    attemptDirectTokenAuth(mutex, directCfg, authFailures, peer, pathToken, retryAfter, matchedToken);
+                if (outcome == DirectAuthResult::RateLimited) {
                     replyAuthError(res, "Too many failed attempts. Try again in a minute.", 429, retryAfter);
                     return http::Server::HandlerResponse::Handled;
                 }
@@ -302,7 +307,7 @@ void registerDirectAuth(http::Server& srv, std::mutex& mutex, const DirectConfig
                 res.set_header("Cache-Control", "no-store");
                 res.set_header("X-Frame-Options", "DENY");
                 res.set_header("X-Content-Type-Options", "nosniff");
-                if (authOutcome == 1) {
+                if (outcome == DirectAuthResult::Ok) {
                     res.set_header("Referrer-Policy", "no-referrer");
                     res.set_header("Set-Cookie", makeDirectCookie(matchedToken, isHTTPS));
                 }
@@ -312,30 +317,15 @@ void registerDirectAuth(http::Server& srv, std::mutex& mutex, const DirectConfig
         }
 
         if (r.method == "GET" && !r.path.starts_with("/api/") && r.has_param("token")) {
-            const auto now = Clock::now();
-            const auto queryToken = r.get_param_value("token");
-            int authOutcome = 0; // 0 = wrong, 1 = ok, 2 = rate limited
             int retryAfter = 0;
             std::string matchedToken;
-            {
-                std::lock_guard lock(mutex);
-                retryAfter = rateLimitRetryAfterLocked(authFailures, peer, now);
-                if (retryAfter > 0) {
-                    authOutcome = 2;
-                } else if (directTokenMatches(queryToken, directCfg.token)) {
-                    clearAuthFailuresLocked(authFailures, peer);
-                    matchedToken = directCfg.token;
-                    authOutcome = 1;
-                } else {
-                    recordAuthFailureLocked(authFailures, peer, now);
-                    authOutcome = 0;
-                }
-            }
-            if (authOutcome == 2) {
+            const auto outcome = attemptDirectTokenAuth(mutex, directCfg, authFailures, peer,
+                                                        r.get_param_value("token"), retryAfter, matchedToken);
+            if (outcome == DirectAuthResult::RateLimited) {
                 replyAuthError(res, "Too many failed attempts. Try again in a minute.", 429, retryAfter);
                 return http::Server::HandlerResponse::Handled;
             }
-            if (authOutcome == 1) {
+            if (outcome == DirectAuthResult::Ok) {
                 if (r.path == "/" || r.path == "/index.html" || r.path.starts_with("/display/")) {
                     res.set_header("Cache-Control", "no-store");
                     res.set_header("Set-Cookie", makeDirectCookie(matchedToken, isHTTPS));
@@ -420,40 +410,32 @@ void registerDirectAuth(http::Server& srv, std::mutex& mutex, const DirectConfig
     });
 
     srv.Post("/api/auth", [&](const Req& r, Res& res) {
-        const auto now = Clock::now();
         const std::string peer = directPeerIP(r);
         auto bodyDoc = JsonDoc::parse(r.body);
         auto body = bodyDoc.root();
         const bool validBody = body.isObject() && body["token"].isString();
-        std::string candidate = validBody ? trim(body.str("token")) : std::string{};
-        int authOutcome = 0; // 0 = wrong, 1 = ok, 2 = rate limited, 3 = bad body
-        int retryAfter = 0;
-        std::string matchedToken;
-        {
-            std::lock_guard lock(mutex);
-            retryAfter = rateLimitRetryAfterLocked(authFailures, peer, now);
-            if (retryAfter > 0) {
-                authOutcome = 2;
-            } else if (!validBody) {
-                authOutcome = 3;
-            } else if (directTokenMatches(candidate, directCfg.token)) {
-                clearAuthFailuresLocked(authFailures, peer);
-                matchedToken = directCfg.token;
-                authOutcome = 1;
-            } else {
-                recordAuthFailureLocked(authFailures, peer, now);
-                authOutcome = 0;
+        if (!validBody) {
+            int retryAfter = 0;
+            {
+                std::lock_guard lock(mutex);
+                retryAfter = rateLimitRetryAfterLocked(authFailures, peer, Clock::now());
             }
-        }
-        if (authOutcome == 2) {
-            replyAuthError(res, "Too many failed attempts. Try again in a minute.", 429, retryAfter);
-            return;
-        }
-        if (authOutcome == 3) {
+            if (retryAfter > 0) {
+                replyAuthError(res, "Too many failed attempts. Try again in a minute.", 429, retryAfter);
+                return;
+            }
             replyAuthError(res, "Enter the passcode to connect.", 400);
             return;
         }
-        if (authOutcome == 0) {
+        int retryAfter = 0;
+        std::string matchedToken;
+        const auto outcome = attemptDirectTokenAuth(mutex, directCfg, authFailures, peer, trim(body.str("token")),
+                                                    retryAfter, matchedToken);
+        if (outcome == DirectAuthResult::RateLimited) {
+            replyAuthError(res, "Too many failed attempts. Try again in a minute.", 429, retryAfter);
+            return;
+        }
+        if (outcome == DirectAuthResult::Wrong) {
             replyAuthError(res, "Incorrect passcode.", 401);
             return;
         }
