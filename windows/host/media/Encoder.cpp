@@ -3,7 +3,6 @@
 #include <d3d10.h>
 #include <d3d11.h>
 #include <mfapi.h>
-#include <mferror.h>
 #include <mfidl.h>
 #include <mftransform.h>
 #include <objbase.h>
@@ -15,7 +14,7 @@
 namespace tv {
 namespace {
 
-bool requireHr(HRESULT hr, const char* op, std::string* err) {
+bool formatHrErr(HRESULT hr, const char* op, std::string* err) {
     if (SUCCEEDED(hr)) return true;
     if (err) {
         char buf[128];
@@ -25,23 +24,6 @@ bool requireHr(HRESULT hr, const char* op, std::string* err) {
     return false;
 }
 
-bool createDxgiSurfaceBuffer(ID3D11Texture2D* tex, ComPtr<IMFMediaBuffer>& buffer, std::string* err) {
-    if (!requireHr(MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), tex, 0, FALSE, &buffer),
-                   "MFCreateDXGISurfaceBuffer", err))
-        return false;
-    ComPtr<IMF2DBuffer> buf2d;
-    if (SUCCEEDED(buffer.As(&buf2d))) {
-        DWORD len = 0;
-        if (SUCCEEDED(buf2d->GetContiguousLength(&len))) buffer->SetCurrentLength(len);
-    }
-    return true;
-}
-
-// {9A3E2D4B-6C15-4D88-9F42-51B7D08A2E31}
-constexpr GUID kTextureLeaseKey = {
-    0x9a3e2d4b, 0x6c15, 0x4d88, {0x9f, 0x42, 0x51, 0xb7, 0xd0, 0x8a, 0x2e, 0x31}
-};
-
 std::string wideToUtf8(const wchar_t* w) {
     if (!w || !*w) return {};
     int len = static_cast<int>(wcslen(w));
@@ -50,15 +32,6 @@ std::string wideToUtf8(const wchar_t* w) {
     std::string out(n, '\0');
     WideCharToMultiByte(CP_UTF8, 0, w, len, out.data(), n, nullptr, nullptr);
     return out;
-}
-
-void setU32(ICodecAPI* api, const GUID& prop, UINT32 val) {
-    if (!api) return;
-    VARIANT v;
-    VariantInit(&v);
-    v.vt = VT_UI4;
-    v.ulVal = val;
-    api->SetValue(&prop, &v);
 }
 
 void setBool(ICodecAPI* api, const GUID& prop, bool val) {
@@ -72,17 +45,30 @@ void setBool(ICodecAPI* api, const GUID& prop, bool val) {
 
 bool adapterInfo(ID3D11Device* device, LUID& outLuid, UINT& outVendorId, std::string* err) {
     ComPtr<IDXGIDevice> dxgi;
-    if (!requireHr(device->QueryInterface(IID_PPV_ARGS(&dxgi)), "Query IDXGIDevice", err)) return false;
+    if (!formatHrErr(device->QueryInterface(IID_PPV_ARGS(&dxgi)), "Query IDXGIDevice", err)) return false;
     ComPtr<IDXGIAdapter> adapter;
-    if (!requireHr(dxgi->GetAdapter(&adapter), "Get DXGI adapter", err)) return false;
+    if (!formatHrErr(dxgi->GetAdapter(&adapter), "Get DXGI adapter", err)) return false;
     DXGI_ADAPTER_DESC desc{};
-    if (!requireHr(adapter->GetDesc(&desc), "Get adapter desc", err)) return false;
+    if (!formatHrErr(adapter->GetDesc(&desc), "Get adapter desc", err)) return false;
     outLuid = desc.AdapterLuid;
     outVendorId = desc.VendorId;
     return true;
 }
 
 } // namespace
+
+bool Encoder::requireHr(HRESULT hr, const char* op, std::string* err) {
+    return formatHrErr(hr, op, err);
+}
+
+void Encoder::setCodecU32(ICodecAPI* api, const GUID& prop, UINT32 val) {
+    if (!api) return;
+    VARIANT v;
+    VariantInit(&v);
+    v.vt = VT_UI4;
+    v.ulVal = val;
+    api->SetValue(&prop, &v);
+}
 
 std::vector<std::string> encoders(UINT /*vendor*/, VideoCodec codec) {
     return {codec == VideoCodec::H265 ? "hevc_mf" : "h264_mf"};
@@ -281,20 +267,20 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     const UINT32 rcMode = (vbrRateControl_ || nvencVbr_)
         ? eAVEncCommonRateControlMode_PeakConstrainedVBR
         : eAVEncCommonRateControlMode_CBR;
-    setU32(codecApi_.Get(), CODECAPI_AVEncCommonRateControlMode, rcMode);
+    setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonRateControlMode, rcMode);
     if (vbrRateControl_) {
-        setU32(codecApi_.Get(), CODECAPI_AVEncCommonMaxBitRate, 100000000u);
+        setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonMaxBitRate, 100000000u);
     } else if (nvencVbr_) {
-        setU32(codecApi_.Get(), CODECAPI_AVEncVideoMinQP, 20u);
-        setU32(codecApi_.Get(), CODECAPI_AVEncCommonBufferSize, static_cast<UINT32>(std::max(1, bitrate / 2)));
+        setCodecU32(codecApi_.Get(), CODECAPI_AVEncVideoMinQP, 20u);
+        setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonBufferSize, static_cast<UINT32>(std::max(1, bitrate / 2)));
     } else {
-        setU32(codecApi_.Get(), CODECAPI_AVEncCommonBufferSize, static_cast<UINT32>(std::max(1, bitrate / 2)));
+        setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonBufferSize, static_cast<UINT32>(std::max(1, bitrate / 2)));
     }
     applyBitrate(targetBitrate_);
     setBool(codecApi_.Get(), CODECAPI_AVLowLatencyMode, true);
-    setU32(codecApi_.Get(), CODECAPI_AVEncMPVDefaultBPictureCount, 0);
-    setU32(codecApi_.Get(), CODECAPI_AVEncMPVGOPSize, static_cast<UINT32>(hevc ? std::min(7200, fps_ * 240) : fps_ * 4));
-    setU32(codecApi_.Get(), CODECAPI_AVEncCommonQualityVsSpeed, 50);
+    setCodecU32(codecApi_.Get(), CODECAPI_AVEncMPVDefaultBPictureCount, 0);
+    setCodecU32(codecApi_.Get(), CODECAPI_AVEncMPVGOPSize, static_cast<UINT32>(hevc ? std::min(7200, fps_ * 240) : fps_ * 4));
+    setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonQualityVsSpeed, 50);
 
     ComPtr<IMFMediaType> outType;
     if (!requireHr(MFCreateMediaType(&outType), "Create output media type", err) ||
@@ -350,12 +336,12 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     inType->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
     if (!requireHr(mft_->SetInputType(inStreamId_, inType.Get(), 0), "SetInputType", err)) return false;
 
-    setU32(codecApi_.Get(), CODECAPI_AVEncCommonRateControlMode, rcMode);
+    setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonRateControlMode, rcMode);
     if (vbrRateControl_) {
-        setU32(codecApi_.Get(), CODECAPI_AVEncCommonMaxBitRate, 100000000u);
+        setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonMaxBitRate, 100000000u);
     } else if (nvencVbr_) {
-        setU32(codecApi_.Get(), CODECAPI_AVEncVideoMinQP, 20u);
-        setU32(codecApi_.Get(), CODECAPI_AVEncCommonBufferSize, static_cast<UINT32>(std::max(1, bitrate / 2)));
+        setCodecU32(codecApi_.Get(), CODECAPI_AVEncVideoMinQP, 20u);
+        setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonBufferSize, static_cast<UINT32>(std::max(1, bitrate / 2)));
     }
     setBool(codecApi_.Get(), CODECAPI_AVLowLatencyMode, true);
     applyBitrate(targetBitrate_);
@@ -374,9 +360,9 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
 void Encoder::applyBitrate(int bitrate) {
     if (!codecApi_ || bitrate <= 0) return;
     appliedBitrate_ = bitrate;
-    setU32(codecApi_.Get(), CODECAPI_AVEncCommonMeanBitRate, static_cast<UINT32>(bitrate));
+    setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonMeanBitRate, static_cast<UINT32>(bitrate));
     if (!vbrRateControl_) {
-        setU32(codecApi_.Get(), CODECAPI_AVEncCommonMaxBitRate, static_cast<UINT32>(bitrate));
+        setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonMaxBitRate, static_cast<UINT32>(bitrate));
     }
 }
 
@@ -390,416 +376,6 @@ void Encoder::setBitrate(int bitrate) {
     std::lock_guard lk(mftMutex_);
     targetBitrate_ = bitrate;
     applyBitrate(bitrate);
-}
-
-void Encoder::recordAsyncError(HRESULT hr, const char* op) {
-    std::string msg;
-    requireHr(hr, op, &msg);
-    {
-        std::lock_guard lk(stateMutex_);
-        if (!hasAsyncError_) {
-            hasAsyncError_ = true;
-            asyncErrorMsg_ = std::move(msg);
-        }
-    }
-    stateCv_.notify_all();
-}
-
-void Encoder::eventLoop() {
-    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
-    while (!stopping_.load(std::memory_order_acquire)) {
-        ComPtr<IMFMediaEvent> evt;
-        HRESULT hr = events_->GetEvent(0, &evt);
-        if (FAILED(hr)) {
-            if (!stopping_.load(std::memory_order_acquire) && hr != MF_E_SHUTDOWN) {
-                recordAsyncError(hr, "GetEvent");
-            }
-            break;
-        }
-        MediaEventType type = MEUnknown;
-        hr = evt->GetType(&type);
-        if (FAILED(hr)) {
-            if (!stopping_.load(std::memory_order_acquire)) recordAsyncError(hr, "GetEvent type");
-            break;
-        }
-        if (type == METransformNeedInput) {
-            {
-                std::lock_guard lk(stateMutex_);
-                ++inputCredits_;
-            }
-            stateCv_.notify_all();
-        } else if (type == METransformHaveOutput) {
-            if (!stopping_.load(std::memory_order_acquire)) {
-                std::string drainErr;
-                if (!drainOutput(&drainErr)) {
-                    {
-                        std::lock_guard lk(stateMutex_);
-                        if (!hasAsyncError_) {
-                            hasAsyncError_ = true;
-                            asyncErrorMsg_ = drainErr.empty() ? "ProcessOutput failed" : std::move(drainErr);
-                        }
-                    }
-                    stateCv_.notify_all();
-                    break;
-                }
-            }
-        } else if (type == METransformDrainComplete) {
-            {
-                std::lock_guard lk(stateMutex_);
-                drainComplete_ = true;
-            }
-            stateCv_.notify_all();
-        } else if (type == MEError) {
-            HRESULT errHr = E_FAIL;
-            evt->GetStatus(&errHr);
-            recordAsyncError(errHr, "Async MFT error event");
-            break;
-        }
-    }
-    if (SUCCEEDED(comHr)) CoUninitialize();
-}
-
-bool Encoder::waitPending(unsigned timeoutMs, std::string* err) {
-    if (!async_) return true;
-    std::unique_lock lk(stateMutex_);
-    const bool done = stateCv_.wait_for(lk, std::chrono::milliseconds(timeoutMs), [&] {
-        return pendingOutputs_ == 0 || hasAsyncError_ || stopping_.load(std::memory_order_acquire);
-    });
-    if (hasAsyncError_) {
-        if (err) *err = asyncErrorMsg_;
-        return false;
-    }
-    if (!done) {
-        if (err) *err = "Timed out waiting for pending encoder output";
-        return false;
-    }
-    return true;
-}
-
-bool Encoder::drain(unsigned timeoutMs, std::string* err) {
-    if (!mft_) return true;
-    if (async_) {
-        {
-            std::lock_guard lk(stateMutex_);
-            drainComplete_ = false;
-        }
-        {
-            std::lock_guard lk(mftMutex_);
-            mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
-            mft_->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
-        }
-        std::unique_lock lk(stateMutex_);
-        const bool done = stateCv_.wait_for(lk, std::chrono::milliseconds(timeoutMs), [&] {
-            return drainComplete_ || hasAsyncError_ || stopping_.load(std::memory_order_acquire);
-        });
-        if (hasAsyncError_) {
-            if (err) *err = asyncErrorMsg_;
-            return false;
-        }
-        if (!done && pendingOutputs_ > 0) {
-            if (err) *err = "Timed out draining encoder";
-            return false;
-        }
-        return true;
-    }
-    {
-        std::lock_guard lk(mftMutex_);
-        mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
-        mft_->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
-    }
-    for (;;) {
-        bool got = false;
-        if (!drainOutput(err, &got)) return false;
-        if (!got) break;
-    }
-    return true;
-}
-
-bool Encoder::drainOutput(std::string* err, bool* producedOut) {
-    if (producedOut) *producedOut = false;
-    ComPtr<IMFSample> sample;
-    {
-        std::lock_guard lk(mftMutex_);
-        if (stopping_.load(std::memory_order_acquire) || !mft_) return true;
-        for (int attempt = 0; attempt < 2; ++attempt) {
-            MFT_OUTPUT_DATA_BUFFER outBuf{};
-            outBuf.dwStreamID = outStreamId_;
-            ComPtr<IMFSample> allocSample;
-            if (!providesSamples_) {
-                if (!requireHr(MFCreateSample(&allocSample), "Create output sample", err)) return false;
-                ComPtr<IMFMediaBuffer> buf;
-                if (!requireHr(MFCreateMemoryBuffer(outBufferSize_, &buf), "Create output buffer", err)) return false;
-                if (!requireHr(allocSample->AddBuffer(buf.Get()), "Add output buffer", err)) return false;
-                outBuf.pSample = allocSample.Get();
-            }
-            DWORD status = 0;
-            HRESULT hr = mft_->ProcessOutput(0, 1, &outBuf, &status);
-            if (outBuf.pEvents) outBuf.pEvents->Release();
-            if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) return true;
-            if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
-                ComPtr<IMFMediaType> newType;
-                if (SUCCEEDED(mft_->GetOutputAvailableType(outStreamId_, 0, &newType))) {
-                    mft_->SetOutputType(outStreamId_, newType.Get(), 0);
-                    MFT_OUTPUT_STREAM_INFO info{};
-                    if (SUCCEEDED(mft_->GetOutputStreamInfo(outStreamId_, &info))) {
-                        providesSamples_ = (info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
-                        outBufferSize_ = std::max<DWORD>(info.cbSize, 1024 * 1024);
-                    }
-                }
-                continue;
-            }
-            if (!requireHr(hr, "ProcessOutput", err)) return false;
-            if (providesSamples_) {
-                sample.Attach(outBuf.pSample);
-            } else {
-                sample = allocSample;
-            }
-            break;
-        }
-    }
-    if (!sample) return true;
-
-    LONGLONG sampleTime = 0;
-    sample->GetSampleTime(&sampleTime);
-    int64_t outPts = sampleTime * 9 / 1000;
-    double encodeSeconds = 0.0;
-    {
-        std::lock_guard lk(stateMutex_);
-        const auto now = std::chrono::steady_clock::now();
-        for (auto& e : ptsRing_) {
-            if (e.valid && e.mfTime == sampleTime) {
-                outPts = e.pts;
-                encodeSeconds = std::chrono::duration<double>(now - e.submitTime).count();
-                e.valid = false;
-                break;
-            }
-        }
-    }
-
-    ComPtr<IMFMediaBuffer> contig;
-    if (!requireHr(sample->ConvertToContiguousBuffer(&contig), "ConvertToContiguousBuffer", err)) return false;
-    BYTE* ptr = nullptr;
-    DWORD curLen = 0;
-    if (!requireHr(contig->Lock(&ptr, nullptr, &curLen), "Lock output buffer", err)) return false;
-    UINT32 cleanPoint = 0;
-    sample->GetUINT32(MFSampleExtension_CleanPoint, &cleanPoint);
-    if (producedOut) *producedOut = true;
-    {
-        std::lock_guard lk(callbackMutex_);
-        if (!stopping_.load(std::memory_order_acquire) && packetCallback_) {
-            packetCallback_(EncodedPacket{ptr, curLen, outPts, cleanPoint != 0, encodeSeconds});
-        }
-    }
-    contig->Unlock();
-    {
-        std::lock_guard lk(stateMutex_);
-        if (pendingOutputs_ > 0) --pendingOutputs_;
-    }
-    stateCv_.notify_all();
-    return true;
-}
-
-bool Encoder::encode(ID3D11Texture2D* texture, int64_t pts, bool key,
-                     std::string* err, bool isStaticSettle) {
-    ComPtr<IMFSample> sample;
-    if (!requireHr(MFCreateSample(&sample), "MFCreateSample", err)) return false;
-    ComPtr<IMFMediaBuffer> buffer;
-
-    if (software_) {
-        captureContext_->CopyResource(staging_.Get(), texture);
-        D3D11_MAPPED_SUBRESOURCE src{};
-        if (!setHrError(captureContext_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &src), "Read fallback frame", err))
-            return false;
-        const DWORD nv12Size = static_cast<DWORD>(width_ * height_ * 3 / 2);
-        HRESULT hr = MFCreateMemoryBuffer(nv12Size, &buffer);
-        if (FAILED(hr)) {
-            captureContext_->Unmap(staging_.Get(), 0);
-            return requireHr(hr, "MFCreateMemoryBuffer", err);
-        }
-        BYTE* dst = nullptr;
-        hr = buffer->Lock(&dst, nullptr, nullptr);
-        if (FAILED(hr)) {
-            captureContext_->Unmap(staging_.Get(), 0);
-            return requireHr(hr, "Lock software buffer", err);
-        }
-        auto* row = static_cast<const uint8_t*>(src.pData);
-        for (int y = 0; y < height_ * 3 / 2; ++y) {
-            memcpy(dst + y * width_, row, width_);
-            row += src.RowPitch;
-        }
-        captureContext_->Unmap(staging_.Get(), 0);
-        buffer->Unlock();
-        buffer->SetCurrentLength(nv12Size);
-    } else {
-        ComPtr<ID3D11Texture2D> dstTex;
-        if (!acquirePoolTexture(sample.Get(), dstTex, err)) return false;
-        if (staging_) {
-            captureContext_->CopyResource(staging_.Get(), texture);
-            D3D11_MAPPED_SUBRESOURCE src{};
-            if (!setHrError(captureContext_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &src), "Read cross-GPU frame", err))
-                return false;
-            context_->UpdateSubresource(dstTex.Get(), 0, nullptr, src.pData, src.RowPitch, 0);
-            captureContext_->Unmap(staging_.Get(), 0);
-        } else {
-            context_->CopySubresourceRegion(dstTex.Get(), 0, 0, 0, 0, texture, 0, nullptr);
-        }
-        if (!createDxgiSurfaceBuffer(dstTex.Get(), buffer, err)) return false;
-    }
-
-    if (!requireHr(sample->AddBuffer(buffer.Get()), "Add input buffer", err)) return false;
-    return submitSample(sample.Get(), pts, key, err, isStaticSettle);
-}
-
-bool Encoder::createPoolTexture(ComPtr<ID3D11Texture2D>& out, std::string* err) {
-    D3D11_TEXTURE2D_DESC td{};
-    td.Width = static_cast<UINT>(width_);
-    td.Height = static_cast<UINT>(height_);
-    td.MipLevels = 1;
-    td.ArraySize = 1;
-    td.Format = DXGI_FORMAT_NV12;
-    td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_DEFAULT;
-    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    return requireHr(encodeDevice_->CreateTexture2D(&td, nullptr, &out), "Create encoder NV12 texture", err);
-}
-
-bool Encoder::acquirePoolTexture(IMFSample* sample, ComPtr<ID3D11Texture2D>& out, std::string* err) {
-    if (!context_ || !encodeDevice_) {
-        if (err) *err = "Hardware encoder device context not ready";
-        return false;
-    }
-    const size_t n = pool_.size();
-    for (size_t i = 0; i < n; ++i) {
-        auto& slot = pool_[(poolIndex_ + i) % n];
-        if (!slot.token->inUse()) {
-            poolIndex_ = (poolIndex_ + i + 1) % n;
-            if (!requireHr(sample->SetUnknown(kTextureLeaseKey, slot.token.Get()), "Attach texture lease", err))
-                return false;
-            out = slot.texture;
-            return true;
-        }
-    }
-    ComPtr<ID3D11Texture2D> tex;
-    if (!createPoolTexture(tex, err)) return false;
-    if (pool_.size() < 16) {
-        ComPtr<PoolToken> token;
-        token.Attach(new PoolToken());
-        if (!requireHr(sample->SetUnknown(kTextureLeaseKey, token.Get()), "Attach texture lease", err))
-            return false;
-        pool_.push_back({tex, std::move(token)});
-        poolIndex_ = 0;
-    }
-    out = std::move(tex);
-    return true;
-}
-
-bool Encoder::encodeNv12(const uint8_t* nv12, int64_t pts, bool key,
-                         std::string* err, bool isStaticSettle) {
-    if (!nv12) {
-        if (err) *err = "Missing NV12 frame";
-        return false;
-    }
-    ComPtr<IMFSample> sample;
-    if (!requireHr(MFCreateSample(&sample), "MFCreateSample", err)) return false;
-    ComPtr<IMFMediaBuffer> buffer;
-    if (software_) {
-        const DWORD nv12Size = static_cast<DWORD>(width_ * height_ * 3 / 2);
-        if (!requireHr(MFCreateMemoryBuffer(nv12Size, &buffer), "MFCreateMemoryBuffer", err)) return false;
-        BYTE* dst = nullptr;
-        if (!requireHr(buffer->Lock(&dst, nullptr, nullptr), "Lock software buffer", err)) return false;
-        memcpy(dst, nv12, nv12Size);
-        buffer->Unlock();
-        buffer->SetCurrentLength(nv12Size);
-    } else {
-        ComPtr<ID3D11Texture2D> dstTex;
-        if (!acquirePoolTexture(sample.Get(), dstTex, err)) return false;
-        context_->UpdateSubresource(dstTex.Get(), 0, nullptr, nv12, static_cast<UINT>(width_), 0);
-        if (!createDxgiSurfaceBuffer(dstTex.Get(), buffer, err)) return false;
-    }
-    if (!requireHr(sample->AddBuffer(buffer.Get()), "Add input buffer", err)) return false;
-    return submitSample(sample.Get(), pts, key, err, isStaticSettle);
-}
-
-bool Encoder::submitSample(IMFSample* sample, int64_t pts, bool key,
-                           std::string* err, bool isStaticSettle) {
-    const LONGLONG frameDur = 10000000LL / fps_;
-    const LONGLONG maxDur = isStaticSettle
-        ? std::max<LONGLONG>(frameDur, 2500000LL)
-        : (frameDur * 2LL);
-    LONGLONG sampleDur = frameDur;
-    LONGLONG mfTime = 0;
-    if (hasLastPts_) {
-        const int64_t deltaPts = static_cast<int32_t>(static_cast<uint32_t>(pts) - static_cast<uint32_t>(lastPts_));
-        if (deltaPts > 0) {
-            const LONGLONG elapsed100ns = (deltaPts * 1000LL) / 9LL;
-            sampleDur = std::clamp<LONGLONG>(elapsed100ns, frameDur, maxDur);
-        }
-        mfTime = lastMfTime_ + sampleDur;
-    }
-    lastPts_ = pts;
-    lastMfTime_ = mfTime;
-    hasLastPts_ = true;
-    if (!requireHr(sample->SetSampleTime(mfTime), "SetSampleTime", err)) return false;
-    if (!requireHr(sample->SetSampleDuration(sampleDur), "SetSampleDuration", err)) return false;
-
-    auto applyEffectiveBitrateLocked = [&] {
-        if (targetBitrate_ <= 0) return;
-        int effectiveBitrate = targetBitrate_;
-        if (!vbrRateControl_ && isStaticSettle && sampleDur > frameDur) {
-            const int64_t scaled = (static_cast<int64_t>(targetBitrate_) * sampleDur) / frameDur;
-            const int64_t cap = std::min<int64_t>(static_cast<int64_t>(targetBitrate_) * 8LL, 100000000LL);
-            effectiveBitrate = static_cast<int>(std::clamp<int64_t>(scaled, targetBitrate_, cap));
-        }
-        if (effectiveBitrate != appliedBitrate_) applyBitrate(effectiveBitrate);
-    };
-
-    if (async_) {
-        {
-            std::unique_lock lk(stateMutex_);
-            const bool ready = stateCv_.wait_for(lk, std::chrono::seconds(2), [&] {
-                return inputCredits_ > 0 || hasAsyncError_ || stopping_.load(std::memory_order_acquire);
-            });
-            if (hasAsyncError_) {
-                if (err) *err = asyncErrorMsg_;
-                return false;
-            }
-            if (stopping_.load(std::memory_order_acquire)) {
-                if (err) *err = "Encoder stopping";
-                return false;
-            }
-            if (!ready || inputCredits_ <= 0) {
-                if (err) *err = "Timed out waiting for async encoder input";
-                return false;
-            }
-            --inputCredits_;
-            ptsRing_[ptsWrite_++ & 63u] = {mfTime, pts, std::chrono::steady_clock::now(), true};
-        }
-        std::lock_guard mlk(mftMutex_);
-        applyEffectiveBitrateLocked();
-        if (key) setU32(codecApi_.Get(), CODECAPI_AVEncVideoForceKeyFrame, 1);
-        if (!requireHr(mft_->ProcessInput(inStreamId_, sample, 0), "ProcessInput (async)", err)) return false;
-        std::lock_guard slk(stateMutex_);
-        ++pendingOutputs_;
-        return true;
-    }
-
-    {
-        std::lock_guard slk(stateMutex_);
-        ptsRing_[ptsWrite_++ & 63u] = {mfTime, pts, std::chrono::steady_clock::now(), true};
-    }
-    {
-        std::lock_guard mlk(mftMutex_);
-        applyEffectiveBitrateLocked();
-        if (key) setU32(codecApi_.Get(), CODECAPI_AVEncVideoForceKeyFrame, 1);
-        if (!requireHr(mft_->ProcessInput(inStreamId_, sample, 0), "ProcessInput (sync)", err)) return false;
-    }
-    for (;;) {
-        bool got = false;
-        if (!drainOutput(err, &got)) return false;
-        if (!got) break;
-    }
-    return true;
 }
 
 } // namespace tv

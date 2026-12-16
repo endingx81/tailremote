@@ -63,6 +63,7 @@ add_library(media STATIC
   host/media/DesktopColor.cpp
   host/media/DesktopGdi.cpp
   host/media/Encoder.cpp
+  host/media/EncoderFrame.cpp
   host/media/EncoderSelection.cpp
 )
 target_sources(media INTERFACE $<TARGET_OBJECTS:noeh_stubs>)
@@ -95,7 +96,7 @@ target_link_libraries(rtc PUBLIC media tailrtc ws2_32 iphlpapi
 if(MSVC)
   # Keep /Ob1 on hot per-frame / per-packet TUs; compile cold control-plane TUs with /Ob0 for size.
   set(_tv_hot_tus
-    DesktopCapture.cpp DesktopColor.cpp Encoder.cpp TailOpus.c
+    DesktopCapture.cpp DesktopColor.cpp Encoder.cpp EncoderFrame.cpp TailOpus.c
     tailrtc_crypto.c tailrtc_send.c
     srtp_wrap.c rtp_rtcp.c bwe.c tailrtc_media.c tailrtc_transport.c sctp_data.c
   )

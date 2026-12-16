@@ -14,6 +14,7 @@
 
 struct IMFTransform;
 struct IMFSample;
+struct IMFMediaBuffer;
 struct IMFMediaEventGenerator;
 struct IMFShutdown;
 struct IMFDXGIDeviceManager;
@@ -51,6 +52,9 @@ public:
     const std::string& friendlyName() const { return friendlyName_; }
 
 private:
+    static bool requireHr(HRESULT hr, const char* op, std::string* err);
+    static void setCodecU32(ICodecAPI* api, const GUID& prop, UINT32 val);
+    static bool createDxgiSurfaceBuffer(ID3D11Texture2D* tex, ComPtr<IMFMediaBuffer>& buffer, std::string* err);
     bool createPoolTexture(ComPtr<ID3D11Texture2D>& out, std::string* err);
     bool acquirePoolTexture(IMFSample* sample, ComPtr<ID3D11Texture2D>& out, std::string* err);
     bool submitSample(IMFSample* sample, int64_t pts, bool key,
