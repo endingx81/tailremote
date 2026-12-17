@@ -192,29 +192,6 @@ TailnetResult readTailnet() {
 }
 
 bool configureServe(const Tailnet& net, std::string& err, TailnetErrKind* kindOut) {
-    if (kindOut) *kindOut = TailnetErrKind::None;
-    std::string raw;
-    if (!tailscale(L"serve status --json", raw, err, kindOut)) return false;
-    auto configDoc = JsonDoc::parse(raw);
-    auto config = configDoc.root();
-    auto failFatal = [&](const char* msg) {
-        if (kindOut) *kindOut = TailnetErrKind::Fatal;
-        err = msg;
-        return false;
-    };
-    switch (evaluateServeConfig(config, net.authority)) {
-        case ServeRouteState::AlreadyConfigured:
-            return true;
-        case ServeRouteState::PublicFunnel:
-            return failFatal("Port 7443 has public Funnel access enabled");
-        case ServeRouteState::Conflict:
-            return failFatal("Tailscale port 7443 already serves a different application.");
-        case ServeRouteState::NeedsConfigure:
-            break;
-    }
-    if (net.certDomains.empty())
-        return failFatal("Enable MagicDNS and HTTPS Certificates in your Tailscale Admin Console (https://login.tailscale.com/admin/dns).");
-    std::string ignored;
-    return tailscale(L"serve --bg --https=7443 http://127.0.0.1:17581", ignored, err, kindOut);
+    return configureServeWith(net, err, kindOut, tailscale);
 }
 } // namespace tv

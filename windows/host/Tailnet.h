@@ -163,5 +163,38 @@ std::string resolvedLanguage();
 std::string skippedUpdateVersion();
 bool saveSettings(JsonVal, std::string* err = nullptr);
 bool configureServe(const Tailnet&, std::string& err, TailnetErrKind* kindOut = nullptr);
+
+template <class RunTailscale>
+inline bool configureServeWith(const Tailnet& net, std::string& err, TailnetErrKind* kindOut, RunTailscale&& runTailscale) {
+    if (kindOut) *kindOut = TailnetErrKind::None;
+    std::string raw;
+    if (!runTailscale(L"serve status --json", raw, err, kindOut)) return false;
+    auto configDoc = JsonDoc::parse(raw);
+    if (!configDoc.isObject()) {
+        if (kindOut) *kindOut = TailnetErrKind::Transient;
+        err = "Invalid Tailscale Serve status";
+        return false;
+    }
+    auto failFatal = [&](const char* msg) {
+        if (kindOut) *kindOut = TailnetErrKind::Fatal;
+        err = msg;
+        return false;
+    };
+    switch (evaluateServeConfig(configDoc.root(), net.authority)) {
+        case ServeRouteState::AlreadyConfigured:
+            return true;
+        case ServeRouteState::PublicFunnel:
+            return failFatal("Port 7443 has public Funnel access enabled");
+        case ServeRouteState::Conflict:
+            return failFatal("Tailscale port 7443 already serves a different application.");
+        case ServeRouteState::NeedsConfigure:
+            break;
+    }
+    if (net.certDomains.empty())
+        return failFatal("Enable MagicDNS and HTTPS Certificates in your Tailscale Admin Console (https://login.tailscale.com/admin/dns).");
+    std::string ignored;
+    return runTailscale(L"serve --bg --https=7443 http://127.0.0.1:17581", ignored, err, kindOut);
+}
+
 std::wstring executableDirectory();
 } // namespace tv
