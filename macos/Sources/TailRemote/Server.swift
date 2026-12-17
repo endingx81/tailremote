@@ -104,6 +104,7 @@ actor HostHTTPServer {
     private let downloadLookup: DownloadLookup
     private let appleTouchIconProvider: (@Sendable () -> Data?)?
     private var remoteOrigin: String?
+    private var remoteAvailable = false
 
     /// Thread-safe lazily-cached 180×180 PNG rendered once from `TailRemote.icns` in the app bundle.
     static let cachedAppleTouchIconPNG: Data? = {
@@ -160,7 +161,14 @@ actor HostHTTPServer {
         self.appleTouchIconProvider = appleTouchIconProvider
     }
 
-    func setRemoteURL(_ url: URL?) { remoteOrigin = url?.absoluteString }
+    func setRemoteURL(_ url: URL?) {
+        remoteOrigin = url?.absoluteString
+        remoteAvailable = url != nil
+    }
+
+    func markRemoteUnavailable() {
+        remoteAvailable = false
+    }
     func waitUntilListening() async throws { try await listener.waitUntilListening() }
 
     var listeningPort: UInt16? {
@@ -267,6 +275,17 @@ actor HostHTTPServer {
         let origin = (local ? "http://" : "https://") + host
         guard local || (origin == remoteOrigin && headers["x-forwarded-for"] != nil) else {
             return .error("Unknown host.", status: 403)
+        }
+        if !local && !remoteAvailable {
+            if request.path.hasPrefix("/api/") && request.method != "GET",
+               !originMatches(headers["origin"], expected: origin) {
+                return .error("Open this action from TailRemote.", status: 403)
+            }
+            return .error(
+                TSAccess.AccessError.reconnecting.errorDescription ?? "Tailscale is reconnecting...",
+                status: 503,
+                extraHeaders: ["Retry-After": "5"]
+            )
         }
 
         let clientIP = headers["x-forwarded-for"]?.split(separator: ",").last?

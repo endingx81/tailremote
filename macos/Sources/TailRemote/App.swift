@@ -200,7 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let hadInitialSnapshot = self.lastNetworkPathStatus != nil
                     self.lastNetworkPathStatus = status
                     if hadInitialSnapshot && status == .satisfied {
-                        self.tailnetRecovery.handleNetworkSatisfied(isConnected: self.host.access != nil)
+                        self.tailnetRecovery.handleNetworkSatisfied(isConnected: self.isTailnetOnline)
                     }
                 }
             }
@@ -233,19 +233,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         await tailnetRecovery.performSync()
     }
 
+    private var isTailnetOnline: Bool { host.access?.online == true }
+
     private func executeTailnetSync(logErrors: Bool) async -> Bool {
-        let wasConnected = host.access != nil
+        let wasConnected = isTailnetOnline
         do {
             let access = try await TSAccess.connectWithGrace(wasConnected: wasConnected)
-            guard !Task.isCancelled else { return host.access != nil }
+            guard !Task.isCancelled else { return isTailnetOnline }
             await server.setRemoteURL(access.url)
             host.access = access
-            host.networkError = nil
+            host.networkError = access.online ? nil : TSAccess.AccessError.reconnecting.errorDescription
         } catch is CancellationError {
-            return host.access != nil
+            return isTailnetOnline
         } catch {
-            guard !Task.isCancelled else { return host.access != nil }
-            await server.setRemoteURL(nil)
+            guard !Task.isCancelled else { return isTailnetOnline }
+            if TSAccess.preservesRemoteOriginOnError(error) {
+                await server.markRemoteUnavailable()
+            } else {
+                await server.setRemoteURL(nil)
+            }
             host.access = nil
             host.networkError = error.localizedDescription
             if logErrors {
@@ -253,7 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         mainWindow?.model.refreshLocal()
-        return host.access != nil
+        return isTailnetOnline
     }
 
     private static let peerItemTag = 100
