@@ -4,12 +4,15 @@
 
 #include <arpa/inet.h>
 #include <ifaddrs.h>
+#include <limits.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 enum {
     TR_TS_CMD_TIMEOUT_MS = 5000,
@@ -86,6 +89,57 @@ static void strip_trailing_dot(char *s) {
     }
 }
 
+static bool check_trusted_parent_dirs(const char *path) {
+    char raw_dir[PATH_MAX];
+    snprintf(raw_dir, sizeof(raw_dir), "%s", path);
+    char *slash = strrchr(raw_dir, '/');
+    if (!slash) return false;
+    if (slash == raw_dir) {
+        raw_dir[1] = '\0';
+    } else {
+        *slash = '\0';
+    }
+    char dir[PATH_MAX];
+    if (!realpath(raw_dir, dir)) return false;
+    for (;;) {
+        struct stat st;
+        if (lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != 0 || (st.st_mode & 0022) != 0) {
+            return false;
+        }
+        if (dir[0] == '/' && dir[1] == '\0') break;
+        char *sep = strrchr(dir, '/');
+        if (!sep) return false;
+        if (sep == dir) {
+            dir[1] = '\0';
+        } else {
+            *sep = '\0';
+        }
+    }
+    return true;
+}
+
+static bool resolve_trusted_tailscale_bin(char *out, size_t cap) {
+    static const char *const kCandidates[] = {
+        "/usr/bin/tailscale",
+        "/usr/local/bin/tailscale",
+        "/bin/tailscale"
+    };
+    if (!out || cap == 0) return false;
+    for (size_t i = 0; i < sizeof(kCandidates) / sizeof(kCandidates[0]); ++i) {
+        const char *cand = kCandidates[i];
+        char resolved[PATH_MAX];
+        if (!realpath(cand, resolved)) continue;
+        struct stat st;
+        if (lstat(resolved, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (st.st_uid != 0 || (st.st_mode & 0022) != 0 || (st.st_mode & 0111) == 0) continue;
+        if (access(resolved, X_OK) != 0) continue;
+        if (!check_trusted_parent_dirs(cand) || !check_trusted_parent_dirs(resolved)) continue;
+        int n = snprintf(out, cap, "%s", resolved);
+        if (n > 0 && (size_t)n < cap) return true;
+    }
+    return false;
+}
+
 static int run_cmd_capture(const char *const argv[], char **out_buf, size_t *out_len, size_t max_bytes) {
     int exit_code = -1;
     int rc = tr_proc_capture(argv, TR_TS_CMD_TIMEOUT_MS, max_bytes,
@@ -112,7 +166,13 @@ int tr_tailscale_query(tr_ts_status_t *out, uint16_t https_port) {
     memset(out, 0, sizeof(*out));
     if (https_port == 0) https_port = TR_TS_DEFAULT_HTTPS_PORT;
 
-    const char *argv[] = { "tailscale", "status", "--json", NULL };
+    char ts_bin[PATH_MAX];
+    if (!resolve_trusted_tailscale_bin(ts_bin, sizeof(ts_bin))) {
+        snprintf(out->error, sizeof(out->error), "tailscale CLI not found");
+        return -1;
+    }
+
+    const char *argv[] = { ts_bin, "status", "--json", NULL };
     char *raw = NULL;
     size_t raw_len = 0;
     int rc = run_cmd_capture(argv, &raw, &raw_len, 2 * 1024 * 1024);
@@ -203,7 +263,15 @@ int tr_tailscale_serve_start(uint16_t local_port, uint16_t https_port, char *err
     snprintf(https_arg, sizeof(https_arg), "--https=%u", (unsigned)https_port);
     snprintf(target_arg, sizeof(target_arg), "http://127.0.0.1:%u", (unsigned)local_port);
 
-    const char *argv[] = { "tailscale", "serve", "--bg", https_arg, target_arg, NULL };
+    char ts_bin[PATH_MAX];
+    if (!resolve_trusted_tailscale_bin(ts_bin, sizeof(ts_bin))) {
+        if (err_out && err_cap > 0) {
+            snprintf(err_out, err_cap, "tailscale CLI not found");
+        }
+        return -1;
+    }
+
+    const char *argv[] = { ts_bin, "serve", "--bg", https_arg, target_arg, NULL };
     char *out = NULL;
     size_t out_len = 0;
     int rc = run_cmd_capture(argv, &out, &out_len, 8192);
@@ -229,7 +297,11 @@ int tr_tailscale_serve_stop(uint16_t https_port) {
     if (https_port == 0) https_port = TR_TS_DEFAULT_HTTPS_PORT;
     char https_arg[32];
     snprintf(https_arg, sizeof(https_arg), "--https=%u", (unsigned)https_port);
-    const char *argv[] = { "tailscale", "serve", https_arg, "off", NULL };
+    char ts_bin[PATH_MAX];
+    if (!resolve_trusted_tailscale_bin(ts_bin, sizeof(ts_bin))) {
+        return -1;
+    }
+    const char *argv[] = { ts_bin, "serve", https_arg, "off", NULL };
     int rc = run_cmd_capture(argv, NULL, NULL, 4096);
     return rc == 0 ? 0 : -1;
 }

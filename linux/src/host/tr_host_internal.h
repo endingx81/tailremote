@@ -118,8 +118,6 @@ struct tr_host {
     pending_offer_t pending_offers_list[TR_MAX_SESSIONS];
     tr_session_t *sessions[TR_MAX_SESSIONS];
     auth_fail_entry_t auth_fails[TR_MAX_AUTH_TRACK];
-    uint64_t global_auth_fails[8];
-    int global_auth_fail_count;
     char last_session_error[256];
 
     pthread_t reaper_thread;

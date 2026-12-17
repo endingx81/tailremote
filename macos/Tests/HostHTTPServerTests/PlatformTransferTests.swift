@@ -161,4 +161,33 @@ final class PlatformTransferTests: XCTestCase {
             XCTAssertEqual(entry.name, item["name"] as? String)
         }
     }
+
+    func testPollAndClipboardTextSkipConcealedAndTransientPasteboard() throws {
+        let transfer = PlatformTransfer()
+        var events: [String] = []
+        transfer.onClipboardEvent = { events.append($0) }
+
+        let pb = NSPasteboard.general
+        for marker in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
+            pb.clearContents()
+            let item = NSPasteboardItem()
+            item.setString("super-secret-password", forType: .string)
+            item.setData(Data(), forType: NSPasteboard.PasteboardType(marker))
+            XCTAssertTrue(pb.writeObjects([item]))
+
+            transfer.pollPasteboard()
+            XCTAssertTrue(events.isEmpty, "expected \(marker) pasteboard to be skipped")
+            XCTAssertEqual(transfer.clipboardText(), "")
+        }
+
+        // Normal text copied immediately afterward syncs cleanly.
+        pb.clearContents()
+        XCTAssertTrue(pb.setString("plain-after-secret", forType: .string))
+        transfer.pollPasteboard()
+        XCTAssertEqual(events.count, 1)
+        let payload = try decodeEvent(events[0])
+        XCTAssertEqual(payload["type"] as? String, "clipboard-text")
+        XCTAssertEqual(payload["text"] as? String, "plain-after-secret")
+        XCTAssertEqual(transfer.clipboardText(), "plain-after-secret")
+    }
 }

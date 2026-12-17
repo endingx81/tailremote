@@ -1,5 +1,7 @@
+import Darwin
 import Foundation
 import os
+import Security
 
 /// TailRemote receives HTTPS signaling through a private Tailscale Serve route.
 /// The media socket is negotiated separately using the host's tailnet address.
@@ -190,9 +192,84 @@ struct TSAccess: Sendable {
     ]
 
     private static let executableCache = OSAllocatedUnfairLock<String?>(initialState: nil)
+    private static let tailscaleTeamID = "W5364U7YZB"
+    private static let adminGroupID: gid_t = 80
+
+    private static func canonicalPath(_ path: String) -> String? {
+        guard let cstr = Darwin.realpath(path, nil) else { return nil }
+        defer { free(cstr) }
+        return String(cString: cstr)
+    }
+
+    private static func hasTrustedParentDirectories(for path: String, uid: uid_t) -> Bool {
+        let rawDir = URL(fileURLWithPath: path).deletingLastPathComponent().path
+        guard var dir = canonicalPath(rawDir) else { return false }
+        while !dir.isEmpty {
+            var st = stat()
+            guard Darwin.lstat(dir, &st) == 0,
+                  (st.st_mode & S_IFMT) == S_IFDIR,
+                  st.st_uid == 0 || st.st_uid == uid,
+                  (st.st_mode & 0o002) == 0 else {
+                return false
+            }
+            if (st.st_mode & 0o020) != 0 && st.st_gid != 0 && st.st_gid != adminGroupID {
+                return false
+            }
+            if dir == "/" { break }
+            let parent = URL(fileURLWithPath: dir).deletingLastPathComponent().path
+            if parent == dir { break }
+            dir = parent
+        }
+        return true
+    }
+
+    private static func hasValidTailscaleAppSignature(at path: String) -> Bool {
+        var staticCode: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &staticCode) == errSecSuccess,
+              let code = staticCode else {
+            return false
+        }
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString("anchor apple generic" as CFString, [], &requirement) == errSecSuccess,
+              let req = requirement,
+              SecStaticCodeCheckValidity(code, [], req) == errSecSuccess else {
+            return false
+        }
+        var infoRef: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &infoRef) == errSecSuccess,
+              let info = infoRef as? [String: Any],
+              let teamID = info[kSecCodeInfoTeamIdentifier as String] as? String else {
+            return false
+        }
+        return teamID == tailscaleTeamID
+    }
+
+    static func isTrustedExecutable(at path: String) -> Bool {
+        guard path.hasPrefix("/") else { return false }
+        let uid = geteuid()
+        guard hasTrustedParentDirectories(for: path, uid: uid),
+              let resolved = canonicalPath(path) else {
+            return false
+        }
+        var st = stat()
+        guard Darwin.lstat(resolved, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_uid == 0 || st.st_uid == uid,
+              (st.st_mode & 0o111) != 0,
+              (st.st_mode & 0o022) == 0 else {
+            return false
+        }
+        guard hasTrustedParentDirectories(for: resolved, uid: uid) else { return false }
+        if path.hasPrefix("/Applications/Tailscale.app/") ||
+           path.hasPrefix("/Applications/Tailscale.localized/Tailscale.app/") {
+            return hasValidTailscaleAppSignature(at: resolved)
+        }
+        return true
+    }
 
     static func resolveExecutable(candidates: [String] = defaultCandidatePaths) throws -> String {
         for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+            guard isTrustedExecutable(at: path) else { continue }
             if (try? run(path, ["--version"])) != nil {
                 return path
             }
@@ -203,7 +280,8 @@ struct TSAccess: Sendable {
     static func cachedExecutable(candidates: [String] = defaultCandidatePaths) throws -> String {
         if let cached = executableCache.withLock({ $0 }),
            candidates.contains(cached),
-           FileManager.default.isExecutableFile(atPath: cached) {
+           FileManager.default.isExecutableFile(atPath: cached),
+           isTrustedExecutable(at: cached) {
             return cached
         }
         let resolved = try resolveExecutable(candidates: candidates)

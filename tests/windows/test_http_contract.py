@@ -292,6 +292,7 @@ class HTTPContract(unittest.TestCase):
         for i in range(6):
             r=self.post('/api/auth',b'{"token":"wrong"}',headers={'Origin':f'http://127.0.0.1:{p}','X-Forwarded-For':f'203.0.113.{i}'},port=p)
             self.assertEqual(r[0],401 if i<5 else 429); self.assertTrue(json.loads(r[2])['authRequired'])
+        self.assertEqual(self.request('/api/status',headers={'Cookie':'tr_direct='+token},port=p)[0],429)
     def test_direct_hot_swap_rollback_disable(self):
         p,token=self.enable(); q=unused_port(); self.direct(q)
         self.wait(lambda:self.request(port=q)[0]==200)

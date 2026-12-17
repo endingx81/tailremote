@@ -59,25 +59,20 @@ void replyAuthError(Res& res, std::string_view msg, int status, int retryAfter =
     doc.root().set("error", msg).set("authRequired", true);
     reply(res, doc, status);
 }
+constexpr size_t kMaxTrackedAuthPeers = 256;
+
 int rateLimitRetryAfterLocked(AuthFailures& authFailures, const std::string& peer, Clock::time_point now) {
     constexpr auto kWindow = std::chrono::seconds(60);
-    std::erase_if(authFailures.global, [&](const auto& t) { return now - t >= kWindow; });
     auto it = authFailures.byPeer.find(peer);
-    if (it != authFailures.byPeer.end()) {
-        std::erase_if(it->second, [&](const auto& t) { return now - t >= kWindow; });
-        if (it->second.empty()) {
-            authFailures.byPeer.erase(it);
-            it = authFailures.byPeer.end();
-        }
+    if (it == authFailures.byPeer.end()) return 0;
+    std::erase_if(it->second, [&](const auto& t) { return now - t >= kWindow; });
+    if (it->second.empty()) {
+        authFailures.byPeer.erase(it);
+        return 0;
     }
-    bool peerLimited = (it != authFailures.byPeer.end() && it->second.size() >= 5);
-    bool globalLimited = (authFailures.global.size() >= 5);
-    if (!peerLimited && !globalLimited) return 0;
+    if (it->second.size() < 5) return 0;
 
-    Clock::time_point oldest = peerLimited ? it->second.front() : authFailures.global.front();
-    if (peerLimited && globalLimited && authFailures.global.front() > oldest) {
-        oldest = authFailures.global.front();
-    }
+    const auto oldest = it->second.front();
     auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - oldest).count();
     long long remSec = (60000 - elapsedMs + 999) / 1000;
     if (remSec < 1) remSec = 1;
@@ -86,15 +81,29 @@ int rateLimitRetryAfterLocked(AuthFailures& authFailures, const std::string& pee
 }
 void recordAuthFailureLocked(AuthFailures& authFailures, const std::string& peer, Clock::time_point now) {
     constexpr auto kWindow = std::chrono::seconds(60);
+    auto it = authFailures.byPeer.find(peer);
+    if (it == authFailures.byPeer.end() && authFailures.byPeer.size() >= kMaxTrackedAuthPeers) {
+        for (auto cur = authFailures.byPeer.begin(); cur != authFailures.byPeer.end();) {
+            std::erase_if(cur->second, [&](const auto& t) { return now - t >= kWindow; });
+            if (cur->second.empty()) cur = authFailures.byPeer.erase(cur);
+            else ++cur;
+        }
+        if (authFailures.byPeer.size() >= kMaxTrackedAuthPeers) {
+            auto oldestIt = authFailures.byPeer.begin();
+            for (auto cur = authFailures.byPeer.begin(); cur != authFailures.byPeer.end(); ++cur) {
+                if (cur->second.back() < oldestIt->second.back()) {
+                    oldestIt = cur;
+                }
+            }
+            authFailures.byPeer.erase(oldestIt);
+        }
+    }
     auto& list = authFailures.byPeer[peer];
     std::erase_if(list, [&](const auto& t) { return now - t >= kWindow; });
     list.push_back(now);
-    std::erase_if(authFailures.global, [&](const auto& t) { return now - t >= kWindow; });
-    authFailures.global.push_back(now);
 }
 void clearAuthFailuresLocked(AuthFailures& authFailures, const std::string& peer) {
     authFailures.byPeer.erase(peer);
-    authFailures.global.clear();
 }
 bool originMatches(const std::string& actual, const std::string& expected) {
     return !actual.empty() && toLowerCopy(actual) == toLowerCopy(expected);
@@ -450,7 +459,6 @@ void registerDirectAuth(http::Server& srv, HostState& state) {
 void expireAuthFailures(HostState& state) {
     const auto now = Clock::now();
     std::lock_guard lock(state.mutex);
-    std::erase_if(state.authFailures.global, [&](const auto& t) { return now - t >= std::chrono::seconds(60); });
     for (auto it = state.authFailures.byPeer.begin(); it != state.authFailures.byPeer.end();) {
         std::erase_if(it->second, [&](const auto& t) { return now - t >= std::chrono::seconds(60); });
         if (it->second.empty()) it = state.authFailures.byPeer.erase(it);

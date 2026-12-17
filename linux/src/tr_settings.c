@@ -10,21 +10,36 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static void ensure_parent_dirs(const char *path) {
+static bool verify_or_repair_parent_dir(const char *path, bool create_missing) {
     char dir[PATH_MAX];
     snprintf(dir, sizeof(dir), "%s", path);
     char *slash = strrchr(dir, '/');
-    if (!slash || slash == dir) return;
+    if (!slash || slash == dir) return true;
     *slash = '\0';
 
-    for (char *p = dir + 1; *p; ++p) {
-        if (*p == '/') {
-            *p = '\0';
-            (void)mkdir(dir, 0755);
-            *p = '/';
+    if (create_missing) {
+        for (char *p = dir + 1; *p; ++p) {
+            if (*p == '/') {
+                *p = '\0';
+                (void)mkdir(dir, 0755);
+                *p = '/';
+            }
         }
+        (void)mkdir(dir, 0700);
     }
-    (void)mkdir(dir, 0700);
+
+    struct stat st;
+    if (lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        return false;
+    }
+    uid_t uid = geteuid();
+    if (st.st_uid == uid) {
+        if ((st.st_mode & 0777) != 0700) {
+            if (chmod(dir, 0700) != 0) return false;
+        }
+        return true;
+    }
+    return st.st_uid == 0 && (st.st_mode & S_ISVTX) != 0;
 }
 
 bool tr_settings_config_dir(char *out, size_t cap) {
@@ -55,7 +70,7 @@ bool tr_settings_path(char *out, size_t cap) {
 
 int tr_settings_lock_acquire(const char *path) {
     if (!path || !path[0]) return -1;
-    ensure_parent_dirs(path);
+    if (!verify_or_repair_parent_dir(path, true)) return -1;
 
     char lock_path[PATH_MAX];
     int n = snprintf(lock_path, sizeof(lock_path), "%s.lock", path);
@@ -81,7 +96,7 @@ void tr_settings_lock_release(int lock_fd) {
 
 bool tr_settings_write_atomic_0600(const char *path, const char *data, size_t len) {
     if (!path || !path[0] || (!data && len > 0)) return false;
-    ensure_parent_dirs(path);
+    if (!verify_or_repair_parent_dir(path, true)) return false;
 
     char tmp[PATH_MAX];
     int tn = snprintf(tmp, sizeof(tmp), "%s.XXXXXX", path);
@@ -152,16 +167,34 @@ bool tr_settings_parse_direct_port_jv(const tr_jv_t *v, uint16_t host_port, uint
 static tr_jv_t *read_settings_doc(void) {
     char path[PATH_MAX];
     if (!tr_settings_path(path, sizeof(path))) return NULL;
-    FILE *fp = fopen(path, "rb");
-    if (!fp) return NULL;
+    if (!verify_or_repair_parent_dir(path, false)) return NULL;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid()) {
+        close(fd);
+        return NULL;
+    }
+    if ((st.st_mode & 0777) != 0600) {
+        (void)fchmod(fd, 0600);
+    }
     enum { kMaxBytes = 65536 };
     char *buf = (char *)malloc(kMaxBytes);
     if (!buf) {
-        fclose(fp);
+        close(fd);
         return NULL;
     }
-    size_t n = fread(buf, 1, kMaxBytes - 1, fp);
-    fclose(fp);
+    size_t n = 0;
+    while (n < (size_t)(kMaxBytes - 1)) {
+        ssize_t r = read(fd, buf + n, (size_t)(kMaxBytes - 1) - n);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (r == 0) break;
+        n += (size_t)r;
+    }
+    close(fd);
     if (n == 0) {
         free(buf);
         return NULL;

@@ -141,7 +141,7 @@ Measured on Apple M3 Pro (`macOS 27.2`, `swift test -c release`, commit `55cca6c
 <details>
 <summary>View exact TailRTC vs. libwebrtc benchmark numbers</summary>
 
-| Workload (Apple M3 Pro, Release) | TailRTC | Google libwebrtc | Delta |
+| Workload (Apple M3 Pro, Release) | TailRTC | Google libwebrtc M158 | Delta |
 | --- | ---: | ---: | ---: |
 | 1440p120 HEVC · Steady p99 (120.3 fps, 0 vs 20 drops) | **11.7 ms** | 87.3 ms | **-87%** |
 | 1440p120 HEVC · Full p99 (351/351 vs 341/361 decoded) | **33.4 ms** | 159.8 ms | **-79%** |
@@ -149,8 +149,8 @@ Measured on Apple M3 Pro (`macOS 27.2`, `swift test -c release`, commit `55cca6c
 | 1440p60 Step 20→4→15 Mbps · p95 (139 vs 2,930 drops) | **126 ms** | 1,723 ms | **-92%** |
 | 1440p60 H.264 Clean LAN (0 drops) | **60.0 fps** | 0.5 fps | **120×** |
 | 1440p60 · 3% Loss + 80 ms RTT (0 queue drops) | **39.6 fps** | 4.8 fps | **8.2×** |
-| 79.8 KiB DataChannel Ordered Delivery (SCTP) | **26.9 ms** | 30.3 ms | **-11%** |
-| Binary Footprint (signed `.dmg` vs `WebRTC.framework`) | **0.49 MB** | 12.1 MiB | **-96%** |
+| 79.8 KiB DataChannel Ordered Delivery (SCTP) | **24.9 ms** | 27.0 ms | **-8%** |
+| Binary Footprint (compressed signed `.dmg` vs uncompressed arm64 `WebRTC.framework`) | **0.49 MB** | 12.1 MiB | **-96%** |
 
 </details>
 

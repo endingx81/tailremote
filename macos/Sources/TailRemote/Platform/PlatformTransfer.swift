@@ -18,6 +18,8 @@ final class PlatformTransfer {
     nonisolated static let maxSegmentBytes = 255
     nonisolated static let maxTransferIdLength = 48
     private nonisolated static let clipboardFileTTL: TimeInterval = 24 * 60 * 60
+    private nonisolated static let concealedPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+    private nonisolated static let transientPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
     private var timer: Timer?
     var pasteboard: NSPasteboard = .general {
         didSet { lastChangeCount = pasteboard.changeCount }
@@ -58,8 +60,14 @@ final class PlatformTransfer {
         }
     }
 
+    private func isConcealedPasteboard(_ pb: NSPasteboard) -> Bool {
+        let types = pb.types ?? []
+        return types.contains(Self.concealedPasteboardType) || types.contains(Self.transientPasteboardType)
+    }
+
     func clipboardText() -> String {
-        guard let text = pasteboard.string(forType: .string),
+        guard !isConcealedPasteboard(pasteboard),
+              let text = pasteboard.string(forType: .string),
               text.utf8.count <= Self.maxClipboardTextBytes else { return "" }
         return text
     }
@@ -539,6 +547,9 @@ final class PlatformTransfer {
         lastChangeCount = current
 
         // Check for copied file URLs first (Finder ⌘C).
+        if isConcealedPasteboard(pb) {
+            return
+        }
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !urls.isEmpty {
             let maxClipboardExportFiles = 16

@@ -20,10 +20,8 @@ struct Active { std::string owner, hostIP, clientId; bool direct = false; std::s
 using SessionMap = tv::FlatMap<std::string, Active>;
 struct AuthFailures {
     tv::FlatMap<std::string, std::vector<std::chrono::steady_clock::time_point>> byPeer;
-    std::vector<std::chrono::steady_clock::time_point> global;
     void clear() {
         byPeer.clear();
-        global.clear();
     }
 };
 struct HostState {

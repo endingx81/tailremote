@@ -88,6 +88,7 @@ actor HostHTTPServer {
     private static let directCookieName = "tr_direct"
     private static let authWindowSeconds: TimeInterval = 60
     private static let authMaxFailures = 5
+    private static let authMaxTrackedPeers = 256
 
     private let listener: TailHTTPServer
     private let pacer: HTTPTransferPacer
@@ -96,7 +97,6 @@ actor HostHTTPServer {
     private var directConfig = DirectNetworkConfig()
     private var directGeneration: UInt64 = 0
     private var authFailures: [String: [Date]] = [:]
-    private var globalAuthFailures: [Date] = []
 
     private let webRoot: URL
     private let handler: Handler
@@ -428,16 +428,10 @@ actor HostHTTPServer {
         let now = Date()
         let recentPeer = (authFailures[peerIP] ?? []).filter { now.timeIntervalSince($0) < Self.authWindowSeconds }
         authFailures[peerIP] = recentPeer.isEmpty ? nil : recentPeer
-        globalAuthFailures = globalAuthFailures.filter { now.timeIntervalSince($0) < Self.authWindowSeconds }
 
-        var oldest: Date?
-        if recentPeer.count >= Self.authMaxFailures, let first = recentPeer.first {
-            oldest = first
+        guard recentPeer.count >= Self.authMaxFailures, let oldest = recentPeer.first else {
+            return nil
         }
-        if globalAuthFailures.count >= Self.authMaxFailures, let first = globalAuthFailures.first {
-            oldest = oldest.map { min($0, first) } ?? first
-        }
-        guard let oldest else { return nil }
         let remaining = Int(ceil(Self.authWindowSeconds - now.timeIntervalSince(oldest)))
         return max(1, min(Int(Self.authWindowSeconds), remaining))
     }
@@ -455,21 +449,27 @@ actor HostHTTPServer {
 
     private func recordAuthFailure(_ peerIP: String) {
         let now = Date()
+        if authFailures[peerIP] == nil && authFailures.count >= Self.authMaxTrackedPeers {
+            for (ip, stamps) in authFailures {
+                let kept = stamps.filter { now.timeIntervalSince($0) < Self.authWindowSeconds }
+                authFailures[ip] = kept.isEmpty ? nil : kept
+            }
+            if authFailures.count >= Self.authMaxTrackedPeers,
+               let oldestIP = authFailures.min(by: { ($0.value.last ?? .distantPast) < ($1.value.last ?? .distantPast) })?.key {
+                authFailures.removeValue(forKey: oldestIP)
+            }
+        }
         var recent = (authFailures[peerIP] ?? []).filter { now.timeIntervalSince($0) < Self.authWindowSeconds }
         recent.append(now)
         authFailures[peerIP] = recent
-        globalAuthFailures = globalAuthFailures.filter { now.timeIntervalSince($0) < Self.authWindowSeconds }
-        globalAuthFailures.append(now)
     }
 
     private func clearAuthFailures(_ peerIP: String) {
         authFailures[peerIP] = nil
-        globalAuthFailures.removeAll()
     }
 
     private func clearAllAuthFailures() {
         authFailures.removeAll()
-        globalAuthFailures.removeAll()
     }
 
     private func handleDirectAuth(_ request: HTTPRequest, peerIP: String) async -> HostResponse {

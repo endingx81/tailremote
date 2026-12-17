@@ -257,7 +257,7 @@ final class DirectShortTokenTests: XCTestCase {
         XCTAssertTrue((afterRotate.headers["set-cookie"] ?? "").contains("tr_direct=\(rotated)"))
     }
 
-    func testGlobalRateLimitAcrossDistinctClientIPs() async throws {
+    func testPerIPRateLimitIsolationAcrossDistinctClientIPs() async throws {
         guard let altIP = DirectNetwork.interfaces().first(where: { $0.address != "127.0.0.1" })?.address else {
             throw XCTSkip("No secondary IPv4 interface available to test distinct client IPs")
         }
@@ -265,30 +265,28 @@ final class DirectShortTokenTests: XCTestCase {
         let token = "C5N7P3"
         try await server.configureDirect(DirectNetworkConfig(enabled: true, port: directPort, token: token))
 
-        // 3 failures from 127.0.0.1 + 2 failures from altIP = 5 global failures (neither IP alone hit 5)
-        for _ in 0..<3 {
+        // 5 failures from 127.0.0.1 rate-limit 127.0.0.1 only.
+        for _ in 0..<5 {
             let r = try request("/T/WRONG1", host: "127.0.0.1", on: directPort)
             XCTAssertEqual(r.status, 302)
             XCTAssertNil(r.headers["set-cookie"])
         }
-        for _ in 0..<2 {
-            let r = try request("/T/WRONG2", host: altIP, on: directPort)
-            XCTAssertEqual(r.status, 302)
-            XCTAssertNil(r.headers["set-cookie"])
-        }
 
-        // 6th attempt from altIP (only 2 per-IP failures) must hit global 429 with Retry-After
-        let limited = try request("/T/\(token)", host: altIP, on: directPort)
-        XCTAssertEqual(limited.status, 429)
-        let retryAfter = Int(limited.headers["retry-after"] ?? "") ?? 0
+        let limitedSelf = try request("/T/\(token)", host: "127.0.0.1", on: directPort)
+        XCTAssertEqual(limitedSelf.status, 429)
+        let retryAfter = Int(limitedSelf.headers["retry-after"] ?? "") ?? 0
         XCTAssertTrue((1...60).contains(retryAfter))
 
-        // Disabling and re-enabling Direct Network clears global failure state
-        try await server.configureDirect(DirectNetworkConfig(enabled: false, port: directPort, token: token))
-        try await server.configureDirect(DirectNetworkConfig(enabled: true, port: directPort, token: token))
-        let ok = try request("/T/\(token)", host: altIP, on: directPort)
-        XCTAssertEqual(ok.status, 302)
-        XCTAssertTrue((ok.headers["set-cookie"] ?? "").contains("tr_direct=\(token)"))
+        // Offending IP is also blocked during cooldown even with the valid cookie.
+        let limitedSelfCookie = try request("/api/state", host: "127.0.0.1", headers: ["Cookie": "tr_direct=\(token)"], on: directPort)
+        XCTAssertEqual(limitedSelfCookie.status, 429)
+
+        // Distinct client IP with a valid cookie or fresh login is unaffected.
+        let okAltCookie = try request("/api/state", host: altIP, headers: ["Cookie": "tr_direct=\(token)"], on: directPort)
+        XCTAssertEqual(okAltCookie.status, 200)
+        let okAlt = try request("/T/\(token)", host: altIP, on: directPort)
+        XCTAssertEqual(okAlt.status, 302)
+        XCTAssertTrue((okAlt.headers["set-cookie"] ?? "").contains("tr_direct=\(token)"))
     }
 
     func testCookieGuessesTriggerRateLimitAndBlockEvenValidCookieDuringCooldown() async throws {
@@ -312,7 +310,7 @@ final class DirectShortTokenTests: XCTestCase {
         XCTAssertTrue((1...60).contains(retryFifth))
         XCTAssertTrue((fifth.headers["set-cookie"] ?? "").contains("Max-Age=0"))
 
-        // 6th request carrying the *correct* cookie is ALSO rejected with 429 during cooldown.
+        // 6th request from the same IP carrying the valid cookie is also rejected with 429 during cooldown.
         let validDuringCooldown = try request("/api/status", headers: ["Cookie": "tr_direct=\(token)"], on: directPort)
         XCTAssertEqual(validDuringCooldown.status, 429)
         let retrySixth = Int(validDuringCooldown.headers["retry-after"] ?? "") ?? 0
@@ -321,6 +319,29 @@ final class DirectShortTokenTests: XCTestCase {
         // Unauthenticated GET / with NO cookie still loads the login page normally.
         let loginPage = try request("/", on: directPort)
         XCTAssertEqual(loginPage.status, 200)
+    }
+
+    func testSettingsStoreEnforcesAndRepairsPrivatePermissions() throws {
+        let dir = root.appendingPathComponent("settings-acl", isDirectory: true)
+        let file = dir.appendingPathComponent("settings.json")
+        try SettingsStore.saveDirectNetwork(DirectNetworkConfig(enabled: true, port: 7444, token: "A3K9M7"), to: file)
+
+        var dst = stat()
+        var fst = stat()
+        XCTAssertEqual(Darwin.lstat(dir.path, &dst), 0)
+        XCTAssertEqual(dst.st_mode & 0o777, 0o700)
+        XCTAssertEqual(Darwin.lstat(file.path, &fst), 0)
+        XCTAssertEqual(fst.st_mode & 0o777, 0o600)
+
+        // Loosen permissions and verify load repairs both dir and file modes.
+        XCTAssertEqual(Darwin.chmod(dir.path, 0o755), 0)
+        XCTAssertEqual(Darwin.chmod(file.path, 0o644), 0)
+        let loaded = SettingsStore.loadDirectNetwork(from: file)
+        XCTAssertEqual(loaded.token, "A3K9M7")
+        XCTAssertEqual(Darwin.lstat(dir.path, &dst), 0)
+        XCTAssertEqual(dst.st_mode & 0o777, 0o700)
+        XCTAssertEqual(Darwin.lstat(file.path, &fst), 0)
+        XCTAssertEqual(fst.st_mode & 0o777, 0o600)
     }
 
     func testExcludedIPv4FiltersBenchmarkProxyRange() {

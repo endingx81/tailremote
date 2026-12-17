@@ -87,6 +87,26 @@ ScopedClipboardLock acquireClipboard(std::mutex& clipboardMutex, HWND owner = nu
     return {};
 }
 
+bool isConcealedClipboard() {
+    static const UINT kFmtExclude = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+    if (kFmtExclude != 0 && IsClipboardFormatAvailable(kFmtExclude)) {
+        return true;
+    }
+    static const UINT kFmtCanHistory = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+    if (kFmtCanHistory != 0 && IsClipboardFormatAvailable(kFmtCanHistory)) {
+        if (HANDLE h = GetClipboardData(kFmtCanHistory)) {
+            if (GlobalSize(h) >= sizeof(DWORD)) {
+                if (const auto* val = static_cast<const DWORD*>(GlobalLock(h))) {
+                    const DWORD allowed = *val;
+                    GlobalUnlock(h);
+                    if (allowed == 0) return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 ClipboardTextStatus readBoundedClipboardText(HANDLE h, std::string& out) {
     out.clear();
     if (!h) return ClipboardTextStatus::Empty;
@@ -304,6 +324,7 @@ void Transfer::syncSequence() {
 std::string Transfer::clipboardText() const {
     auto clip = acquireClipboard(clipboardMutex_);
     if (!clip) return {};
+    if (isConcealedClipboard()) return {};
     if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return {};
     std::string text;
     if (readBoundedClipboardText(GetClipboardData(CF_UNICODETEXT), text) != ClipboardTextStatus::Ok) {
@@ -592,6 +613,10 @@ std::optional<std::string> Transfer::pollClipboard() {
         const DWORD seq = GetClipboardSequenceNumber();
         if (seq == lastSeq_) return std::nullopt;
         lastSeq_ = seq;
+    }
+
+    if (isConcealedClipboard()) {
+        return std::nullopt;
     }
 
     if (IsClipboardFormatAvailable(CF_HDROP)) {

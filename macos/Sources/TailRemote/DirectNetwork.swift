@@ -394,7 +394,29 @@ enum SettingsStore {
         try writeDictionaryUnlocked(dict, to: url)
     }
 
+    private static func repairPrivatePermissions(for url: URL) {
+        let uid = geteuid()
+        let dir = url.deletingLastPathComponent()
+        if dir.standardizedFileURL != FileManager.default.temporaryDirectory.standardizedFileURL {
+            var dst = stat()
+            if Darwin.lstat(dir.path, &dst) == 0,
+               (dst.st_mode & S_IFMT) == S_IFDIR,
+               dst.st_uid == uid,
+               (dst.st_mode & 0o777) != 0o700 {
+                _ = Darwin.chmod(dir.path, 0o700)
+            }
+        }
+        var fst = stat()
+        if Darwin.lstat(url.path, &fst) == 0,
+           (fst.st_mode & S_IFMT) == S_IFREG,
+           fst.st_uid == uid,
+           (fst.st_mode & 0o777) != 0o600 {
+            _ = Darwin.chmod(url.path, 0o600)
+        }
+    }
+
     private static func readDictionaryUnlocked(from url: URL) -> [String: Any] {
+        repairPrivatePermissions(for: url)
         guard let data = try? Data(contentsOf: url),
               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return [:]
@@ -403,8 +425,61 @@ enum SettingsStore {
     }
 
     private static func writeDictionaryUnlocked(_ dict: [String: Any], to url: URL) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(
+            at: dir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        repairPrivatePermissions(for: url)
         let data = try JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: url, options: .atomic)
+        let tmpPath = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp").path
+        let fd = Darwin.open(tmpPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        var closed = false
+        defer {
+            if !closed { _ = Darwin.close(fd) }
+        }
+        guard Darwin.fchmod(fd, 0o600) == 0 else {
+            let err = errno
+            _ = Darwin.close(fd)
+            closed = true
+            _ = Darwin.unlink(tmpPath)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+        }
+        let writeErr: Int32 = data.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return 0 }
+            var written = 0
+            while written < rawBuf.count {
+                let n = Darwin.write(fd, base.advanced(by: written), rawBuf.count - written)
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    return errno
+                }
+                written += n
+            }
+            return 0
+        }
+        if writeErr != 0 || Darwin.fsync(fd) != 0 {
+            let err = writeErr != 0 ? writeErr : errno
+            _ = Darwin.close(fd)
+            closed = true
+            _ = Darwin.unlink(tmpPath)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+        }
+        let closeRc = Darwin.close(fd)
+        closed = true
+        if closeRc != 0 {
+            let err = errno
+            _ = Darwin.unlink(tmpPath)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+        }
+        if Darwin.rename(tmpPath, url.path) != 0 {
+            let err = errno
+            _ = Darwin.unlink(tmpPath)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+        }
     }
 }
