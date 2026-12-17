@@ -19,85 +19,152 @@ constexpr GUID kTextureLeaseKey = {
 
 } // namespace
 
-void Encoder::recordAsyncError(HRESULT hr, const char* op) {
+struct Encoder::AsyncEventCallback final : IMFAsyncCallback {
+    std::atomic<ULONG> refs{1};
+    std::weak_ptr<Encoder::AsyncState> state;
+
+    explicit AsyncEventCallback(std::weak_ptr<Encoder::AsyncState> st) : state(std::move(st)) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == __uuidof(IMFAsyncCallback)) {
+            *ppv = static_cast<IMFAsyncCallback*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return refs.fetch_add(1, std::memory_order_relaxed) + 1; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG n = refs.fetch_sub(1, std::memory_order_acq_rel) - 1;
+        if (n == 0) delete this;
+        return n;
+    }
+    HRESULT STDMETHODCALLTYPE GetParameters(DWORD* pdwFlags, DWORD* pdwQueue) override {
+        if (!pdwFlags || !pdwQueue) return E_POINTER;
+        *pdwFlags = 0;
+        *pdwQueue = MFASYNC_CALLBACK_QUEUE_MULTITHREADED;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(IMFAsyncResult* result) override {
+        if (auto st = state.lock()) {
+            Encoder::onAsyncEvent(st, this, result);
+        }
+        return S_OK;
+    }
+};
+
+void Encoder::recordAsyncError(AsyncState& st, HRESULT hr, const char* op) {
     std::string msg;
     requireHr(hr, op, &msg);
     {
-        std::lock_guard lk(stateMutex_);
-        if (!hasAsyncError_) {
-            hasAsyncError_ = true;
-            asyncErrorMsg_ = std::move(msg);
+        std::lock_guard lk(st.stateMutex);
+        if (!st.hasAsyncError) {
+            st.hasAsyncError = true;
+            st.asyncErrorMsg = std::move(msg);
         }
     }
-    stateCv_.notify_all();
+    st.stateCv.notify_all();
 }
 
-void Encoder::eventLoop() {
-    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
-    while (!stopping_.load(std::memory_order_acquire)) {
-        ComPtr<IMFMediaEvent> evt;
-        HRESULT hr = events_->GetEvent(0, &evt);
-        if (FAILED(hr)) {
-            if (!stopping_.load(std::memory_order_acquire) && hr != MF_E_SHUTDOWN) {
-                recordAsyncError(hr, "GetEvent");
-            }
-            break;
-        }
-        MediaEventType type = MEUnknown;
-        hr = evt->GetType(&type);
-        if (FAILED(hr)) {
-            if (!stopping_.load(std::memory_order_acquire)) recordAsyncError(hr, "GetEvent type");
-            break;
-        }
-        if (type == METransformNeedInput) {
+bool Encoder::startAsyncEvents(std::string* err) {
+    if (!st_ || !st_->events) {
+        if (err) *err = "Missing async event generator";
+        return false;
+    }
+    ComPtr<IMFAsyncCallback> cb;
+    cb.Attach(new AsyncEventCallback(st_));
+    if (!requireHr(st_->events->BeginGetEvent(cb.Get(), nullptr), "BeginGetEvent", err)) return false;
+    eventCallback_ = std::move(cb);
+    return true;
+}
+
+void Encoder::onAsyncEvent(const std::shared_ptr<AsyncState>& st, IMFAsyncCallback* self, IMFAsyncResult* result) {
+    {
+        std::lock_guard lk(st->stateMutex);
+        if (st->stopping.load(std::memory_order_acquire)) return;
+        ++st->activeInvokes;
+    }
+    struct InvokeGuard {
+        AsyncState& s;
+        ~InvokeGuard() {
             {
-                std::lock_guard lk(stateMutex_);
-                ++inputCredits_;
+                std::lock_guard lk(s.stateMutex);
+                --s.activeInvokes;
             }
-            stateCv_.notify_all();
-        } else if (type == METransformHaveOutput) {
-            if (!stopping_.load(std::memory_order_acquire)) {
-                std::string drainErr;
-                if (!drainOutput(&drainErr)) {
-                    {
-                        std::lock_guard lk(stateMutex_);
-                        if (!hasAsyncError_) {
-                            hasAsyncError_ = true;
-                            asyncErrorMsg_ = drainErr.empty() ? "ProcessOutput failed" : std::move(drainErr);
-                        }
+            s.stateCv.notify_all();
+        }
+    } guard{*st};
+
+    ComPtr<IMFMediaEvent> evt;
+    HRESULT hr = st->events->EndGetEvent(result, &evt);
+    if (FAILED(hr)) {
+        if (!st->stopping.load(std::memory_order_acquire) && hr != MF_E_SHUTDOWN) {
+            recordAsyncError(*st, hr, "EndGetEvent");
+        }
+        return;
+    }
+    MediaEventType type = MEUnknown;
+    hr = evt->GetType(&type);
+    if (FAILED(hr)) {
+        if (!st->stopping.load(std::memory_order_acquire)) recordAsyncError(*st, hr, "GetEvent type");
+        return;
+    }
+    if (type == METransformNeedInput) {
+        {
+            std::lock_guard lk(st->stateMutex);
+            ++st->inputCredits;
+        }
+        st->stateCv.notify_all();
+    } else if (type == METransformHaveOutput) {
+        if (!st->stopping.load(std::memory_order_acquire)) {
+            std::string drainErr;
+            if (!drainOutput(*st, &drainErr)) {
+                {
+                    std::lock_guard lk(st->stateMutex);
+                    if (!st->hasAsyncError) {
+                        st->hasAsyncError = true;
+                        st->asyncErrorMsg = drainErr.empty() ? "ProcessOutput failed" : std::move(drainErr);
                     }
-                    stateCv_.notify_all();
-                    break;
                 }
+                st->stateCv.notify_all();
+                return;
             }
-        } else if (type == METransformDrainComplete) {
-            {
-                std::lock_guard lk(stateMutex_);
-                drainComplete_ = true;
-            }
-            stateCv_.notify_all();
-        } else if (type == MEError) {
-            HRESULT errHr = E_FAIL;
-            evt->GetStatus(&errHr);
-            recordAsyncError(errHr, "Async MFT error event");
-            break;
+        }
+    } else if (type == METransformDrainComplete) {
+        {
+            std::lock_guard lk(st->stateMutex);
+            st->drainComplete = true;
+        }
+        st->stateCv.notify_all();
+    } else if (type == MEError) {
+        HRESULT errHr = E_FAIL;
+        evt->GetStatus(&errHr);
+        recordAsyncError(*st, errHr, "Async MFT error event");
+        return;
+    }
+
+    if (!st->stopping.load(std::memory_order_acquire)) {
+        hr = st->events->BeginGetEvent(self, nullptr);
+        if (FAILED(hr) && !st->stopping.load(std::memory_order_acquire) && hr != MF_E_SHUTDOWN) {
+            recordAsyncError(*st, hr, "BeginGetEvent");
         }
     }
-    if (SUCCEEDED(comHr)) CoUninitialize();
 }
 
 bool Encoder::waitPending(unsigned timeoutMs, std::string* err) {
     if (!async_) return true;
-    std::unique_lock lk(stateMutex_);
-    const bool done = stateCv_.wait_for(lk, std::chrono::milliseconds(timeoutMs), [&] {
-        return pendingOutputs_ == 0 || hasAsyncError_ || stopping_.load(std::memory_order_acquire);
+    std::unique_lock lk(st_->stateMutex);
+    const bool done = st_->stateCv.wait_for(lk, std::chrono::milliseconds(timeoutMs), [&] {
+        return st_->pendingOutputs == 0 || st_->hasAsyncError || st_->stopping.load(std::memory_order_acquire);
     });
-    if (hasAsyncError_) {
-        if (err) *err = asyncErrorMsg_;
+    if (st_->hasAsyncError) {
+        if (err) *err = st_->asyncErrorMsg;
         return false;
     }
     if (!done) {
+        st_->timedOut = true;
         if (err) *err = "Timed out waiting for pending encoder output";
         return false;
     }
@@ -105,106 +172,107 @@ bool Encoder::waitPending(unsigned timeoutMs, std::string* err) {
 }
 
 bool Encoder::drain(unsigned timeoutMs, std::string* err) {
-    if (!mft_) return true;
+    if (!st_->mft) return true;
     if (async_) {
         {
-            std::lock_guard lk(stateMutex_);
-            drainComplete_ = false;
+            std::lock_guard lk(st_->stateMutex);
+            st_->drainComplete = false;
         }
         {
-            std::lock_guard lk(mftMutex_);
-            mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
-            mft_->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
+            std::lock_guard lk(st_->mftMutex);
+            st_->mft->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+            st_->mft->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
         }
-        std::unique_lock lk(stateMutex_);
-        const bool done = stateCv_.wait_for(lk, std::chrono::milliseconds(timeoutMs), [&] {
-            return drainComplete_ || hasAsyncError_ || stopping_.load(std::memory_order_acquire);
+        std::unique_lock lk(st_->stateMutex);
+        const bool done = st_->stateCv.wait_for(lk, std::chrono::milliseconds(timeoutMs), [&] {
+            return st_->drainComplete || st_->hasAsyncError || st_->stopping.load(std::memory_order_acquire);
         });
-        if (hasAsyncError_) {
-            if (err) *err = asyncErrorMsg_;
+        if (st_->hasAsyncError) {
+            if (err) *err = st_->asyncErrorMsg;
             return false;
         }
-        if (!done && pendingOutputs_ > 0) {
+        if (!done && st_->pendingOutputs > 0) {
+            st_->timedOut = true;
             if (err) *err = "Timed out draining encoder";
             return false;
         }
         return true;
     }
     {
-        std::lock_guard lk(mftMutex_);
-        mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
-        mft_->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
+        std::lock_guard lk(st_->mftMutex);
+        st_->mft->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+        st_->mft->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
     }
     for (;;) {
         bool got = false;
-        if (!drainOutput(err, &got)) return false;
+        if (!drainOutput(*st_, err, &got)) return false;
         if (!got) break;
     }
     return true;
 }
 
-bool Encoder::drainOutput(std::string* err, bool* producedOut) {
+bool Encoder::drainOutput(AsyncState& st, std::string* err, bool* producedOut) {
     if (producedOut) *producedOut = false;
     ComPtr<IMFSample> sample;
     {
-        std::lock_guard lk(mftMutex_);
-        if (stopping_.load(std::memory_order_acquire) || !mft_) return true;
+        std::lock_guard lk(st.mftMutex);
+        if (st.stopping.load(std::memory_order_acquire) || !st.mft) return true;
         for (int attempt = 0; attempt < 2; ++attempt) {
             MFT_OUTPUT_DATA_BUFFER outBuf{};
-            outBuf.dwStreamID = outStreamId_;
-            if (!providesSamples_) {
-                if (!outSample_ || !outBuffer_ || outBufferCap_ < outBufferSize_) {
-                    outSample_.Reset();
-                    outBuffer_.Reset();
-                    outBufferCap_ = 0;
+            outBuf.dwStreamID = st.outStreamId;
+            if (!st.providesSamples) {
+                if (!st.outSample || !st.outBuffer || st.outBufferCap < st.outBufferSize) {
+                    st.outSample.Reset();
+                    st.outBuffer.Reset();
+                    st.outBufferCap = 0;
                     ComPtr<IMFSample> newSample;
                     if (!requireHr(MFCreateSample(&newSample), "Create output sample", err)) return false;
                     ComPtr<IMFMediaBuffer> newBuf;
-                    if (!requireHr(MFCreateMemoryBuffer(outBufferSize_, &newBuf), "Create output buffer", err)) return false;
+                    if (!requireHr(MFCreateMemoryBuffer(st.outBufferSize, &newBuf), "Create output buffer", err)) return false;
                     if (!requireHr(newSample->AddBuffer(newBuf.Get()), "Add output buffer", err)) return false;
-                    outSample_ = std::move(newSample);
-                    outBuffer_ = std::move(newBuf);
-                    outBufferCap_ = outBufferSize_;
+                    st.outSample = std::move(newSample);
+                    st.outBuffer = std::move(newBuf);
+                    st.outBufferCap = st.outBufferSize;
                 } else {
-                    outSample_->DeleteAllItems();
-                    outSample_->SetSampleFlags(0);
-                    outSample_->SetSampleTime(0);
-                    outSample_->SetSampleDuration(0);
+                    st.outSample->DeleteAllItems();
+                    st.outSample->SetSampleFlags(0);
+                    st.outSample->SetSampleTime(0);
+                    st.outSample->SetSampleDuration(0);
                     DWORD bufCount = 0;
-                    if (FAILED(outSample_->GetBufferCount(&bufCount)) || bufCount != 1) {
-                        outSample_->RemoveAllBuffers();
-                        if (!requireHr(outSample_->AddBuffer(outBuffer_.Get()), "Add output buffer", err)) return false;
+                    if (FAILED(st.outSample->GetBufferCount(&bufCount)) || bufCount != 1) {
+                        st.outSample->RemoveAllBuffers();
+                        if (!requireHr(st.outSample->AddBuffer(st.outBuffer.Get()), "Add output buffer", err)) return false;
                     }
-                    outBuffer_->SetCurrentLength(0);
+                    st.outBuffer->SetCurrentLength(0);
                 }
-                outBuf.pSample = outSample_.Get();
+                outBuf.pSample = st.outSample.Get();
             }
             DWORD status = 0;
-            HRESULT hr = mft_->ProcessOutput(0, 1, &outBuf, &status);
+            HRESULT hr = st.mft->ProcessOutput(0, 1, &outBuf, &status);
             if (outBuf.pEvents) outBuf.pEvents->Release();
             if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) return true;
             if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
                 ComPtr<IMFMediaType> newType;
-                if (SUCCEEDED(mft_->GetOutputAvailableType(outStreamId_, 0, &newType))) {
-                    mft_->SetOutputType(outStreamId_, newType.Get(), 0);
+                if (SUCCEEDED(st.mft->GetOutputAvailableType(st.outStreamId, 0, &newType))) {
+                    st.mft->SetOutputType(st.outStreamId, newType.Get(), 0);
                     MFT_OUTPUT_STREAM_INFO info{};
-                    if (SUCCEEDED(mft_->GetOutputStreamInfo(outStreamId_, &info))) {
-                        providesSamples_ = (info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
-                        outBufferSize_ = std::max<DWORD>(info.cbSize, 1024 * 1024);
-                        if (providesSamples_) {
-                            outBuffer_.Reset();
-                            outSample_.Reset();
-                            outBufferCap_ = 0;
+                    if (SUCCEEDED(st.mft->GetOutputStreamInfo(st.outStreamId, &info))) {
+                        st.providesSamples = (info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
+                        st.outBufferSize = std::max<DWORD>(info.cbSize, 1024 * 1024);
+                        if (st.providesSamples) {
+                            st.outBuffer.Reset();
+                            st.outSample.Reset();
+                            st.outBufferCap = 0;
                         }
                     }
                 }
                 continue;
             }
             if (!requireHr(hr, "ProcessOutput", err)) return false;
-            if (providesSamples_) {
+            if (st.providesSamples) {
                 sample.Attach(outBuf.pSample);
             } else {
-                sample = outSample_;
+                sample = st.outSample;
             }
             break;
         }
@@ -216,9 +284,9 @@ bool Encoder::drainOutput(std::string* err, bool* producedOut) {
     int64_t outPts = sampleTime * 9 / 1000;
     double encodeSeconds = 0.0;
     {
-        std::lock_guard lk(stateMutex_);
+        std::lock_guard lk(st.stateMutex);
         const auto now = std::chrono::steady_clock::now();
-        for (auto& e : ptsRing_) {
+        for (auto& e : st.ptsRing) {
             if (e.valid && e.mfTime == sampleTime) {
                 outPts = e.pts;
                 encodeSeconds = std::chrono::duration<double>(now - e.submitTime).count();
@@ -237,17 +305,17 @@ bool Encoder::drainOutput(std::string* err, bool* producedOut) {
     sample->GetUINT32(MFSampleExtension_CleanPoint, &cleanPoint);
     if (producedOut) *producedOut = true;
     {
-        std::lock_guard lk(callbackMutex_);
-        if (!stopping_.load(std::memory_order_acquire) && packetCallback_) {
-            packetCallback_(EncodedPacket{ptr, curLen, outPts, cleanPoint != 0, encodeSeconds});
+        std::lock_guard lk(st.callbackMutex);
+        if (!st.stopping.load(std::memory_order_acquire) && st.packetCallback) {
+            st.packetCallback(EncodedPacket{ptr, curLen, outPts, cleanPoint != 0, encodeSeconds});
         }
     }
     contig->Unlock();
     {
-        std::lock_guard lk(stateMutex_);
-        if (pendingOutputs_ > 0) --pendingOutputs_;
+        std::lock_guard lk(st.stateMutex);
+        if (st.pendingOutputs > 0) --st.pendingOutputs;
     }
-    stateCv_.notify_all();
+    st.stateCv.notify_all();
     return true;
 }
 
@@ -455,47 +523,48 @@ bool Encoder::submitSample(IMFSample* sample, int64_t pts, bool key,
 
     if (async_) {
         {
-            std::unique_lock lk(stateMutex_);
-            const bool ready = stateCv_.wait_for(lk, std::chrono::seconds(2), [&] {
-                return inputCredits_ > 0 || hasAsyncError_ || stopping_.load(std::memory_order_acquire);
+            std::unique_lock lk(st_->stateMutex);
+            const bool ready = st_->stateCv.wait_for(lk, std::chrono::milliseconds(inputTimeoutMs_), [&] {
+                return st_->inputCredits > 0 || st_->hasAsyncError || st_->stopping.load(std::memory_order_acquire);
             });
-            if (hasAsyncError_) {
-                if (err) *err = asyncErrorMsg_;
+            if (st_->hasAsyncError) {
+                if (err) *err = st_->asyncErrorMsg;
                 return false;
             }
-            if (stopping_.load(std::memory_order_acquire)) {
+            if (st_->stopping.load(std::memory_order_acquire)) {
                 if (err) *err = "Encoder stopping";
                 return false;
             }
-            if (!ready || inputCredits_ <= 0) {
+            if (!ready || st_->inputCredits <= 0) {
+                st_->timedOut = true;
                 if (err) *err = "Timed out waiting for async encoder input";
                 return false;
             }
-            --inputCredits_;
-            ptsRing_[ptsWrite_++ & 63u] = {mfTime, pts, std::chrono::steady_clock::now(), true};
+            --st_->inputCredits;
+            st_->ptsRing[st_->ptsWrite++ & 63u] = {mfTime, pts, std::chrono::steady_clock::now(), true};
         }
-        std::lock_guard mlk(mftMutex_);
+        std::lock_guard mlk(st_->mftMutex);
         applyEffectiveBitrateLocked();
         if (key) setCodecU32(codecApi_.Get(), CODECAPI_AVEncVideoForceKeyFrame, 1);
-        if (!requireHr(mft_->ProcessInput(inStreamId_, sample, 0), "ProcessInput (async)", err)) return false;
-        std::lock_guard slk(stateMutex_);
-        ++pendingOutputs_;
+        if (!requireHr(st_->mft->ProcessInput(inStreamId_, sample, 0), "ProcessInput (async)", err)) return false;
+        std::lock_guard slk(st_->stateMutex);
+        ++st_->pendingOutputs;
         return true;
     }
 
     {
-        std::lock_guard slk(stateMutex_);
-        ptsRing_[ptsWrite_++ & 63u] = {mfTime, pts, std::chrono::steady_clock::now(), true};
+        std::lock_guard slk(st_->stateMutex);
+        st_->ptsRing[st_->ptsWrite++ & 63u] = {mfTime, pts, std::chrono::steady_clock::now(), true};
     }
     {
-        std::lock_guard mlk(mftMutex_);
+        std::lock_guard mlk(st_->mftMutex);
         applyEffectiveBitrateLocked();
         if (key) setCodecU32(codecApi_.Get(), CODECAPI_AVEncVideoForceKeyFrame, 1);
-        if (!requireHr(mft_->ProcessInput(inStreamId_, sample, 0), "ProcessInput (sync)", err)) return false;
+        if (!requireHr(st_->mft->ProcessInput(inStreamId_, sample, 0), "ProcessInput (sync)", err)) return false;
     }
     for (;;) {
         bool got = false;
-        if (!drainOutput(err, &got)) return false;
+        if (!drainOutput(*st_, err, &got)) return false;
         if (!got) break;
     }
     return true;

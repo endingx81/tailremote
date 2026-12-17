@@ -9,13 +9,14 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 struct IMFTransform;
 struct IMFSample;
 struct IMFMediaBuffer;
 struct IMFMediaEventGenerator;
+struct IMFAsyncCallback;
+struct IMFAsyncResult;
 struct IMFShutdown;
 struct IMFDXGIDeviceManager;
 struct ICodecAPI;
@@ -52,32 +53,69 @@ public:
     const std::string& friendlyName() const { return friendlyName_; }
 
 private:
+    friend struct EncoderTestAccess;
+    struct AsyncEventCallback;
+    struct PtsEntry {
+        int64_t mfTime = 0;
+        int64_t pts = 0;
+        std::chrono::steady_clock::time_point submitTime{};
+        bool valid = false;
+    };
+    struct AsyncState {
+        ComPtr<IMFTransform> mft;
+        ComPtr<IMFMediaEventGenerator> events;
+        ComPtr<IMFShutdown> shutdown;
+        ComPtr<IMFDXGIDeviceManager> dxgiManager;
+        ComPtr<IMFSample> outSample;
+        ComPtr<IMFMediaBuffer> outBuffer;
+        DWORD outBufferCap = 0;
+        DWORD outStreamId = 0;
+        DWORD outBufferSize = 0;
+        bool providesSamples = false;
+
+        std::timed_mutex mftMutex;
+        std::mutex stateMutex;
+        std::condition_variable stateCv;
+        std::mutex callbackMutex;
+        Packet packetCallback;
+        std::atomic_bool stopping{false};
+        int activeInvokes = 0;
+        int inputCredits = 0;
+        int pendingOutputs = 0;
+        bool drainComplete = false;
+        bool hasAsyncError = false;
+        bool timedOut = false;
+        bool mftShutDown = false;
+        std::string asyncErrorMsg;
+        PtsEntry ptsRing[64]{};
+        size_t ptsWrite = 0;
+
+        ~AsyncState();
+        void shutdownMftLocked(bool sentEndOfStream);
+    };
+
     static bool requireHr(HRESULT hr, const char* op, std::string* err);
     static void setCodecU32(ICodecAPI* api, const GUID& prop, UINT32 val);
     static bool createDxgiSurfaceBuffer(ID3D11Texture2D* tex, ComPtr<IMFMediaBuffer>& buffer, std::string* err);
+    static bool drainOutput(AsyncState& st, std::string* err, bool* producedOut = nullptr);
+    static void recordAsyncError(AsyncState& st, HRESULT hr, const char* op);
+    static void onAsyncEvent(const std::shared_ptr<AsyncState>& st, IMFAsyncCallback* self, IMFAsyncResult* result);
+    bool startAsyncEvents(std::string* err);
     bool createPoolTexture(ComPtr<ID3D11Texture2D>& out, std::string* err);
     bool acquirePoolTexture(IMFSample* sample, ComPtr<ID3D11Texture2D>& out, std::string* err);
     bool uploadNv12ToTexture(ID3D11Texture2D* dstTex, const uint8_t* srcData, UINT srcRowPitch, std::string* err);
     bool submitSample(IMFSample* sample, int64_t pts, bool key,
                       std::string* err, bool isStaticSettle);
-    bool drainOutput(std::string* err, bool* producedOut = nullptr);
-    void eventLoop();
-    void recordAsyncError(HRESULT hr, const char* op);
     void applyBitrate(int bitrate);
 
-    ComPtr<IMFTransform> mft_;
-    ComPtr<IMFMediaEventGenerator> events_;
-    ComPtr<IMFShutdown> shutdown_;
-    ComPtr<IMFDXGIDeviceManager> dxgiManager_;
+    std::shared_ptr<AsyncState> st_;
+    ComPtr<IMFAsyncCallback> eventCallback_;
     ComPtr<ICodecAPI> codecApi_;
     ComPtr<ID3D11Device> encodeDevice_;
     ComPtr<ID3D11DeviceContext> context_;
     ComPtr<ID3D11DeviceContext> captureContext_;
     ComPtr<ID3D11Texture2D> staging_;
     ComPtr<ID3D11Texture2D> uploadStaging_;
-    ComPtr<IMFSample> outSample_;
-    ComPtr<IMFMediaBuffer> outBuffer_;
-    DWORD outBufferCap_ = 0;
     struct PoolToken final : IUnknown {
         std::atomic<ULONG> refs{1};
         bool inUse() const { return refs.load(std::memory_order_acquire) > 1; }
@@ -104,21 +142,12 @@ private:
     };
     std::vector<PoolSlot> pool_;
     size_t poolIndex_ = 0;
-    struct PtsEntry {
-        int64_t mfTime = 0;
-        int64_t pts = 0;
-        std::chrono::steady_clock::time_point submitTime{};
-        bool valid = false;
-    };
-    PtsEntry ptsRing_[64]{};
-    size_t ptsWrite_ = 0;
     std::string friendlyName_;
     DWORD inStreamId_ = 0;
-    DWORD outStreamId_ = 0;
-    DWORD outBufferSize_ = 0;
     int width_ = 0;
     int height_ = 0;
     int fps_ = 60;
+    unsigned inputTimeoutMs_ = 2000;
     int targetBitrate_ = 0;
     int appliedBitrate_ = 0;
     int64_t lastPts_ = 0;
@@ -129,20 +158,6 @@ private:
     bool hdr_ = false;
     bool vbrRateControl_ = false;
     bool nvencVbr_ = false;
-    bool providesSamples_ = false;
-
-    std::mutex mftMutex_;
-    std::mutex stateMutex_;
-    std::condition_variable stateCv_;
-    std::mutex callbackMutex_;
-    Packet packetCallback_;
-    std::thread eventThread_;
-    std::atomic_bool stopping_{false};
-    int inputCredits_ = 0;
-    int pendingOutputs_ = 0;
-    bool drainComplete_ = false;
-    bool hasAsyncError_ = false;
-    std::string asyncErrorMsg_;
 };
 
 std::vector<std::string> encoders(UINT vendor, VideoCodec codec = VideoCodec::H264);
