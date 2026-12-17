@@ -200,8 +200,24 @@ final class MediaEngine {
         }
     }
 
+    enum SessionAccess {
+        case notFound
+        case allowed
+        case forbidden
+    }
+
+    func sessionAccess(sessionID: String, callerIP: String?, direct: Bool) -> SessionAccess {
+        guard let session = sessions[sessionID] else { return .notFound }
+        guard session.direct == direct, let callerIP else { return .forbidden }
+        if session.ownerClientIP == callerIP { return .allowed }
+        if session.viewer?.TailscaleIPs?.contains(where: { $0.lowercased() == callerIP }) == true {
+            return .allowed
+        }
+        return .forbidden
+    }
+
     func answer(sdp: String, displayID: CGDirectDisplayID, fps: Int, maxBitrateMbps: Int? = nil, showCursor: Bool = false, codec: String?,
-                preferredCodec: String? = nil, hevcLevel: Int? = nil, maxCaptureSize: (width: Int, height: Int)? = nil, audio: Bool, hostIPs: [String], viewer: TSAccess.Node?, direct: Bool = false, switchDirection: Bool, clientID: String? = nil, trace: Bool = false) async throws -> (sessionID: String, sdp: String) {
+                preferredCodec: String? = nil, hevcLevel: Int? = nil, maxCaptureSize: (width: Int, height: Int)? = nil, audio: Bool, hostIPs: [String], viewer: TSAccess.Node?, direct: Bool = false, ownerClientIP: String? = nil, switchDirection: Bool, clientID: String? = nil, trace: Bool = false) async throws -> (sessionID: String, sdp: String) {
         let id = UUID().uuidString
         let transport = try backend.makeSession()
         let capture = MediaCapture(transport: transport)
@@ -216,6 +232,7 @@ final class MediaEngine {
             displayID: displayID,
             viewer: viewer,
             direct: direct,
+            ownerClientIP: ownerClientIP,
             clientID: clientID
         )
         session.didFinish = { [weak self] in Task { @MainActor in self?.close(sessionID: id) } }
@@ -385,6 +402,7 @@ private final class ActiveSession {
     private(set) var displayID: CGDirectDisplayID
     let viewer: TSAccess.Node?
     let direct: Bool
+    let ownerClientIP: String?
     let clientID: String?
     private let controls: PlatformInputSession
 
@@ -401,12 +419,13 @@ private final class ActiveSession {
     private var cursorTask: Task<Void, Never>?
     private var lastCursorShape: String = "default"
 
-    init(transport: TailRTCSession, capture: MediaCapture, displayID: CGDirectDisplayID, viewer: TSAccess.Node?, direct: Bool, clientID: String? = nil) {
+    init(transport: TailRTCSession, capture: MediaCapture, displayID: CGDirectDisplayID, viewer: TSAccess.Node?, direct: Bool, ownerClientIP: String? = nil, clientID: String? = nil) {
         self.transport = transport
         self.capture = capture
         self.displayID = displayID
         self.viewer = viewer
         self.direct = direct
+        self.ownerClientIP = ownerClientIP
         self.clientID = clientID
         self.controls = PlatformInputSession(display: displayID)
     }

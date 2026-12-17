@@ -225,6 +225,32 @@ final class HostController {
         return req.clientIP.map { access?.addresses.contains($0) == true } == true
     }
 
+    private static func normalizeClientIP(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.hasPrefix("["), value.hasSuffix("]") {
+            value = String(value.dropFirst().dropLast())
+        }
+        guard !value.isEmpty else { return nil }
+        let lowered = value.lowercased()
+        if lowered.hasPrefix("::ffff:") {
+            let tail = String(lowered.dropFirst(7))
+            let parts = tail.split(separator: ".")
+            if parts.count == 4, parts.allSatisfy({ Int($0).map({ (0...255).contains($0) }) ?? false }) {
+                return tail
+            }
+        }
+        return lowered
+    }
+
+    private func authorizeSessionAccess(_ req: HostRequest, sessionID: String) throws {
+        if req.local { return }
+        let callerIP = Self.normalizeClientIP(req.clientIP)
+        if media.sessionAccess(sessionID: sessionID, callerIP: callerIP, direct: req.direct) == .forbidden {
+            throw PlatformError("Session access denied.", status: 403)
+        }
+    }
+
     @inline(never)
     private func handleSyncRoute(_ req: HostRequest) throws -> Any? {
         switch (req.method, req.path) {
@@ -250,7 +276,9 @@ final class HostController {
             }
             return ["update": AppUpdater.shared.remoteStatusPayload()]
         case ("DELETE", let p) where p.hasPrefix("/api/sessions/"):
-            media.close(sessionID: String(p.dropFirst("/api/sessions/".count)))
+            let sessionID = String(p.dropFirst("/api/sessions/".count))
+            try authorizeSessionAccess(req, sessionID: sessionID)
+            media.close(sessionID: sessionID)
             return [:] as [String: String]
         case ("GET", "/api/clipboard"):
             return ["text": transfer.clipboardText()]
@@ -439,6 +467,7 @@ final class HostController {
                 codec: parsed.codec, preferredCodec: parsed.preferredCodec, hevcLevel: parsed.hevcLevel,
                 maxCaptureSize: parsed.maxCaptureSize, audio: parsed.audio,
                 hostIPs: hostIPs, viewer: viewer, direct: req.direct,
+                ownerClientIP: Self.normalizeClientIP(req.clientIP),
                 switchDirection: parsed.switchDirection, clientID: parsed.clientID, trace: parsed.trace
             )
             return ["sessionID": result.sessionID, "sdp": result.sdp]
@@ -454,6 +483,10 @@ final class HostController {
         guard parts.count == 4 else { throw PlatformError("Unknown endpoint.", status: 404) }
         let sessionID = String(parts[2])
         let action = parts[3]
+        guard action == "audio" || action == "stream" || action == "display" else {
+            throw PlatformError("Unknown endpoint.", status: 404)
+        }
+        try authorizeSessionAccess(req, sessionID: sessionID)
         let body = try JSONObject.decode(req.body)
         if action == "audio" {
             guard let sdp = body["sdp"] as? String else {
@@ -671,7 +704,12 @@ final class HostController {
                 response = try await handleSessionPost(req)
             case ("GET", let p) where p.hasPrefix("/api/sessions/") && p.hasSuffix("/stats"):
                 let path = p.split(separator: "/")
-                guard path.count == 4, let stats = await media.stats(sessionID: String(path[2])) else {
+                guard path.count == 4 else {
+                    throw PlatformError("Session closed.", status: 404)
+                }
+                let sessionID = String(path[2])
+                try authorizeSessionAccess(req, sessionID: sessionID)
+                guard let stats = await media.stats(sessionID: sessionID) else {
                     throw PlatformError("Session closed.", status: 404)
                 }
                 response = stats
