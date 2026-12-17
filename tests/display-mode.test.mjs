@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { viewerScreenSize, viewerMatchTarget } from '../web/display-mode.js';
+import { normalizeMacVirtualTarget, viewerScreenSize, viewerMatchTarget } from '../web/display-mode.js';
 
 function withViewerEnv(env, fn) {
   const prev = {
@@ -396,4 +396,43 @@ test('touch standalone PWA uses visible stage while desktop PWA and browser tabs
       assert.deepEqual(viewerScreenSize(), { width: 1180, height: 820 });
     },
   );
+});
+
+test('macOS virtual match target normalizes narrow phone viewports to 640x600 floor', () => {
+  withViewerEnv(
+    {
+      screen: { width: 390, height: 844, orientation: { type: 'portrait-primary', angle: 0 } },
+      dpr: 3,
+      pointerCoarse: true,
+    },
+    () => {
+      assert.deepEqual(viewerMatchTarget('macos'), { width: 390, height: 844, hiDPI: true });
+      assert.deepEqual(viewerMatchTarget('macos', { virtual: true }), { width: 640, height: 1386, hiDPI: true });
+      assert.deepEqual(viewerMatchTarget('macos', { hiDPI: false, virtual: true }), { width: 640, height: 1386, hiDPI: false });
+      assert.deepEqual(viewerMatchTarget('windows', { virtual: true }), { width: 1170, height: 2532, hiDPI: false });
+    },
+  );
+
+  withViewerEnv(
+    {
+      screen: { width: 390, height: 844, orientation: { type: 'landscape-primary', angle: 90 } },
+      dpr: 3,
+      pointerCoarse: true,
+    },
+    () => {
+      assert.deepEqual(viewerMatchTarget('macos'), { width: 844, height: 390, hiDPI: true });
+      assert.deepEqual(viewerMatchTarget('macos', { virtual: true }), { width: 1298, height: 600, hiDPI: true });
+    },
+  );
+
+  assert.deepEqual(normalizeMacVirtualTarget({ width: 820, height: 1180, hiDPI: true }), {
+    width: 820,
+    height: 1180,
+    hiDPI: true,
+  });
+  assert.deepEqual(normalizeMacVirtualTarget({ width: 0, height: 0, hiDPI: true }), {
+    width: 0,
+    height: 0,
+    hiDPI: true,
+  });
 });

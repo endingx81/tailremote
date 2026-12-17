@@ -552,7 +552,7 @@ function startViewer() {
     button.disabled = true;
     const generation = beginSelection();
     try {
-      const created = await api('/api/displays', 'POST', viewerMatchTarget(host?.platform));
+      const created = await api('/api/displays', 'POST', viewerMatchTarget(host?.platform, { virtual: true }));
       await selectDisplay(created, true, generation);
     } catch (error) {
       if (!isSelectionCurrent(generation)) return;
@@ -606,7 +606,6 @@ function startViewer() {
     toolbar,
     zoom,
     touchViewer,
-    phoneViewer,
     input,
     getHost,
     setHost: (next) => {
