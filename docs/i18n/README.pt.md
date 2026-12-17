@@ -8,7 +8,7 @@
 
 **O acesso remoto mais rápido. Host nativo de 0,5 MB (macOS · Windows · Omarchy) via Tailscale e LAN.**
 
-**[Apps nativos para iPad, iPhone, Android e Steam · TestFlight e lista de espera →](https://tailremote.com/pt/apps)**
+**[Apps nativos para iPad, Android e Steam · Entrar no TestFlight →](https://tailremote.com/pt/apps)**
 
 **[Site](https://tailremote.com/pt)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/pt/docs)** &nbsp;·&nbsp; **[1º Benchmark](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Benchmark Mac](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[Apoiar](https://buymeacoffee.com/lewisorton)**
 

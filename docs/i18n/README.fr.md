@@ -8,7 +8,7 @@
 
 **Le bureau à distance le plus rapide. Hôte natif de 0,5 Mo (macOS · Windows · Omarchy) via Tailscale et LAN.**
 
-**[Apps natives iPad, iPhone, Android & Steam · TestFlight et liste d'attente →](https://tailremote.com/fr/apps)**
+**[Apps natives iPad, Android & Steam · Rejoindre TestFlight →](https://tailremote.com/fr/apps)**
 
 **[Site web](https://tailremote.com/fr)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/fr/docs)** &nbsp;·&nbsp; **[N°1 Benchmark](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Benchmark Mac](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[Soutenir](https://buymeacoffee.com/lewisorton)**
 
