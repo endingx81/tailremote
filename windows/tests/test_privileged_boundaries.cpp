@@ -2,6 +2,7 @@
 #include "ProtectedFs.h"
 #include "VirtualDisplay.h"
 #include "updater/Updater.h"
+#include "../installer/InstallerInternal.h"
 #include <cstdio>
 #include <string>
 
@@ -163,6 +164,86 @@ int main() {
         CHECK(fs::copyFileNoReparse(target, copied));
         CHECK(fs::isRegularFile(copied));
         CHECK(!fs::copyFileNoReparse(target, copied));
+
+        CHECK(fs::removeAll(stage));
+    }
+
+    // 5. Uninstaller deferred PowerShell cleanup isolation
+    {
+        const std::wstring stage = fs::createProtectedStagingDir(L"TailRemoteUninstallTest", false);
+        CHECK(!stage.empty());
+
+        const std::wstring specialDirName =
+            L"tr'a\u2018b\u2019c\u201Ad\u201Be$(Set-Content injected.txt 1)`f;g";
+        const std::wstring targetDir = fs::join(stage, specialDirName);
+        CHECK(CreateDirectoryW(targetDir.c_str(), nullptr) != 0);
+
+        const std::wstring hostExe = fs::join(targetDir, L"TailRemote.exe");
+        const std::wstring legacyExe = fs::join(targetDir, L"Uninstall.exe");
+        const std::wstring markerFile = fs::join(stage, L"injected.txt");
+        const char dummy[] = "x";
+        CHECK(fs::writeFileAtomicExclusive(hostExe, L"host", dummy, 1));
+        CHECK(fs::writeFileAtomicExclusive(legacyExe, L"legacy", dummy, 1));
+        CHECK(fs::isRegularFile(hostExe));
+        CHECK(fs::isRegularFile(legacyExe));
+
+        wchar_t sysDir[MAX_PATH]{};
+        CHECK(GetSystemDirectoryW(sysDir, ARRAYSIZE(sysDir)) > 0);
+        const std::wstring psExe =
+            fs::join(fs::join(fs::join(sysDir, L"WindowsPowerShell"), L"v1.0"), L"powershell.exe");
+
+        const wchar_t fakeParentEnv[] =
+            L"PATH=C:\\Windows\0TR_UNINSTALL_DIR=C:\\stale\0TR_UNINSTALL_HOST=C:\\stale.exe\0";
+        auto unitCleanup = installer::buildDeferredUninstallCleanup(
+            psExe, 4242, hostExe, legacyExe, targetDir, fakeParentEnv, 0);
+        CHECK(unitCleanup.commandLine.find(specialDirName) == std::wstring::npos);
+        CHECK(unitCleanup.commandLine.find(L"Set-Content") == std::wstring::npos);
+        CHECK(unitCleanup.commandLine.find(L'\u2018') == std::wstring::npos);
+        CHECK(unitCleanup.commandLine.find(L'\u2019') == std::wstring::npos);
+        CHECK(unitCleanup.commandLine.find(L'\u201A') == std::wstring::npos);
+        CHECK(unitCleanup.commandLine.find(L'\u201B') == std::wstring::npos);
+        CHECK(unitCleanup.commandLine.find(L"$env:TR_UNINSTALL_HOST") != std::wstring::npos);
+        CHECK(unitCleanup.commandLine.find(L"$env:TR_UNINSTALL_LEGACY") != std::wstring::npos);
+        CHECK(unitCleanup.commandLine.find(L"$env:TR_UNINSTALL_DIR") != std::wstring::npos);
+        CHECK(unitCleanup.environmentBlock.size() >= 2);
+        CHECK(unitCleanup.environmentBlock[unitCleanup.environmentBlock.size() - 1] == L'\0');
+        CHECK(unitCleanup.environmentBlock[unitCleanup.environmentBlock.size() - 2] == L'\0');
+
+        bool foundHost = false, foundLegacy = false, foundDir = false, foundStale = false;
+        for (const wchar_t* p = unitCleanup.environmentBlock.data(); *p != L'\0'; p += wcslen(p) + 1) {
+            std::wstring entry(p);
+            if (entry == L"TR_UNINSTALL_HOST=" + hostExe) foundHost = true;
+            if (entry == L"TR_UNINSTALL_LEGACY=" + legacyExe) foundLegacy = true;
+            if (entry == L"TR_UNINSTALL_DIR=" + targetDir) foundDir = true;
+            if (entry.find(L"C:\\stale") != std::wstring::npos) foundStale = true;
+        }
+        CHECK(foundHost);
+        CHECK(foundLegacy);
+        CHECK(foundDir);
+        CHECK(!foundStale);
+
+        wchar_t* parentEnv = GetEnvironmentStringsW();
+        auto liveCleanup = installer::buildDeferredUninstallCleanup(
+            psExe, 0, hostExe, legacyExe, targetDir, parentEnv, 0);
+        if (parentEnv) FreeEnvironmentStringsW(parentEnv);
+
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        CHECK(CreateProcessW(psExe.c_str(), liveCleanup.commandLine.data(), nullptr, nullptr, FALSE,
+                             CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                             liveCleanup.environmentBlock.data(), stage.c_str(), &si, &pi) != 0);
+        DWORD waitRc = WaitForSingleObject(pi.hProcess, 15000);
+        DWORD exitCode = 1;
+        GetExitCodeProcess(pi.hProcess, &exitCode);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        CHECK(waitRc == WAIT_OBJECT_0);
+        CHECK(exitCode == 0);
+        CHECK(!fs::exists(hostExe));
+        CHECK(!fs::exists(legacyExe));
+        CHECK(!fs::exists(targetDir));
+        CHECK(!fs::exists(markerFile));
 
         CHECK(fs::removeAll(stage));
     }
