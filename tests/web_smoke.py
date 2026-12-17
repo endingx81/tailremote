@@ -617,6 +617,68 @@ def main() -> int:
             )
             race_hooks.pop("mode_reconnect_required", None)
 
+            kb_check = cdp.evaluate(
+                """(() => {
+                  const lockCalls = [];
+                  let unlockCalls = 0;
+                  let fsEl = null;
+                  const origFsDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'fullscreenElement');
+                  const origKbDesc = Object.getOwnPropertyDescriptor(Navigator.prototype, 'keyboard');
+                  try {
+                    Object.defineProperty(document, 'fullscreenElement', {
+                      configurable: true,
+                      get: () => fsEl,
+                    });
+                    Object.defineProperty(navigator, 'keyboard', {
+                      configurable: true,
+                      value: {
+                        lock(...args) {
+                          lockCalls.push(args);
+                          return Promise.reject(new DOMException('simulated', 'AbortError'));
+                        },
+                        unlock() {
+                          unlockCalls += 1;
+                        },
+                      },
+                    });
+                    fsEl = document.getElementById('viewer');
+                    document.dispatchEvent(new Event('fullscreenchange'));
+                    const stage = document.getElementById('stage');
+                    stage.focus();
+                    const altDown = new KeyboardEvent('keydown', { code: 'AltLeft', key: 'Alt', altKey: true, cancelable: true, bubbles: true });
+                    const tabDown = new KeyboardEvent('keydown', { code: 'Tab', key: 'Tab', altKey: true, cancelable: true, bubbles: true });
+                    const tabUp = new KeyboardEvent('keyup', { code: 'Tab', key: 'Tab', altKey: true, cancelable: true, bubbles: true });
+                    const altUp = new KeyboardEvent('keyup', { code: 'AltLeft', key: 'Alt', altKey: false, cancelable: true, bubbles: true });
+                    stage.dispatchEvent(altDown);
+                    stage.dispatchEvent(tabDown);
+                    stage.dispatchEvent(tabUp);
+                    stage.dispatchEvent(altUp);
+                    fsEl = null;
+                    document.dispatchEvent(new Event('fullscreenchange'));
+
+                    Object.defineProperty(navigator, 'keyboard', { configurable: true, value: undefined });
+                    fsEl = document.getElementById('viewer');
+                    document.dispatchEvent(new Event('fullscreenchange'));
+                    fsEl = null;
+                    document.dispatchEvent(new Event('fullscreenchange'));
+
+                    return {
+                      lockCalls,
+                      unlockCalls,
+                      tabPrevented: tabDown.defaultPrevented,
+                    };
+                  } finally {
+                    if (origFsDesc) Object.defineProperty(document, 'fullscreenElement', origFsDesc);
+                    else delete document.fullscreenElement;
+                    if (origKbDesc) Object.defineProperty(navigator, 'keyboard', origKbDesc);
+                    else delete navigator.keyboard;
+                  }
+                })()""",
+                session_id,
+            )
+            if kb_check != {"lockCalls": [[]], "unlockCalls": 1, "tabPrevented": True}:
+                raise RuntimeError(f"Unexpected fullscreen Keyboard Lock check result: {kb_check!r}")
+
             time.sleep(0.15)
 
             with diag.lock:
