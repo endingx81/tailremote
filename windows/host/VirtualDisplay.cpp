@@ -1,6 +1,7 @@
 #include "VirtualDisplayInternal.h"
 #include "VirtualDisplay.h"
 #include "media/VirtualDisplayPolicy.h"
+#include "ProtectedFs.h"
 #include "WinFs.h"
 #include <windows.h>
 #include <winhttp.h>
@@ -402,7 +403,13 @@ bool sendPipeCommand(const std::wstring& command, std::string* response) {
 }
 
 bool writeSettingsXml(int monitorCount, int customWidth, int customHeight, std::string& error, int preferredHz) {
-    fs::createDirectories(kConfigDir);
+    if (!fs::isDirectory(kConfigDir)) {
+        const std::wstring sddl = fs::buildVddConfigDirSddl(fs::activeInteractiveUserSidString());
+        if (!fs::ensureProtectedDirectory(kConfigDir, sddl.c_str())) {
+            error = "Could not update the virtual display settings.";
+            return false;
+        }
+    }
 
     std::string xml;
     xml.reserve(1536);
@@ -459,34 +466,7 @@ bool writeSettingsXml(int monitorCount, int customWidth, int customHeight, std::
            "  </iddcx>\n"
            "</vdd_settings>\n";
 
-    const std::wstring target(kConfigFile);
-    const std::wstring tmp = target + L".tmp";
-    {
-        HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (f == INVALID_HANDLE_VALUE) {
-            error = "Could not update the virtual display settings.";
-            return false;
-        }
-        size_t done = 0;
-        bool ok = true;
-        while (done < xml.size()) {
-            DWORD written = 0;
-            DWORD want = static_cast<DWORD>(std::min<size_t>(xml.size() - done, 1024u * 1024u));
-            if (!WriteFile(f, xml.data() + done, want, &written, nullptr) || written == 0) {
-                ok = false;
-                break;
-            }
-            done += written;
-        }
-        CloseHandle(f);
-        if (!ok) {
-            fs::removePath(tmp);
-            error = "Could not update the virtual display settings.";
-            return false;
-        }
-    }
-    if (!MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        fs::removePath(tmp);
+    if (!fs::writeFileAtomicExclusive(kConfigFile, L"vdd_settings", xml.data(), xml.size())) {
         error = "Could not update the virtual display settings.";
         return false;
     }
@@ -647,9 +627,9 @@ bool isProcessElevated() {
 
 namespace detail {
 int runInstallVddDetailed(const std::vector<std::wstring>& args, std::string* detailOut) {
-    // args: ["--install-vdd", driverDir, initialCount, width, height]
-    if (args.size() < 2) return 2;
-    std::wstring driverDir = args[1];
+    // args: ["--install-vdd", zipPath, initialCount, width, height]
+    if (args.size() < 2 || !isProcessElevated()) return 2;
+    const std::wstring inputZip = args[1];
     int initialCount = (args.size() >= 3 && args[2] == L"1") ? 1 : 0;
     int width = 1920, height = 1080;
     if (args.size() >= 5) {
@@ -663,18 +643,33 @@ int runInstallVddDetailed(const std::vector<std::wstring>& args, std::string* de
         }
     }
 
-    auto infPath = fs::join(driverDir, L"MttVDD.inf");
+    const std::wstring elevStage = fs::createProtectedStagingDir(L"TailRemoteVDD-elev", true);
+    if (elevStage.empty()) return 3;
+    struct StageCleanup {
+        std::wstring dir;
+        ~StageCleanup() { if (!dir.empty()) fs::removeAll(dir); }
+    } stageCleanup{elevStage};
+
+    const std::wstring stagedZip = fs::join(elevStage, L"driver.zip");
+    if (!fs::copyFileNoReparse(inputZip, stagedZip)) return 3;
+
+    const std::wstring extractDir = fs::join(elevStage, L"extract");
+    std::wstring driverDir;
+    std::string verifyErr;
+    std::string verifyDetail;
+    if (!detail::extractAndVerifyDriverZip(stagedZip, extractDir, driverDir, verifyErr, verifyDetail)) {
+        if (detailOut) *detailOut = !verifyDetail.empty() ? verifyDetail : verifyErr;
+        return 3;
+    }
+    const auto infPath = fs::join(driverDir, L"MttVDD.inf");
     if (!fs::exists(infPath)) return 3;
 
-    // 1. Create C:\VirtualDisplayDriver and grant Users modify permission so future
-    //    add/remove/resize operations work without UAC.
-    fs::createDirectories(kConfigDir);
+    const std::wstring configSddl = fs::buildVddConfigDirSddl(fs::activeInteractiveUserSidString());
+    if (!fs::ensureProtectedDirectory(kConfigDir, configSddl.c_str())) {
+        return 4;
+    }
     wchar_t sysDir[MAX_PATH]{};
     GetSystemDirectoryW(sysDir, ARRAYSIZE(sysDir));
-    auto icacls = fs::join(sysDir, L"icacls.exe");
-    runHiddenProcess(icacls,
-                     L"\"" + icacls + L"\" \"" + std::wstring(kConfigDir) + L"\" /grant *S-1-5-32-545:(OI)(CI)M /Q",
-                     15000);
 
     // 2. Write initial vdd_settings.xml before starting the device so it boots with the exact desired count/mode
     std::string xmlErr;

@@ -1,6 +1,7 @@
 #include "media/TimerResolution.h"
 #include "media/WgcTrayBridge.h"
 #include "cli/Cli.h"
+#include "Firewall.h"
 #include "Host.h"
 #include "I18n.h"
 #include "Json.h"
@@ -298,6 +299,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
                 for (int i = 1; i < wargc; ++i) vargs.emplace_back(wargv[i]);
                 LocalFree(wargv);
                 return tv::vdd::runInstallVdd(vargs);
+            }
+            if (wargc >= 2 && std::wstring_view(wargv[1]) == L"--sync-firewall") {
+                LocalFree(wargv);
+                return tv::ensureFirewallRules() ? 0 : 1;
             }
             LocalFree(wargv);
         }

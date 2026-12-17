@@ -1,6 +1,7 @@
 #include "InstallerInternal.h"
 #include "LzmaBcj.h"
 #include "TarUnpack.h"
+#include "ProtectedFs.h"
 #include "WinFs.h"
 #include <windows.h>
 #include <cstdint>
@@ -54,33 +55,15 @@ bool extractProtectedPayloadFromSetupExe(const std::wstring &setupExePath,
     }
     SIZE_T actualSize = tarData.size();
 
-    std::wstring tmp = fs::tempDirectory();
-    LARGE_INTEGER qpc{};
-    QueryPerformanceCounter(&qpc);
-    uint64_t nonce = (static_cast<uint64_t>(GetCurrentProcessId()) << 32) ^
-                     static_cast<uint64_t>(qpc.QuadPart) ^ static_cast<uint64_t>(GetTickCount64());
-    std::wstring stageDir;
-    bool created = false;
     DWORD createErr = 0;
-    for (uint64_t attempt = 0; attempt < 32; ++attempt) {
-        stageDir = fs::join(tmp, L"TailRemote-elev-" + std::to_wstring(nonce + attempt * 0x9E3779B97F4A7C15ULL));
-        if (CreateDirectoryW(stageDir.c_str(), nullptr)) {
-            created = true;
-            break;
-        }
-        createErr = GetLastError();
-        if (createErr != ERROR_ALREADY_EXISTS) break;
-    }
-    if (!created) {
+    std::wstring stageDir = fs::createProtectedStagingDir(L"TailRemote-elev", true, &createErr);
+    if (stageDir.empty()) {
         if (winErrOut) *winErrOut = createErr;
         errOut = L"Could not prepare the install folder.";
         return false;
     }
-    if (!hardenInstallDirAcl(stageDir, errOut, winErrOut)) {
-        fs::removeAll(stageDir);
-        return false;
-    }
-    if (!TrTarExtractStrict(tarData.data(), actualSize, stageDir.c_str(), winErrOut)) {
+    if (!TrTarExtractStrict(tarData.data(), actualSize, stageDir.c_str(), winErrOut) ||
+        fs::hasReparsePointInTree(stageDir)) {
         errOut = L"Could not unpack the installer files.";
         fs::removeAll(stageDir);
         return false;

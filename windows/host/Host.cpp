@@ -162,7 +162,15 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         boundDirectPort = 0;
     };
 
-    auto applyDirectConfigLocked = [&](const DirectConfig& next, bool persist, std::string* applyErr = nullptr) -> bool {
+    bool directFirewallSynced = true;
+    auto applyDirectConfigLocked = [&](const DirectConfig& next, bool persist, std::string* applyErr = nullptr, bool* appliedOut = nullptr) -> bool {
+        if (appliedOut) *appliedOut = false;
+        auto syncDirectFirewall = [&](uint16_t port) -> bool {
+            if (test || options) return true;
+            if (ensureFirewallRules({}, port)) return true;
+            if (!persist) return false;
+            return requestElevatedFirewallSync();
+        };
         if (!next.enabled) {
             if (persist && !saveDirectConfig(next, applyErr)) return false;
             if (directServer) directServer->stop();
@@ -170,19 +178,35 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             directServer.reset();
             boundDirectPort = 0;
             directBindPending.store(false, std::memory_order_release);
+            directFirewallSynced = syncDirectFirewall(0);
             std::lock_guard lock(mutex);
             directCfg = next;
-            directError.clear();
+            if (appliedOut) *appliedOut = true;
             authFailures.clear();
+            if (!directFirewallSynced && persist) {
+                directError = "Could not update Windows Firewall rule";
+                if (applyErr) *applyErr = directError;
+                return false;
+            }
+            directError.clear();
             return true;
         }
         if (directServer && boundDirectPort == next.port) {
             if (persist && !saveDirectConfig(next, applyErr)) return false;
             directBindPending.store(false, std::memory_order_release);
+            if (persist && !directFirewallSynced) {
+                directFirewallSynced = syncDirectFirewall(next.port);
+            }
             std::lock_guard lock(mutex);
             directCfg = next;
-            directError.clear();
+            if (appliedOut) *appliedOut = true;
             authFailures.clear();
+            if (!directFirewallSynced && persist) {
+                directError = "Could not update Windows Firewall rule for port " + std::to_string(next.port);
+                if (applyErr) *applyErr = directError;
+                return false;
+            }
+            directError.clear();
             return true;
         }
 
@@ -197,7 +221,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         registerDirectAuth(*srv, state);
         registerCommonRoutes(*srv, true, state);
 
-        if (!test && !options) ensureFirewallRules();
         if (!srv->bind_to_port(options ? "127.0.0.1" : "0.0.0.0", next.port)) {
             std::string err = "Could not bind Direct Network port " + std::to_string(next.port);
             if (applyErr) *applyErr = err;
@@ -219,6 +242,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         {
             std::lock_guard lock(mutex);
             directCfg = next;
+            if (appliedOut) *appliedOut = true;
             directError.clear();
             authFailures.clear();
         }
@@ -226,6 +250,14 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         boundDirectPort = next.port;
         directBindPending.store(false, std::memory_order_release);
         directThread = std::move(nextThread);
+        directFirewallSynced = syncDirectFirewall(next.port);
+        if (!directFirewallSynced && persist) {
+            std::string err = "Could not update Windows Firewall rule for port " + std::to_string(next.port);
+            if (applyErr) *applyErr = err;
+            std::lock_guard lock(mutex);
+            directError = err;
+            return false;
+        }
         return true;
     };
 
@@ -375,10 +407,9 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             }
             const bool revokeDirect = (!next.enabled && prev.enabled) || (next.token != prev.token);
             std::string applyErr;
-            if (!applyDirectConfigLocked(next, !test, &applyErr)) {
-                return replyError(res, applyErr.empty() ? "Could not apply Direct Network settings" : applyErr, 500);
-            }
-            if (revokeDirect) {
+            bool applied = false;
+            const bool ok = applyDirectConfigLocked(next, !test, &applyErr, &applied);
+            if (applied && revokeDirect) {
                 std::lock_guard lock(mutex);
                 for (auto it = sessions.begin(); it != sessions.end(); ) {
                     if (it->second.direct) {
@@ -388,6 +419,9 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                         ++it;
                     }
                 }
+            }
+            if (!ok) {
+                return replyError(res, applyErr.empty() ? "Could not apply Direct Network settings" : applyErr, 500);
             }
             std::lock_guard lock(mutex);
             reply(res, directStatusDoc(directCfg, directError, true));
