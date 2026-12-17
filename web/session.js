@@ -1,4 +1,5 @@
-import { createJitterBufferController, hasMain10HEVC, setViewerOffer, sortVideoCodecs, supportsEfficientHEVC } from './codec.js';
+import { codecName, createHevcFallbackTracker, createJitterBufferController, hasMain10HEVC, isHevcDecodeFailure, setViewerOffer, sortVideoCodecs, supportsEfficientHEVC } from './codec.js';
+export { codecName, createHevcFallbackTracker, isHevcDecodeFailure };
 import { api, getClientId } from './api.js';
 import { resolveOfferMaxSize } from './display-mode.js';
 import { t } from './i18n.js';
@@ -18,13 +19,6 @@ const ALLOWED_CURSOR_SHAPES = new Set([
   'default', 'none', 'text', 'pointer', 'ew-resize', 'ns-resize', 'nwse-resize',
   'nesw-resize', 'move', 'wait', 'progress', 'crosshair', 'not-allowed', 'grab', 'grabbing',
 ]);
-
-export function codecName(name) {
-  return String(name)
-    .replace(/^video\//i, '')
-    .replaceAll('.', '')
-    .toUpperCase();
-}
 
 export function summarizeRtcStats(stats) {
   if (!stats) return null;
@@ -101,48 +95,6 @@ export async function snapshotRtcStats(pc = current?.pc, timeoutMs = 250) {
   }
 }
 
-export function isHevcDecodeFailure({
-  diagBefore,
-  diagAfter,
-  keyframeRequested,
-  codecPref,
-  hostSupportsH264,
-  alreadyFellBack,
-  streamReady,
-} = {}) {
-  if (!diagBefore || !diagAfter) return false;
-  return (
-    codecPref === 'auto' &&
-    !alreadyFellBack &&
-    hostSupportsH264 === true &&
-    keyframeRequested === true &&
-    /h265|hevc/i.test(diagAfter.codec || '') &&
-    !streamReady &&
-    diagAfter.framesDecoded === 0 &&
-    Math.max(diagBefore.packetsLost || 0, diagAfter.packetsLost || 0) === 0 &&
-    (diagAfter.framesReceived || 0) >= 2 &&
-    (diagAfter.packetsReceived || 0) >= 30 &&
-    (diagAfter.framesReceived || 0) - (diagBefore.framesReceived || 0) >= 2 &&
-    (diagAfter.packetsReceived || 0) - (diagBefore.packetsReceived || 0) >= 15
-  );
-}
-
-export function createHevcFallbackTracker() {
-  let zeroDecodeSessions = 0;
-  return {
-    reset() {
-      zeroDecodeSessions = 0;
-    },
-    get count() {
-      return zeroDecodeSessions;
-    },
-    record(args) {
-      zeroDecodeSessions = isHevcDecodeFailure(args) ? zeroDecodeSessions + 1 : 0;
-      return zeroDecodeSessions >= 2;
-    },
-  };
-}
-
 export async function readInboundVideoDiag(pc) {
   try {
     const stats = await pc.getStats();
@@ -199,6 +151,8 @@ export function initSession({
   let hevcAutoFallback = false;
   const hevcTracker = createHevcFallbackTracker();
   let foregroundWatchdog = null;
+  let pauseResumeTimer = null;
+  let pauseResumeAttempts = 0;
 
   const clearConnectOverlay = () => clearTimeout(connectOverlayTimer);
   const setSuppressAutoReconnect = (value) => { suppressAutoReconnect = value; };
@@ -273,6 +227,8 @@ export function initSession({
     clearFirstFrameWatchdog(session, false);
     session.sendInput?.cancelPending?.();
     if (session === current) {
+      clearTimeout(pauseResumeTimer);
+      pauseResumeAttempts = 0;
       getInput().releaseAll();
       getTransfer?.()?.resetSession?.();
     }
@@ -546,6 +502,7 @@ export function initSession({
           }
         });
       };
+      session.resumeVideo = ensureVideoPlaying;
       session.applyAudio = () => {
         autoplayBlocked = false;
         ensureVideoPlaying();
@@ -699,11 +656,34 @@ export function initSession({
     }
   };
 
-  const unlockAutoplayAudio = () => current?.tryAutoUnmute?.();
+  const unlockAutoplayAudio = () => {
+    current?.tryAutoUnmute?.();
+    if (current?.pc?.connectionState === 'connected' && video.paused && video.srcObject) {
+      clearTimeout(pauseResumeTimer);
+      pauseResumeAttempts = 0;
+      current.resumeVideo?.();
+    }
+  };
   stage.addEventListener('pointerdown', unlockAutoplayAudio, { capture: true, passive: true });
   window.addEventListener('keydown', unlockAutoplayAudio, { capture: true, passive: true });
+  video.addEventListener('pause', () => {
+    const session = current;
+    clearTimeout(pauseResumeTimer);
+    if (!session || session.pc?.connectionState !== 'connected' || document.visibilityState !== 'visible' || !video.srcObject || ov()?.hostUpdating || suppressAutoReconnect || pauseResumeAttempts >= 2) return;
+    pauseResumeTimer = setTimeout(() => {
+      if (current !== session || session.pc?.connectionState !== 'connected' || document.visibilityState !== 'visible' || !video.paused || !video.srcObject || ov()?.hostUpdating || suppressAutoReconnect) return;
+      pauseResumeAttempts++;
+      session.resumeVideo?.();
+    }, 250);
+  });
 
   video.onplaying = () => {
+    clearTimeout(pauseResumeTimer);
+    if (pauseResumeAttempts > 0) {
+      pauseResumeTimer = setTimeout(() => {
+        if (!video.paused) pauseResumeAttempts = 0;
+      }, 2000);
+    }
     if (ov()?.hostUpdating) return;
     current?.onFirstFrame?.();
     clearAutoReconnect(true);
@@ -733,16 +713,9 @@ export function initSession({
     }
     if (state === 'connected' && video.srcObject) {
       const session = current;
-      const playVideo = () => {
-        if (current !== session) return;
-        video.play().catch(() => {
-          if (current === session && !video.muted) {
-            video.muted = true;
-            refreshSound();
-            video.play().catch(() => {});
-          }
-        });
-      };
+      clearTimeout(pauseResumeTimer);
+      pauseResumeAttempts = 0;
+      const playVideo = () => session.resumeVideo?.();
       if (event?.type === 'visibilitychange') {
         session.sendRaw('request-keyframe');
         if (touchViewer) {

@@ -363,3 +363,52 @@ export function createJitterBufferController(pc, isActive) {
     stop,
   };
 }
+
+export function codecName(name) {
+  return String(name)
+    .replace(/^video\//i, '')
+    .replaceAll('.', '')
+    .toUpperCase();
+}
+
+export function isHevcDecodeFailure({
+  diagBefore,
+  diagAfter,
+  keyframeRequested,
+  codecPref,
+  hostSupportsH264,
+  alreadyFellBack,
+  streamReady,
+} = {}) {
+  if (!diagBefore || !diagAfter) return false;
+  return (
+    codecPref === 'auto' &&
+    !alreadyFellBack &&
+    hostSupportsH264 === true &&
+    keyframeRequested === true &&
+    /h265|hevc/i.test(diagAfter.codec || '') &&
+    !streamReady &&
+    diagAfter.framesDecoded === 0 &&
+    Math.max(diagBefore.packetsLost || 0, diagAfter.packetsLost || 0) === 0 &&
+    (diagAfter.framesReceived || 0) >= 2 &&
+    (diagAfter.packetsReceived || 0) >= 30 &&
+    (diagAfter.framesReceived || 0) - (diagBefore.framesReceived || 0) >= 2 &&
+    (diagAfter.packetsReceived || 0) - (diagBefore.packetsReceived || 0) >= 15
+  );
+}
+
+export function createHevcFallbackTracker() {
+  let zeroDecodeSessions = 0;
+  return {
+    reset() {
+      zeroDecodeSessions = 0;
+    },
+    get count() {
+      return zeroDecodeSessions;
+    },
+    record(args) {
+      zeroDecodeSessions = isHevcDecodeFailure(args) ? zeroDecodeSessions + 1 : 0;
+      return zeroDecodeSessions >= 2;
+    },
+  };
+}
