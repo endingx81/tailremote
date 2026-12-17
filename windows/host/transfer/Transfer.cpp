@@ -174,11 +174,24 @@ void cleanupStaleClipboardTempFiles() {
     cleanupStaleClipboardTempFilesInDir(dir);
 }
 
+bool isBidiControlWide(wchar_t ch) {
+    return ch == 0x061C ||
+           ch == 0x200E || ch == 0x200F ||
+           (ch >= 0x202A && ch <= 0x202E) ||
+           (ch >= 0x2066 && ch <= 0x2069);
+}
+
+std::wstring stripBidiControlWide(std::wstring s) {
+    s.erase(std::remove_if(s.begin(), s.end(), isBidiControlWide), s.end());
+    return s;
+}
+
 std::wstring sanitizeFilename(const std::string& raw) {
     auto decoded = i18n::toWide(transfer_path::percentDecodeLenient(raw));
     // Extract leaf component after any '/' or '\\'
     auto pos = decoded.find_last_of(L"/\\");
     if (pos != std::wstring::npos) decoded = decoded.substr(pos + 1);
+    decoded = stripBidiControlWide(std::move(decoded));
     for (auto& ch : decoded) {
         if (ch < 32 || wcschr(L"<>:\"/\\|?*", ch) != nullptr) ch = L'_';
     }
@@ -457,6 +470,12 @@ bool Transfer::createUploadEntry(bool isDirectory, const std::string& rawFilenam
     if (!rawRelativePath.empty()) {
         auto parsed = transfer_path::parseSafeRelativePath(rawRelativePath, /*percentDecode=*/true);
         if (!parsed) return fail(400, "Invalid relative path.");
+        for (auto& seg : *parsed) {
+            seg = i18n::toUtf8(stripBidiControlWide(i18n::toWide(seg)));
+            if (!transfer_path::isValidWindowsSegment(seg)) {
+                return fail(400, "Invalid relative path.");
+            }
+        }
         if (isDirectory) {
             dirSegments = std::move(*parsed);
         } else {

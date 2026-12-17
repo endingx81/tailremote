@@ -151,25 +151,15 @@ void tr_host_format_direct_share_url(const char *ip, uint16_t port, const char *
     }
 }
 
-void tr_host_generate_random_hex(char *out, size_t nbytes) {
-    uint8_t raw[32];
-    if (nbytes > sizeof(raw)) nbytes = sizeof(raw);
-    int fd = open("/dev/urandom", O_RDONLY);
-    size_t got = 0;
-    if (fd >= 0) {
-        while (got < nbytes) {
-            ssize_t r = read(fd, raw + got, nbytes - got);
-            if (r <= 0) break;
-            got += (size_t)r;
-        }
-        close(fd);
+bool tr_host_generate_random_hex(char *out, size_t nbytes) {
+    if (!out || nbytes == 0 || nbytes > 32) {
+        if (out) out[0] = '\0';
+        return false;
     }
-    if (got < nbytes) {
-        uint64_t s = tr_host_now_ms() ^ ((uint64_t)getpid() << 16);
-        for (size_t i = got; i < nbytes; ++i) {
-            s = s * 6364136223846793005ULL + 1442695040888963407ULL;
-            raw[i] = (uint8_t)(s >> 32);
-        }
+    uint8_t raw[32];
+    if (read_csprng_bytes(raw, nbytes) != 0) {
+        out[0] = '\0';
+        return false;
     }
     static const char hex[] = "0123456789abcdef";
     for (size_t i = 0; i < nbytes; ++i) {
@@ -177,6 +167,7 @@ void tr_host_generate_random_hex(char *out, size_t nbytes) {
         out[i * 2 + 1] = hex[raw[i] & 0xF];
     }
     out[nbytes * 2] = '\0';
+    return true;
 }
 
 static bool host_any_session_connected_locked(const tr_host_t *host) {

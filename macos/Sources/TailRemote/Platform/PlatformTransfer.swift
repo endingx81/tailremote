@@ -125,7 +125,7 @@ final class PlatformTransfer {
         var segments: [String] = []
         segments.reserveCapacity(rawSegments.count)
         for sub in rawSegments {
-            let seg = String(sub)
+            let seg = stripBidiControlChars(String(sub))
             if seg.isEmpty || seg == "." || seg == ".." || seg.utf8.count > maxSegmentBytes || seg.contains(":") {
                 return nil
             }
@@ -636,9 +636,22 @@ final class PlatformTransfer {
         }
     }
 
-    private nonisolated static func sanitizeFilename(_ raw: String) -> String {
+    private nonisolated static func isBidiControlScalar(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069:
+            return true
+        default:
+            return false
+        }
+    }
+
+    nonisolated static func stripBidiControlChars(_ s: String) -> String {
+        String(s.unicodeScalars.filter { !isBidiControlScalar($0) })
+    }
+
+    nonisolated static func sanitizeFilename(_ raw: String) -> String {
         let decoded = raw.removingPercentEncoding ?? raw
-        let base = URL(fileURLWithPath: decoded).lastPathComponent
+        let base = stripBidiControlChars(URL(fileURLWithPath: decoded).lastPathComponent)
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: ":", with: "_")
             .trimmingCharacters(in: .whitespacesAndNewlines)

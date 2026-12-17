@@ -130,7 +130,7 @@ struct tr_host {
 
 /* tr_host.c */
 uint64_t tr_host_now_ms(void);
-void tr_host_generate_random_hex(char *out, size_t nbytes);
+bool tr_host_generate_random_hex(char *out, size_t nbytes);
 int tr_host_generate_direct_token(char *out, size_t cap);
 bool tr_host_is_short_direct_token(const char *token);
 bool tr_host_direct_token_matches(const char *candidate, const char *expected);

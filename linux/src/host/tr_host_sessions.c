@@ -469,7 +469,16 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
 
     if (strcmp(req->method, "DELETE") == 0 && strncmp(req->path, "/api/displays/", 14) == 0) {
         const char *id = req->path + 14;
+        if (!id[0] || strchr(id, '/') != NULL) {
+            tailhttp_send_error(conn, 404, "Virtual display not found.", NULL, false);
+            return;
+        }
         pthread_mutex_lock(&host->vdisp_mu);
+        if (!is_virtual_display_id(host, id)) {
+            pthread_mutex_unlock(&host->vdisp_mu);
+            tailhttp_send_error(conn, 404, "Virtual display not found.", NULL, false);
+            return;
+        }
         if (tr_capture_remove_headless(id) != 0) {
             pthread_mutex_unlock(&host->vdisp_mu);
             tailhttp_send_error(conn, 404, "Virtual display not found.", NULL, false);

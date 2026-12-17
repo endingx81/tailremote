@@ -374,6 +374,22 @@ if(BUILD_TESTING)
   target_compile_options(test_tailscale_proxy_peer PRIVATE -Wall -Wextra -Werror)
   add_test(NAME test_tailscale_proxy_peer COMMAND test_tailscale_proxy_peer)
 
+  add_executable(test_transfer_sanitize
+    tests/test_transfer_sanitize.c
+    src/transfer/tr_transfer.c
+  )
+  target_include_directories(test_transfer_sanitize PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_transfer_sanitize PRIVATE _GNU_SOURCE)
+  target_compile_options(test_transfer_sanitize PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_transfer_sanitize PRIVATE tailhttp pthread)
+  add_test(NAME test_transfer_sanitize COMMAND test_transfer_sanitize)
+
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
     add_test(
