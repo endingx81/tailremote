@@ -43,7 +43,8 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
                     )
                 }
             },
-            downloadLookup: { _ in nil }
+            downloadLookup: { _ in nil },
+            tailscaleProxyVerifier: { _, _, _ in true }
         )
         let instance = server!
         task = Task { try await instance.run() }

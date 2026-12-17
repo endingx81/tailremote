@@ -84,6 +84,7 @@ actor HostHTTPServer {
     typealias Handler = @Sendable (HostRequest) async throws -> HostResponse
     typealias UploadCreator = @Sendable (String, String, String?, String?, Bool, String?) async throws -> (url: URL, handle: FileHandle?, relativePath: String, releaseLease: (@Sendable () -> Void)?)
     typealias DownloadLookup = @Sendable (String) async -> (url: URL, name: String)?
+    typealias TailscaleProxyVerifier = @Sendable (_ clientIP: String, _ clientPort: UInt16, _ serverPort: UInt16) -> Bool
 
     private static let directCookieName = "tr_direct"
     private static let authWindowSeconds: TimeInterval = 60
@@ -103,6 +104,7 @@ actor HostHTTPServer {
     private let createUpload: UploadCreator
     private let downloadLookup: DownloadLookup
     private let appleTouchIconProvider: (@Sendable () -> Data?)?
+    private let tailscaleProxyVerifier: TailscaleProxyVerifier
     private var remoteOrigin: String?
     private var remoteAvailable = false
 
@@ -150,7 +152,10 @@ actor HostHTTPServer {
         createUpload: @escaping UploadCreator,
         downloadLookup: @escaping DownloadLookup,
         appleTouchIconProvider: (@Sendable () -> Data?)? = nil,
-        pacer: HTTPTransferPacer = .shared
+        pacer: HTTPTransferPacer = .shared,
+        tailscaleProxyVerifier: @escaping TailscaleProxyVerifier = {
+            TailscaleProxyPeer.isTrustedLoopbackProxy(clientIP: $0, clientPort: $1, serverPort: $2)
+        }
     ) {
         self.pacer = pacer
         self.listener = TailHTTPServer(host: "127.0.0.1", port: port, pacer: pacer)
@@ -159,6 +164,7 @@ actor HostHTTPServer {
         self.createUpload = createUpload
         self.downloadLookup = downloadLookup
         self.appleTouchIconProvider = appleTouchIconProvider
+        self.tailscaleProxyVerifier = tailscaleProxyVerifier
     }
 
     func setRemoteURL(_ url: URL?) {
@@ -270,10 +276,15 @@ actor HostHTTPServer {
               let host = headers["host"] else {
             return .error("Private connection required.", status: 403)
         }
-        let localAuthority = await listeningPort.map { "127.0.0.1:\($0)" }
+        let boundPort = await listeningPort
+        let localAuthority = boundPort.map { "127.0.0.1:\($0)" }
         let local = host == localAuthority && headers["x-forwarded-for"] == nil
         let origin = (local ? "http://" : "https://") + host
-        guard local || (origin == remoteOrigin && headers["x-forwarded-for"] != nil) else {
+        let isVerifiedRemote = !local
+            && origin == remoteOrigin
+            && headers["x-forwarded-for"] != nil
+            && boundPort.map { tailscaleProxyVerifier(request.clientIP, request.clientPort, $0) } == true
+        guard local || isVerifiedRemote else {
             return .error("Unknown host.", status: 403)
         }
         if !local && !remoteAvailable {

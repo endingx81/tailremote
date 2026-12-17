@@ -61,7 +61,7 @@ final class HostHTTPServerTests: XCTestCase {
             }
         }, downloadLookup: { token in
             token == "known" ? (download, "文件 café.png") : nil
-        })
+        }, tailscaleProxyVerifier: { _, _, _ in true })
         let instance = server!
         task = Task { try await instance.run() }
         try await instance.waitUntilListening()
@@ -367,6 +367,91 @@ final class HostHTTPServerTests: XCTestCase {
         let client = try TCPClient(port: port)
         try client.write("GET / HTTP/1.1\r\n\r\n")
         XCTAssertEqual(try client.response().status, 403)
+    }
+
+    func testLoopbackTailscaleProxyPeerVerificationRejectsLocalProcessAndAcceptsVerifiedProxy() async throws {
+        let webRoot = root.appendingPathComponent("Web")
+        let strictServer = HostHTTPServer(
+            webRoot: webRoot,
+            port: 0,
+            handler: { request in
+                try .json(["path": request.path, "local": request.local, "clientIP": request.clientIP ?? ""])
+            },
+            createUpload: { _, _, _, _, _, _ in throw SocketFailure("unused") },
+            downloadLookup: { _ in nil }
+        )
+        let strictTask = Task { try await strictServer.run() }
+        defer {
+            strictTask.cancel()
+        }
+        try await strictServer.waitUntilListening()
+        let strictBoundPort = await strictServer.listeningPort
+        let strictPort = try XCTUnwrap(strictBoundPort)
+        await strictServer.setRemoteURL(URL(string: "https://host.tailnet.test:7443"))
+
+        let forgedGet = try request("/api/state", headers: [
+            "Host": "host.tailnet.test:7443",
+            "X-Forwarded-For": "100.64.0.9"
+        ], on: strictPort)
+        XCTAssertEqual(forgedGet.status, 403)
+
+        let forgedPost = try request("/api/offer", method: "POST", headers: [
+            "Host": "host.tailnet.test:7443",
+            "X-Forwarded-For": "100.64.0.9",
+            "Origin": "https://host.tailnet.test:7443"
+        ], on: strictPort)
+        XCTAssertEqual(forgedPost.status, 403)
+
+        let directLocal = try request("/api/state", on: strictPort)
+        XCTAssertEqual(directLocal.status, 200)
+        XCTAssertEqual(directLocal.json["local"] as? Bool, true)
+
+        await strictServer.stop()
+        _ = await strictTask.result
+
+        let lock = NSLock()
+        var observed: (String, UInt16, UInt16)?
+        let verifiedServer = HostHTTPServer(
+            webRoot: webRoot,
+            port: 0,
+            handler: { request in
+                try .json(["path": request.path, "local": request.local, "clientIP": request.clientIP ?? ""])
+            },
+            createUpload: { _, _, _, _, _, _ in throw SocketFailure("unused") },
+            downloadLookup: { _ in nil },
+            tailscaleProxyVerifier: { clientIP, clientPort, serverPort in
+                lock.lock()
+                observed = (clientIP, clientPort, serverPort)
+                lock.unlock()
+                return true
+            }
+        )
+        let verifiedTask = Task { try await verifiedServer.run() }
+        defer {
+            verifiedTask.cancel()
+        }
+        try await verifiedServer.waitUntilListening()
+        let verifiedBoundPort = await verifiedServer.listeningPort
+        let verifiedPort = try XCTUnwrap(verifiedBoundPort)
+        await verifiedServer.setRemoteURL(URL(string: "https://host.tailnet.test:7443"))
+
+        let ok = try request("/api/state", headers: [
+            "Host": "host.tailnet.test:7443",
+            "X-Forwarded-For": "100.64.0.9"
+        ], on: verifiedPort)
+        XCTAssertEqual(ok.status, 200)
+        XCTAssertEqual(ok.json["local"] as? Bool, false)
+        XCTAssertEqual(ok.json["clientIP"] as? String, "100.64.0.9")
+
+        lock.lock()
+        let captured = observed
+        lock.unlock()
+        XCTAssertEqual(captured?.0, "127.0.0.1")
+        XCTAssertGreaterThan(captured?.1 ?? 0, 0)
+        XCTAssertEqual(captured?.2, verifiedPort)
+
+        await verifiedServer.stop()
+        _ = await verifiedTask.result
     }
 
     func testDirectCookieBootstrapAuthenticationAndSpoofedForwarding() async throws {

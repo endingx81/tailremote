@@ -106,6 +106,7 @@ set(TR_LINUX_SOURCES
   ${TR_WOL_SOURCES}
   src/host/tr_host.c
   src/host/tr_host_http.c
+  src/host/tr_tailscale_proxy_peer.c
   src/host/tr_host_status.c
   src/host/tr_host_media.c
   src/host/tr_host_offer.c
@@ -361,6 +362,17 @@ if(BUILD_TESTING)
     pthread
   )
   add_test(NAME test_tailhttp_guards COMMAND test_tailhttp_guards)
+
+  add_executable(test_tailscale_proxy_peer
+    tests/test_tailscale_proxy_peer.c
+    src/host/tr_tailscale_proxy_peer.c
+  )
+  target_include_directories(test_tailscale_proxy_peer PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_tailscale_proxy_peer PRIVATE _GNU_SOURCE)
+  target_compile_options(test_tailscale_proxy_peer PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME test_tailscale_proxy_peer COMMAND test_tailscale_proxy_peer)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)

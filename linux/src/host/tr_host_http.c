@@ -1,5 +1,6 @@
 #include "tr_host_internal.h"
 #include "tr_settings.h"
+#include "tr_tailscale_proxy_peer.h"
 
 #include <arpa/inet.h>
 #include <stdio.h>
@@ -339,7 +340,10 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
                  (unsigned)bound_port);
     } else {
         char caller_ip[64] = {0};
-        if (!is_loopback_ip(req->peer_ip) || !extract_xff_last_ip(req, caller_ip, sizeof(caller_ip))) {
+        uint16_t bound_port = host->http ? tailhttp_port(host->http) : host->cfg.port;
+        if (!is_loopback_ip(req->peer_ip) ||
+            !tr_tailscale_is_trusted_loopback_proxy(req->peer_ip, req->peer_port, bound_port) ||
+            !extract_xff_last_ip(req, caller_ip, sizeof(caller_ip))) {
             tailhttp_send_error(conn, 403, "Private connection required.", NULL, false);
             return;
         }
