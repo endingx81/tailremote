@@ -679,6 +679,65 @@ def main() -> int:
             if kb_check != {"lockCalls": [[]], "unlockCalls": 1, "tabPrevented": True}:
                 raise RuntimeError(f"Unexpected fullscreen Keyboard Lock check result: {kb_check!r}")
 
+            # 6) Regression (#139): minified bundle upgrades H.264 Main (4d00/4d40) levels via mediaCapabilities
+            codec_check = cdp.evaluate(
+                """(async () => {
+                  const origCreate = RTCPeerConnection.prototype.createOffer;
+                  const origSetLocal = RTCPeerConnection.prototype.setLocalDescription;
+                  const origMc = Object.getOwnPropertyDescriptor(Navigator.prototype, 'mediaCapabilities');
+                  const offerSdp = [
+                    'v=0', 'o=- 1 2 IN IP4 127.0.0.1', 's=-', 't=0 0',
+                    'm=video 9 UDP/TLS/RTP/SAVPF 102 103 104',
+                    'a=rtpmap:102 H264/90000',
+                    'a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f',
+                    'a=rtpmap:103 H264/90000',
+                    'a=fmtp:103 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d401f',
+                    'a=rtpmap:104 H264/90000',
+                    'a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f',
+                    '',
+                  ].join('\\r\\n');
+                  const run = (allowMain) => new Promise((resolve, reject) => {
+                    localStorage.removeItem('tr.mc.v1');
+                    Object.defineProperty(navigator, 'mediaCapabilities', {
+                      configurable: true,
+                      value: {
+                        async decodingInfo(cfg) {
+                          if (!allowMain && cfg.video.contentType.includes('profile-level-id=4d')) {
+                            return { supported: false, smooth: false, powerEfficient: false };
+                          }
+                          return { supported: true, smooth: true, powerEfficient: true };
+                        },
+                      },
+                    });
+                    const timer = setTimeout(() => reject(new Error('Timed out waiting for setLocalDescription')), 5000);
+                    RTCPeerConnection.prototype.createOffer = async () => ({ type: 'offer', sdp: offerSdp });
+                    RTCPeerConnection.prototype.setLocalDescription = async (desc) => {
+                      clearTimeout(timer);
+                      resolve([...desc.sdp.matchAll(/profile-level-id=([0-9a-f]{6})/g)].map((m) => m[1]));
+                    };
+                    document.getElementById('reconnect').click();
+                  });
+                  try {
+                    return {
+                      allowMain: await run(true),
+                      rejectMain: await run(false),
+                    };
+                  } finally {
+                    localStorage.removeItem('tr.mc.v1');
+                    RTCPeerConnection.prototype.createOffer = origCreate;
+                    RTCPeerConnection.prototype.setLocalDescription = origSetLocal;
+                    if (origMc) Object.defineProperty(navigator, 'mediaCapabilities', origMc);
+                    else delete navigator.mediaCapabilities;
+                  }
+                })()""",
+                session_id,
+            )
+            if codec_check != {
+                "allowMain": ["4d0034", "4d4034", "42e034"],
+                "rejectMain": ["4d001f", "4d401f", "42e034"],
+            }:
+                raise RuntimeError(f"Unexpected H.264 Main level check result: {codec_check!r}")
+
             time.sleep(0.15)
 
             with diag.lock:

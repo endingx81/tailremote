@@ -105,3 +105,102 @@ test('setViewerOffer preserves video level upgrades when stereo=1 is rejected', 
     else delete globalThis.navigator;
   }
 });
+
+const MAIN_AND_BASELINE_SDP = [
+  'v=0',
+  'o=- 1 2 IN IP4 127.0.0.1',
+  's=-',
+  't=0 0',
+  'm=video 9 UDP/TLS/RTP/SAVPF 102 103 104 105 106',
+  'a=rtpmap:102 H264/90000',
+  'a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f',
+  'a=rtpmap:103 H264/90000',
+  'a=fmtp:103 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d401f',
+  'a=rtpmap:104 H264/90000',
+  'a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f',
+  'a=rtpmap:105 H264/90000',
+  'a=fmtp:105 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f',
+  'a=rtpmap:106 H264/90000',
+  'a=fmtp:106 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f',
+  '',
+].join('\r\n');
+
+function withMockMediaCapabilities(decodingInfo, fn) {
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const store = new Map();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, String(v)); },
+      removeItem: (k) => { store.delete(k); },
+    },
+  });
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { userAgent: 'linux-chrome-test', mediaCapabilities: { decodingInfo } },
+  });
+  return Promise.resolve().then(fn).finally(() => {
+    if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+    else delete globalThis.navigator;
+    if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage);
+    else delete globalThis.localStorage;
+  });
+}
+
+test('setViewerOffer upgrades H.264 Main (4d00/4d40) at 30/60/120 fps and preserves packetization-mode=0', async () => {
+  const expectedByFps = [
+    [30, '32'],
+    [60, '33'],
+    [120, '34'],
+  ];
+  for (const [fps, lvl] of expectedByFps) {
+    const probed = [];
+    await withMockMediaCapabilities(async (cfg) => {
+      probed.push(cfg.video.contentType);
+      return { supported: true, smooth: true, powerEfficient: true };
+    }, async () => {
+      const pc = makePc(MAIN_AND_BASELINE_SDP);
+      await setViewerOffer(pc, { pixelWidth: 2560, pixelHeight: 1440 }, fps, 'h264');
+      const sdp = pc.calls.at(-1);
+      assert.match(sdp, new RegExp(`a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d00${lvl}\\r\\n`));
+      assert.match(sdp, new RegExp(`a=fmtp:103 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d40${lvl}\\r\\n`));
+      assert.match(sdp, new RegExp(`a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e0${lvl}\\r\\n`));
+      assert.match(sdp, /a=fmtp:105 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f\r\n/);
+      assert.match(sdp, new RegExp(`a=fmtp:106 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d00${lvl}\\r\\n`));
+      // Duplicate 4d001f fmtp lines must only trigger one decoder probe per profile-level-id.
+      assert.equal(probed.filter((c) => c.includes('4d00')).length, 1);
+    });
+  }
+});
+
+test('setViewerOffer leaves Main at 3.1 when rejected and steps down to highest supported level', async () => {
+  await withMockMediaCapabilities(async (cfg) => {
+    if (cfg.video.contentType.includes('profile-level-id=4d')) {
+      return { supported: false, smooth: false, powerEfficient: false };
+    }
+    return { supported: true, smooth: true, powerEfficient: true };
+  }, async () => {
+    const pc = makePc(MAIN_AND_BASELINE_SDP);
+    await setViewerOffer(pc, { pixelWidth: 2560, pixelHeight: 1440 }, 60, 'h264');
+    const sdp = pc.calls.at(-1);
+    assert.match(sdp, /a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f\r\n/);
+    assert.match(sdp, /a=fmtp:103 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d401f\r\n/);
+    assert.match(sdp, /a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e033\r\n/);
+  });
+
+  await withMockMediaCapabilities(async (cfg) => {
+    const m = cfg.video.contentType.match(/profile-level-id=4d(?:00|40)([0-9a-f]{2})/i);
+    if (m && parseInt(m[1], 16) > 0x2a) {
+      return { supported: true, smooth: false, powerEfficient: false };
+    }
+    return { supported: true, smooth: true, powerEfficient: true };
+  }, async () => {
+    const pc = makePc(MAIN_AND_BASELINE_SDP);
+    await setViewerOffer(pc, { pixelWidth: 2560, pixelHeight: 1440 }, 60, 'h264');
+    const sdp = pc.calls.at(-1);
+    assert.match(sdp, /a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d002a\r\n/);
+    assert.match(sdp, /a=fmtp:103 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d402a\r\n/);
+  });
+});
