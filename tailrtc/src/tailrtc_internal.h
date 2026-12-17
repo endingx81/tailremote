@@ -424,12 +424,19 @@ int tailrtc_sctp_is_established(const tailrtc_sctp_t *sctp);
 int tailrtc_sctp_is_dc_open(const tailrtc_sctp_t *sctp);
 
 /* ---- Session internal state & cross-module declarations ---- */
-#define TAILRTC_STUN_TX_RING 32u
+#define TAILRTC_STUN_TX_RING 128u
+#define TAILRTC_MAX_PENDING_PEERS 8u
 #define TAILRTC_HISTORY_SLOTS 2048u
 #define TAILRTC_HISTORY_MASK  (TAILRTC_HISTORY_SLOTS - 1u)
 #define TAILRTC_AUDIO_RING_SLOTS 64u
 #define TAILRTC_AUDIO_RING_MASK  (TAILRTC_AUDIO_RING_SLOTS - 1u)
 #define TAILRTC_AUDIO_SLOT_MAX   512u
+
+typedef struct tailrtc_pending_peer_s {
+    struct sockaddr_storage addr;
+    socklen_t len;
+    int verified;
+} tailrtc_pending_peer_t;
 
 typedef struct tailrtc_audio_slot_s {
     _Alignas(4) uint8_t data[TAILRTC_AUDIO_SLOT_MAX];
@@ -486,9 +493,9 @@ struct tailrtc_s {
     socklen_t remote_addr_len;
     int has_remote_addr;
     int remote_nominated;
-    struct sockaddr_storage pending_remote_addr;
-    socklen_t pending_remote_addr_len;
-    int has_pending_remote_addr;
+    tailrtc_pending_peer_t pending_peers[TAILRTC_MAX_PENDING_PEERS];
+    size_t pending_peer_count;
+    int dtls_rx_seen;
     uint64_t last_consent_ms;
 
     tailrtc_dtls_t *dtls;
