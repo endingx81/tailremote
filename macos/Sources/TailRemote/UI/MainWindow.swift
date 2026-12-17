@@ -17,7 +17,7 @@ final class HubViewController: NSViewController {
     let titlebarTabsContainer = ThemedView(style: .fill(.labelColor, alpha: 0.06))
     var tailscaleTabBtn: ShareTabButton!
     var directTabBtn: ShareTabButton!
-    private let statusPill = ThemedView(pill: true)
+    let statusPill = ThemedView(pill: true)
     private let statusDot = HubTheme.makeDot(size: 7, color: .systemGreen)
     let statusLabel = HubTheme.makeLabel("", size: 12, weight: .semibold)
 
@@ -285,7 +285,7 @@ final class HubViewController: NSViewController {
                     ? lang.t("status.connected", ["count": "\(state.connections)"])
                     : lang.t("status.ready")))
         let statusColor: NSColor = ready ? .systemGreen : .systemOrange
-        statusLabel.textColor = ready ? NSColor.labelColor.withAlphaComponent(0.75) : .systemOrange
+        statusLabel.textColor = ready ? .labelColor : .systemOrange
         statusDot.style = .fill(statusColor)
         statusPill.style = .fill(statusColor, alpha: 0.11)
 

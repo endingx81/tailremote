@@ -264,7 +264,7 @@ private func makeSignalBarsView(isRelayed: Bool, latencyMs: Int?) -> CustomDrawV
 @MainActor
 struct ShareTabButton {
     let control = HubActionControl()
-    private let dot = HubTheme.makeDot(size: 6, color: .systemGreen)
+    let dot = HubTheme.makeDot(size: 6, color: .systemGreen)
     private let label: NSTextField
 
     init(title: String, onSelect: @escaping () -> Void) {
@@ -307,7 +307,7 @@ struct ShareTabButton {
         control.customAccessibilityValue = selected ? 1 : 0
         label.font = NSFont.systemFont(ofSize: 11.5, weight: selected ? .semibold : .medium)
         label.textColor = selected ? .labelColor : .secondaryLabelColor
-        dot.style = .fill(active ? .systemGreen : NSColor.secondaryLabelColor.withAlphaComponent(0.35))
+        dot.style = active ? .fill(.systemGreen) : .fill(.secondaryLabelColor, alpha: 0.35)
         control.refreshAppearance()
     }
 }
@@ -427,7 +427,7 @@ final class PeerRow {
     private let badge: IconBadge
     private let nameLabel: NSTextField
 
-    private let statusDot: ThemedView
+    let statusDot: ThemedView
     private let nameButton = HubActionControl()
     private let statusLabel = HubTheme.makeLabel("", size: 12, color: .secondaryLabelColor)
     private let statusSubtitleStack: NSStackView
@@ -476,7 +476,8 @@ final class PeerRow {
         self.statusSubtitleStack = HubTheme.makeStack([statusDot, statusLabel], orientation: .horizontal, alignment: .centerY, spacing: 5)
 
         self.relayBars = makeSignalBarsView(isRelayed: true, latencyMs: peer.latencyMs)
-        let qIcon = HubTheme.makeSymbolView("questionmark.circle", size: 11, weight: .medium, tint: NSColor.systemOrange.withAlphaComponent(0.85))
+        let qIcon = HubTheme.makeSymbolView("questionmark.circle", size: 11, weight: .medium, tint: .systemOrange)
+        qIcon.alphaValue = 0.85
         qIcon.setContentHuggingPriority(.required, for: .horizontal)
         qIcon.setContentCompressionResistancePriority(.required, for: .horizontal)
         relaySubtitleButton.translatesAutoresizingMaskIntoConstraints = false
@@ -602,7 +603,7 @@ final class PeerRow {
             statusToolTip = wakeFeedback.detail ?? wakeFeedback.message
             mode = .status
         } else if incoming || !peer.available {
-            statusDot.style = .fill(incoming ? .systemBlue : NSColor.secondaryLabelColor.withAlphaComponent(0.45))
+            statusDot.style = incoming ? .fill(.systemBlue) : .fill(.secondaryLabelColor, alpha: 0.45)
             statusLabel.textColor = .secondaryLabelColor
             statusLabel.stringValue = baseSubtitle
             mode = .status

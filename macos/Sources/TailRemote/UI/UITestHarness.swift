@@ -172,10 +172,25 @@ enum UITestHarness {
         win.layoutIfNeeded()
         check(model.shareTab == .tailscale && !vc.tailscaleCard.view.isHidden, "smoke-tab-ts-state")
 
+        let prevConnections = model.connections
+        model.connections = 1
         win.appearance = NSAppearance(named: .darkAqua)
+        win.appearance?.performAsCurrentDrawingAppearance {
+            vc.render(model.makeState(), force: true)
+        }
         win.layoutIfNeeded()
+        check(isLightColor(vc.statusLabel.textColor, in: vc.statusLabel.effectiveAppearance), "smoke-badge-dark")
+        win.appearance = NSAppearance(named: .aqua)
+        vc.render(model.makeState())
+        win.layoutIfNeeded()
+        check(!isLightColor(vc.statusLabel.textColor, in: vc.statusLabel.effectiveAppearance), "smoke-badge-light")
+        win.appearance = NSAppearance(named: .darkAqua)
+        vc.render(model.makeState())
+        win.layoutIfNeeded()
+        check(isLightColor(vc.statusLabel.textColor, in: vc.statusLabel.effectiveAppearance), "smoke-badge-dark-again")
         win.appearance = NSAppearance(named: .aqua)
         win.layoutIfNeeded()
+        model.connections = prevConnections
 
         for code in ["ja", "zh-Hans", "de", "en"] {
             AppLanguage.shared.overrideCode = code
@@ -374,6 +389,17 @@ enum UITestHarness {
         win.layoutIfNeeded()
         checkInvariants(win, "fuzz-final")
         log("[ui-fuzz] PASS seed=\(seed) steps=\(steps)")
+    }
+
+    private static func isLightColor(_ color: NSColor?, in appearance: NSAppearance) -> Bool {
+        guard let color else { return false }
+        var isLight = false
+        appearance.performAsCurrentDrawingAppearance {
+            guard let rgb = color.usingColorSpace(.sRGB) else { return }
+            let luminance = 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
+            isLight = luminance > 0.5
+        }
+        return isLight
     }
 }
 #endif
