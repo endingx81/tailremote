@@ -137,6 +137,7 @@ final class TailRTCSession {
     var vtEncoder: OwnedVTEncoder?
     var vtWidth: Int32 = 0
     var vtHeight: Int32 = 0
+    var vtWideGamut: Bool = false
     var targetFps: Int = 30
     var lastEncodeTimestampNs: Int64 = 0
     var appliedExpectedFps: Int = 30
