@@ -175,23 +175,20 @@ PreparedDriver prepareVerifiedDriverPackage(const std::wstring& stagePrefix,
         out.error = "Driver package is missing required MttVDD files.";
         return out;
     }
-    const long dllTrust = updater::verifyAuthenticodeSignature(dllPath);
-    if (dllTrust != ERROR_SUCCESS) {
-        fs::removeAll(out.stageDir);
-        const uint32_t code = static_cast<uint32_t>(dllTrust);
-        out.error = policy::formatAuthenticodeFailureError(code);
-        out.detail = policy::formatAuthenticodeFailureDetail("MttVDD.dll", code);
-        OutputDebugStringA((out.detail + "\n").c_str());
-        return out;
-    }
-    const long catTrust = updater::verifyAuthenticodeSignature(catPath);
-    if (catTrust != ERROR_SUCCESS) {
-        fs::removeAll(out.stageDir);
-        const uint32_t code = static_cast<uint32_t>(catTrust);
-        out.error = policy::formatAuthenticodeFailureError(code);
-        out.detail = policy::formatAuthenticodeFailureDetail("MttVDD.cat", code);
-        OutputDebugStringA((out.detail + "\n").c_str());
-        return out;
+    const std::pair<const std::wstring&, const char*> signedFiles[] = {
+        {dllPath, "MttVDD.dll"},
+        {catPath, "MttVDD.cat"},
+    };
+    for (const auto& [path, label] : signedFiles) {
+        const long trust = updater::verifyAuthenticodeSignature(path);
+        if (trust != ERROR_SUCCESS) {
+            fs::removeAll(out.stageDir);
+            const uint32_t code = static_cast<uint32_t>(trust);
+            out.error = policy::formatAuthenticodeFailureError(code);
+            out.detail = policy::formatAuthenticodeFailureDetail(label, code);
+            OutputDebugStringA((out.detail + "\n").c_str());
+            return out;
+        }
     }
 
     out.driverDir = fs::parentPath(infPath);

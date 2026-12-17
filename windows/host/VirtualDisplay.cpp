@@ -293,12 +293,8 @@ bool installRootMttVddDevice(const std::wstring& infPath, policy::InstallStage* 
 
     const wchar_t hwId[] = L"Root\\MttVDD\0";
     if (SetupDiSetDeviceRegistryPropertyW(devInfo, &devData, SPDRP_HARDWAREID,
-                                          reinterpret_cast<const BYTE*>(hwId), sizeof(hwId)) == FALSE) {
-        DWORD err = GetLastError();
-        SetupDiDestroyDeviceInfoList(devInfo);
-        return recordFail(policy::InstallStage::DeviceRegister, err);
-    }
-    if (SetupDiCallClassInstaller(DIF_REGISTERDEVICE, devInfo, &devData) == FALSE) {
+                                          reinterpret_cast<const BYTE*>(hwId), sizeof(hwId)) == FALSE ||
+        SetupDiCallClassInstaller(DIF_REGISTERDEVICE, devInfo, &devData) == FALSE) {
         DWORD err = GetLastError();
         SetupDiDestroyDeviceInfoList(devInfo);
         return recordFail(policy::InstallStage::DeviceRegister, err);
