@@ -1,4 +1,4 @@
-import { createJitterBufferController, setViewerOffer, supportsEfficientHEVC } from './codec.js';
+import { createJitterBufferController, hasMain10HEVC, setViewerOffer, sortVideoCodecs, supportsEfficientHEVC } from './codec.js';
 import { api, getClientId } from './api.js';
 import { resolveOfferMaxSize } from './display-mode.js';
 import { t } from './i18n.js';
@@ -624,22 +624,16 @@ export function initSession({
         pixelHeight: Math.max(2, Math.floor(Math.round(display.pixelHeight) / 2) * 2),
       };
       const effectiveCodec = hevcAutoFallback && prefs.codec === 'auto' ? 'H264' : prefs.codec;
-      const autoHEVC = effectiveCodec === 'auto' &&
+      const wantHdr = Boolean(prefs.hdr && display.hdr && (host.codecs || []).includes('H265') && effectiveCodec !== 'H264');
+      const preferHdr = wantHdr && hasMain10HEVC(localCodecs);
+      const autoHEVC = !preferHdr && effectiveCodec === 'auto' &&
         await supportsEfficientHEVC(host.codecs, localCodecs, streamGeometry, prefs.fps);
-      const preferred = codecName(effectiveCodec === 'auto' ? (autoHEVC ? 'H265' : 'H264') : effectiveCodec);
+      const preferred = codecName(preferHdr ? 'H265' : (effectiveCodec === 'auto' ? (autoHEVC ? 'H265' : 'H264') : effectiveCodec));
       if (localCodecs.length && transceiver.setCodecPreferences) {
-        const priority = (c) => {
-          const name = codecName(c.mimeType);
-          if (name !== preferred) return autoHEVC && name === 'H264' ? 2 : 3;
-          // Advertise H.264 High profile packetization-mode 1.
-          const fmtp = c.sdpFmtpLine || '';
-          return preferred === 'H264' && fmtp.includes('profile-level-id=6400') &&
-            fmtp.includes('packetization-mode=1') ? 0 : 1;
-        };
-        transceiver.setCodecPreferences([...localCodecs].sort((a, b) => priority(a) - priority(b)));
+        transceiver.setCodecPreferences(sortVideoCodecs(localCodecs, preferred, autoHEVC, preferHdr));
       }
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
-      const offerMeta = await setViewerOffer(pc, streamGeometry, prefs.fps, effectiveCodec);
+      const offerMeta = await setViewerOffer(pc, streamGeometry, prefs.fps, effectiveCodec, preferHdr);
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       const request = {
@@ -652,7 +646,10 @@ export function initSession({
       };
       if (prefs.dataSaver) request.maxBitrateMbps = 3;
       if (prefs.codec !== 'auto') request.codec = prefs.codec;
-      if (autoHEVC) request.preferredCodec = 'H265';
+      if (preferHdr) {
+        request.hdr = true;
+        if (prefs.codec === 'auto') request.preferredCodec = 'H265';
+      } else if (autoHEVC) request.preferredCodec = 'H265';
       else if (hevcAutoFallback && prefs.codec === 'auto') request.preferredCodec = 'H264';
       if (offerMeta?.hevcLevel) request.hevcLevel = offerMeta.hevcLevel;
       if (switchDirection) request.switchDirection = true;

@@ -709,6 +709,74 @@ int main(void)
         CHECK(tailrtc_sdp_audio_send_enabled(&offer) == 1);
     }
 
+    /* HEVC Main10 (profile-id=2) negotiation and SDR fallback */
+    {
+        const char *hevc_dual_offer =
+            "v=0\r\n"
+            "o=- 786 2 IN IP4 127.0.0.1\r\n"
+            "s=-\r\n"
+            "t=0 0\r\n"
+            "a=group:BUNDLE 0\r\n"
+            "m=video 9 UDP/TLS/RTP/SAVPF 114 115 116 117 104\r\n"
+            "c=IN IP4 0.0.0.0\r\n"
+            "a=ice-ufrag:hdru\r\n"
+            "a=ice-pwd:hdrpassword1234567890123\r\n"
+            "a=fingerprint:sha-256 AA:BB:CC\r\n"
+            "a=setup:actpass\r\n"
+            "a=mid:0\r\n"
+            "a=recvonly\r\n"
+            "a=rtcp-mux\r\n"
+            "a=rtpmap:114 H265/90000\r\n"
+            "a=fmtp:114 level-id=120;profile-id=1;tier-flag=0;tx-mode=SRST\r\n"
+            "a=rtpmap:115 rtx/90000\r\n"
+            "a=fmtp:115 apt=114\r\n"
+            "a=rtpmap:116 H265/90000\r\n"
+            "a=fmtp:116 level-id=120;profile-id=2;tier-flag=0;tx-mode=SRST\r\n"
+            "a=rtpmap:117 rtx/90000\r\n"
+            "a=fmtp:117 apt=116\r\n"
+            "a=rtpmap:104 H264/90000\r\n"
+            "a=fmtp:104 packetization-mode=1;profile-level-id=640032\r\n";
+
+        CHECK(tailrtc_sdp_parse_offer_ex(hevc_dual_offer, "H265", &offer) == 0);
+        CHECK(offer.video_codec == TAILRTC_CODEC_H265 && offer.video_pt == 114 && offer.rtx_pt == 115);
+        CHECK(offer.h265_profile_id == 1);
+
+        CHECK(tailrtc_sdp_parse_offer_ex(hevc_dual_offer, "H265-MAIN10", &offer) == 0);
+        CHECK(offer.video_codec == TAILRTC_CODEC_H265 && offer.video_pt == 116 && offer.rtx_pt == 117);
+        CHECK(offer.h265_profile_id == 2);
+        ap.offer = &offer;
+        ap.rtx_ssrc = 0x33334444u;
+        ap.accept_audio = 0;
+        ap.accept_application = 0;
+        CHECK(tailrtc_sdp_generate_answer(&ap, answer, sizeof(answer)) == 0);
+        CHECK(strstr(answer, "a=rtpmap:116 H265/90000\r\n") != NULL);
+        CHECK(strstr(answer, "a=fmtp:116 level-id=120;profile-id=2;tier-flag=0;tx-mode=SRST\r\n") != NULL);
+        CHECK(strstr(answer, "a=fmtp:117 apt=116\r\n") != NULL);
+
+        const char *hevc_sdr_only =
+            "v=0\r\n"
+            "o=- 787 2 IN IP4 127.0.0.1\r\n"
+            "s=-\r\n"
+            "t=0 0\r\n"
+            "a=group:BUNDLE 0\r\n"
+            "m=video 9 UDP/TLS/RTP/SAVPF 114 104\r\n"
+            "c=IN IP4 0.0.0.0\r\n"
+            "a=ice-ufrag:sdru\r\n"
+            "a=ice-pwd:sdrpassword1234567890123\r\n"
+            "a=fingerprint:sha-256 AA:BB:CC\r\n"
+            "a=setup:actpass\r\n"
+            "a=mid:0\r\n"
+            "a=recvonly\r\n"
+            "a=rtcp-mux\r\n"
+            "a=rtpmap:114 H265/90000\r\n"
+            "a=fmtp:114 level-id=120;profile-id=1;tier-flag=0;tx-mode=SRST\r\n"
+            "a=rtpmap:104 H264/90000\r\n"
+            "a=fmtp:104 packetization-mode=1;profile-level-id=640032\r\n";
+
+        CHECK(tailrtc_sdp_parse_offer_ex(hevc_sdr_only, "H265-MAIN10", &offer) == 0);
+        CHECK(offer.video_codec == TAILRTC_CODEC_H265 && offer.video_pt == 114 && offer.h265_profile_id == 1);
+    }
+
     printf("test_sdp: PASS\n");
     return 0;
 }

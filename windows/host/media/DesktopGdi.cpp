@@ -82,6 +82,7 @@ bool Desktop::tryEnableSecureGdiFallback(bool allowed, const DesktopSyncState& s
     const UINT h = static_cast<UINT>(bounds_.bottom - bounds_.top);
     if (allowed && ensureCompositedSurface(w, h)) {
         resetCachedCaptureState();
+        hdrOutput_ = false;
         gdiSecureFallback_ = true;
         nextGdiCaptureAt_ = 0;
         return true;
@@ -217,6 +218,7 @@ void Desktop::setSoftwareBridgeRecoveryPolicy(uint64_t probeDelayMs, uint32_t su
 }
 
 bool Desktop::initSoftwareGdiFallback(std::string* err, bool recoverable) {
+    hdrOutput_ = false;
     wgcBridge_.reset();
     graphics_.reset();
     resetCachedCaptureState();

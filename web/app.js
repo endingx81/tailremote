@@ -47,6 +47,7 @@ const DEFAULTS = {
   touch: 'trackpad',
   view: 'fit',
   hud: false,
+  hdr: false,
 };
 
 startViewer();
@@ -378,6 +379,7 @@ function startViewer() {
     if (!isSelectionCurrent(generation)) return;
     const prevSession = getCurrent();
     const prevCodec = prefs?.codec;
+    const prevHdrActive = Boolean(prefs?.hdr && display?.hdr);
     display = next;
     syncCursorBaked();
     let saved = {};
@@ -392,6 +394,7 @@ function startViewer() {
     } else {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
+    prefs.hdr = Boolean(prefs.hdr);
     prefs.fps = streamMode(prefs).fps;
     const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
     if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';
@@ -418,6 +421,7 @@ function startViewer() {
       prevSession.pc?.connectionState === 'connected' &&
       !overlay.hostUpdating &&
       prevCodec === prefs.codec &&
+      prevHdrActive === Boolean(prefs.hdr && display.hdr) &&
       !(prefs.audio && !prevSession.audio)
     ) {
       try {

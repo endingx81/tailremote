@@ -88,6 +88,7 @@
   "sas.requiresUnlock": "Ative o Desbloqueio Remoto no app TailRemote para Windows para enviar Ctrl+Alt+Del.",
   "panel.advanced": "Avançado e diagnóstico",
   "panel.codec": "Codec",
+  "panel.hdr": "HDR",
   "panel.swapCtrlCmd": "Trocar Ctrl / Cmd",
   "panel.automatic": "Automático",
   "panel.automaticCodec": "Automático ({codec})",

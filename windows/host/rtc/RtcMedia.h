@@ -24,6 +24,7 @@ struct StreamStats {
     std::atomic_bool forceKeyFrame{false};
     int maxBitrate = 0;
     int width = 0, height = 0;
+    bool hdr = false;
     double seconds = 0;
 };
 
@@ -41,7 +42,8 @@ public:
                   std::function<void(RECT)> onBoundsChanged = {},
                   std::function<void()> onFatalStop = {},
                   std::function<void(bool)> onCursorEmbedded = {},
-                  std::function<void(const char*)> onCursorShape = {});
+                  std::function<void(const char*)> onCursorShape = {},
+                  bool hdr = false);
     ~VideoPipeline();
 
     void setTargetBitrate(int bps);

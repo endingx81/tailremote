@@ -38,6 +38,7 @@ struct SessionDiag {
     int height = 0;
     int fps = 0;
     int framesEncoded = 0;
+    bool hdr = false;
     uint64_t connectedAtMs = 0;
 };
 
@@ -57,7 +58,8 @@ public:
     bool answer(const std::string& offer, const std::string& ip, bool audio,
                 std::string& sdpOut, std::string& errOut,
                 const std::string& codec = "", const std::string& preferredCodec = "",
-                bool direct = false, int hevcLevel = 0, int maxWidth = 0, int maxHeight = 0);
+                bool direct = false, int hevcLevel = 0, int maxWidth = 0, int maxHeight = 0,
+                bool hdr = false);
     std::shared_ptr<StreamStats> stats = std::make_shared<StreamStats>();
     SessionDiag diagnostics() const;
     bool expired() const;
@@ -75,7 +77,7 @@ private:
 
     void closeSession();
     void configureStream(int fps, int maxBitrate);
-    void startVideoLocked(VideoCodec codec, H264Profile h264Profile, CaptureFitPolicy fitPolicy);
+    void startVideoLocked(VideoCodec codec, H264Profile h264Profile, CaptureFitPolicy fitPolicy, bool hdr = false);
     void syncAudioLocked(bool wantAudio);
 
     Rtc& rtc_;

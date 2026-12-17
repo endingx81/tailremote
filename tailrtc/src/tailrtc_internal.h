@@ -94,6 +94,7 @@ typedef struct tailrtc_sdp_offer_s {
     uint8_t rtx_pt;  /* 0 if RTX not offered for selected video_pt */
     char h264_profile_level_id[16];
     int h264_packetization_mode;
+    int h265_profile_id;
     char video_fmtp[128]; /* raw fmtp for H.265 (or H.264) */
 
     int rtcp_mux;
@@ -463,6 +464,7 @@ struct tailrtc_s {
     char local_ufrag[16];
     char local_pwd[32];
     char preferred_codec[16];
+    int prefer_h265_main10;
     uint64_t ice_tie_breaker;
     uint32_t video_ssrc;
     uint32_t rtx_ssrc;
@@ -575,6 +577,7 @@ struct tailrtc_s {
     uint8_t negotiated_twcc_ext_id;
     char negotiated_profile_level_id[16];
     char negotiated_fmtp[128];
+    int negotiated_h265_profile_id;
 };
 
 /* Crypto helpers (tailrtc_crypto.c) */

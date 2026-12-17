@@ -227,9 +227,10 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 maxHeight = static_cast<int>(mh);
             }
         }
+        const bool hdr = offer.boolean("hdr", false);
         std::string sdp, ansErr;
         if (!session->answer(offer.str("sdp"), ip, offer.boolean("audio",false), sdp, ansErr,
-                             codec, preferred, isDirect, hevcLevel, maxWidth, maxHeight)) {
+                             codec, preferred, isDirect, hevcLevel, maxWidth, maxHeight, hdr)) {
             return failOffer(ansErr.empty() ? "Session offer failed" : ansErr);
         }
         std::vector<std::shared_ptr<Session>> displaced;
@@ -365,6 +366,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                   .set("targetBitrate", s.targetBitrate)
                   .set("maxBitrate", s.maxBitrate)
                   .set("captureFps", s.captureFps.load())
+                  .set("hdr", s.hdr)
                   .set("totalEncodeTime", s.seconds)
                   .set("error", s.error);
         if (!networkPath.empty()) doc.root().set("networkPath", networkPath);

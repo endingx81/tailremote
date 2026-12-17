@@ -115,7 +115,7 @@ Encoder::~Encoder() {
 }
 
 bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int h, int fps, int bitrate,
-                   ID3D11Device* encodeDevice, std::string* err, H264Profile h264Profile) {
+                   ID3D11Device* encodeDevice, std::string* err, H264Profile h264Profile, bool hdr) {
     if (mft_ || eventThread_.joinable()) { if (err) *err = "Encoder already open"; return false; }
     if (!requireHr(MFStartup(MF_VERSION, MFSTARTUP_LITE), "MFStartup", err)) return false;
     mfStarted_ = true;
@@ -124,6 +124,7 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     vbrRateControl_ = false;
     nvencVbr_ = false;
     const bool hevc = backend.starts_with("hevc_");
+    hdr_ = hdr && hevc && !software_;
     if (!encodeDevice) encodeDevice = device;
     encodeDevice_ = encodeDevice;
     if (encodeDevice_) encodeDevice_->GetImmediateContext(&context_);
@@ -150,7 +151,7 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width = w;
         desc.Height = h;
-        desc.Format = DXGI_FORMAT_NV12;
+        desc.Format = hdr_ ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
         desc.MipLevels = 1;
         desc.ArraySize = 1;
         desc.SampleDesc.Count = 1;
@@ -161,7 +162,8 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     }
 
     const GUID outSubtype = hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264;
-    MFT_REGISTER_TYPE_INFO inInfo{MFMediaType_Video, MFVideoFormat_NV12};
+    const GUID inSubtype = hdr_ ? MFVideoFormat_P010 : MFVideoFormat_NV12;
+    MFT_REGISTER_TYPE_INFO inInfo{MFMediaType_Video, inSubtype};
     MFT_REGISTER_TYPE_INFO outInfo{MFMediaType_Video, outSubtype};
 
     IMFActivate** activates = nullptr;
@@ -190,6 +192,13 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
                                 &inInfo, &outInfo, enumAttrs.Get(), &activates, &count),
                        "Enumerate hardware video encoder for adapter", err))
             return false;
+        if (count == 0 && hdr_) {
+            if (activates) { CoTaskMemFree(activates); activates = nullptr; }
+            MFT_REGISTER_TYPE_INFO nv12In{MFMediaType_Video, MFVideoFormat_NV12};
+            MFTEnum2(MFT_CATEGORY_VIDEO_ENCODER,
+                     MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+                     &nv12In, &outInfo, enumAttrs.Get(), &activates, &count);
+        }
     }
 
     HRESULT actHr = E_FAIL;
@@ -296,13 +305,13 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
         !requireHr(MFSetAttributeRatio(outType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1), "Set output PAR", err) ||
         !requireHr(outType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive), "Set output interlace", err))
         return false;
-    outType->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
-    outType->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
-    outType->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_sRGB);
+    outType->SetUINT32(MF_MT_YUV_MATRIX, hdr_ ? MFVideoTransferMatrix_BT2020_10 : MFVideoTransferMatrix_BT709);
+    outType->SetUINT32(MF_MT_VIDEO_PRIMARIES, hdr_ ? MFVideoPrimaries_BT2020 : MFVideoPrimaries_BT709);
+    outType->SetUINT32(MF_MT_TRANSFER_FUNCTION, hdr_ ? MFVideoTransFunc_2084 : MFVideoTransFunc_sRGB);
     outType->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
     HRESULT hr = E_FAIL;
     if (hevc) {
-        outType->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8);
+        outType->SetUINT32(MF_MT_MPEG2_PROFILE, hdr_ ? eAVEncH265VProfile_Main_420_10 : eAVEncH265VProfile_Main_420_8);
         hr = mft_->SetOutputType(outStreamId_, outType.Get(), 0);
     } else {
         static constexpr UINT32 kProfiles[] = {
@@ -319,7 +328,7 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
             if (SUCCEEDED(hr)) break;
         }
     }
-    if (FAILED(hr)) {
+    if (FAILED(hr) && !hdr_) {
         outType->DeleteItem(MF_MT_MPEG2_PROFILE);
         hr = mft_->SetOutputType(outStreamId_, outType.Get(), 0);
     }
@@ -328,15 +337,15 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     ComPtr<IMFMediaType> inType;
     if (!requireHr(MFCreateMediaType(&inType), "Create input media type", err) ||
         !requireHr(inType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video), "Set input major type", err) ||
-        !requireHr(inType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12), "Set input subtype", err) ||
+        !requireHr(inType->SetGUID(MF_MT_SUBTYPE, inSubtype), "Set input subtype", err) ||
         !requireHr(MFSetAttributeSize(inType.Get(), MF_MT_FRAME_SIZE, w, h), "Set input frame size", err) ||
         !requireHr(MFSetAttributeRatio(inType.Get(), MF_MT_FRAME_RATE, fps_, 1), "Set input frame rate", err) ||
         !requireHr(MFSetAttributeRatio(inType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1), "Set input PAR", err) ||
         !requireHr(inType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive), "Set input interlace", err))
         return false;
-    inType->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
-    inType->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
-    inType->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_sRGB);
+    inType->SetUINT32(MF_MT_YUV_MATRIX, hdr_ ? MFVideoTransferMatrix_BT2020_10 : MFVideoTransferMatrix_BT709);
+    inType->SetUINT32(MF_MT_VIDEO_PRIMARIES, hdr_ ? MFVideoPrimaries_BT2020 : MFVideoPrimaries_BT709);
+    inType->SetUINT32(MF_MT_TRANSFER_FUNCTION, hdr_ ? MFVideoTransFunc_2084 : MFVideoTransFunc_sRGB);
     inType->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
     if (!requireHr(mft_->SetInputType(inStreamId_, inType.Get(), 0), "SetInputType", err)) return false;
 

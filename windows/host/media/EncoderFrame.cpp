@@ -322,11 +322,12 @@ bool Encoder::createPoolTexture(ComPtr<ID3D11Texture2D>& out, std::string* err) 
     td.Height = static_cast<UINT>(height_);
     td.MipLevels = 1;
     td.ArraySize = 1;
-    td.Format = DXGI_FORMAT_NV12;
+    td.Format = hdr_ ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
     td.SampleDesc.Count = 1;
     td.Usage = D3D11_USAGE_DEFAULT;
     td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    return requireHr(encodeDevice_->CreateTexture2D(&td, nullptr, &out), "Create encoder NV12 texture", err);
+    return requireHr(encodeDevice_->CreateTexture2D(&td, nullptr, &out),
+                     hdr_ ? "Create encoder P010 texture" : "Create encoder NV12 texture", err);
 }
 
 bool Encoder::acquirePoolTexture(IMFSample* sample, ComPtr<ID3D11Texture2D>& out, std::string* err) {
@@ -366,20 +367,20 @@ bool Encoder::uploadNv12ToTexture(ID3D11Texture2D* dstTex, const uint8_t* srcDat
         td.Height = static_cast<UINT>(height_);
         td.MipLevels = 1;
         td.ArraySize = 1;
-        td.Format = DXGI_FORMAT_NV12;
+        td.Format = hdr_ ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
         td.SampleDesc.Count = 1;
         td.Usage = D3D11_USAGE_STAGING;
         td.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         if (!requireHr(encodeDevice_->CreateTexture2D(&td, nullptr, &uploadStaging_),
-                       "Create NV12 upload staging texture", err))
+                       "Create upload staging texture", err))
             return false;
     }
     D3D11_MAPPED_SUBRESOURCE dst{};
     if (!requireHr(context_->Map(uploadStaging_.Get(), 0, D3D11_MAP_WRITE, 0, &dst),
-                   "Map NV12 upload staging texture", err))
+                   "Map upload staging texture", err))
         return false;
     const int rows = height_ * 3 / 2;
-    const size_t rowBytes = static_cast<size_t>(width_);
+    const size_t rowBytes = static_cast<size_t>(width_) * (hdr_ ? 2u : 1u);
     const auto* srcRow = srcData;
     auto* dstRow = static_cast<uint8_t*>(dst.pData);
     for (int y = 0; y < rows; ++y) {

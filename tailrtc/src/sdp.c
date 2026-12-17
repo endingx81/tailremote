@@ -76,16 +76,24 @@ static int score_h264_entry(const sdp_pt_entry_t *e)
     return score;
 }
 
-static int score_h265_entry(const sdp_pt_entry_t *e)
+static int score_h265_entry(const sdp_pt_entry_t *e, int prefer_main10)
 {
     int score = 100;
-    /* Prefer Main profile (profile-id=1) over Main 10 (2) or others */
-    if (e->h265_profile_id == 1) {
-        score += 500;
-    } else if (e->h265_profile_id == 0) {
-        score += 200;
+    if (prefer_main10) {
+        if (e->h265_profile_id == 2) {
+            score += 500;
+        } else if (e->h265_profile_id == 1) {
+            score += 200;
+        } else if (e->h265_profile_id == 0) {
+            score += 100;
+        }
+    } else {
+        if (e->h265_profile_id == 1) {
+            score += 500;
+        } else if (e->h265_profile_id == 0) {
+            score += 200;
+        }
     }
-    /* Prefer higher HEVC level (max-recv-level-id overrides level-id per RFC 7798 §7.2.2) */
     int level = e->h265_max_recv_level_id > 0 ? e->h265_max_recv_level_id : e->h265_level_id;
     if (level > 0) {
         score += level;
@@ -549,6 +557,17 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
         return -2;
     }
 
+    int prefer_main10 = 0;
+    int want_h265 = 0;
+    if (preferred_codec) {
+        if (str_eq_ci(preferred_codec, "H265-MAIN10") || str_eq_ci(preferred_codec, "HEVC-MAIN10")) {
+            prefer_main10 = 1;
+            want_h265 = 1;
+        } else if (str_eq_ci(preferred_codec, "H265") || str_eq_ci(preferred_codec, "HEVC")) {
+            want_h265 = 1;
+        }
+    }
+
     /* Find best H.264 (packetization-mode=1) and best H.265 candidates */
     int best_h264_pt = -1;
     int best_h264_score = -1;
@@ -564,18 +583,12 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
             }
         }
         if (pt_table[pt].is_h265) {
-            int s = score_h265_entry(&pt_table[pt]);
+            int s = score_h265_entry(&pt_table[pt], prefer_main10);
             if (best_h265_pt < 0 || s > best_h265_score) {
                 best_h265_score = s;
                 best_h265_pt = pt;
             }
         }
-    }
-
-    int want_h265 = 0;
-    if (preferred_codec &&
-        (str_eq_ci(preferred_codec, "H265") || str_eq_ci(preferred_codec, "HEVC"))) {
-        want_h265 = 1;
     }
 
     int chosen_pt = -1;
@@ -609,6 +622,8 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
         } else {
             copy_str(out->h264_profile_level_id, sizeof(out->h264_profile_level_id), "42e01f", 6);
         }
+    } else if (out->video_codec == TAILRTC_CODEC_H265) {
+        out->h265_profile_id = sel->h265_profile_id;
     }
 
     /* Find matching RTX payload type (apt == chosen_pt) */

@@ -39,7 +39,7 @@ public:
 
     bool open(ID3D11Device* device, const std::string& backend, int width, int height, int fps, int bitrate,
               ID3D11Device* encodeDevice = nullptr, std::string* err = nullptr,
-              H264Profile h264Profile = H264Profile::Baseline);
+              H264Profile h264Profile = H264Profile::Baseline, bool hdr = false);
     using Packet = std::function<void(const EncodedPacket&)>;
     void setPacketCallback(Packet callback);
     bool encode(ID3D11Texture2D* texture, int64_t pts, bool key,
@@ -126,6 +126,7 @@ private:
     bool hasLastPts_ = false;
     bool async_ = false;
     bool software_ = false;
+    bool hdr_ = false;
     bool vbrRateControl_ = false;
     bool nvencVbr_ = false;
     bool providesSamples_ = false;
@@ -149,7 +150,7 @@ std::vector<std::string> encoders(UINT vendor, VideoCodec codec = VideoCodec::H2
 std::unique_ptr<Encoder> selectEncoder(ID3D11Texture2D* sample, UINT vendor, VideoCodec codec, int fps, int bitrate,
                                       std::string& implementation, const std::vector<std::string>& failed,
                                       std::string* err = nullptr,
-                                      H264Profile h264Profile = H264Profile::Baseline);
+                                      H264Profile h264Profile = H264Profile::Baseline, bool hdr = false);
 std::unique_ptr<Encoder> selectSoftwareEncoder(int width, int height, VideoCodec codec, int fps, int bitrate,
                                                std::string& implementation, const std::vector<std::string>& failed,
                                                std::string* err = nullptr,
