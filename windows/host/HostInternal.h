@@ -37,6 +37,7 @@ struct HostState {
     DirectConfig directCfg;
     std::string directError;
     std::string lastSessionError;
+    std::string lastSessionErrorCode;
     uint64_t lastSessionErrorAtMs = 0;
     std::string lastVddInstallError;
     AuthFailures authFailures;
@@ -51,6 +52,16 @@ struct HostState {
 
     explicit HostState(std::wstring transferDir = {}) : transfer(std::move(transferDir)) {}
 };
+inline void recordSessionDiagLocked(HostState& state, const SessionDiag& d) {
+    if (!d.error.empty()) {
+        state.lastSessionError = d.error;
+        state.lastSessionErrorCode = d.errorCode;
+        state.lastSessionErrorAtMs = GetTickCount64();
+    } else if (d.connectedAtMs > state.lastSessionErrorAtMs) {
+        state.lastSessionError.clear();
+        state.lastSessionErrorCode.clear();
+    }
+}
 void reply(Res& res, const MutJsonDoc& body, int status = 200);
 void replyEmpty(Res& res, int status = 200);
 void replyError(Res& res, std::string_view msg, int status = 400);

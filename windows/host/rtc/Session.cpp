@@ -513,6 +513,7 @@ SessionDiag Session::diagnostics() const {
     d.capture = stats->capture;
     d.colorConvert = stats->colorConvert;
     d.error = stats->error;
+    d.errorCode = stats->errorCode;
     d.width = stats->width;
     d.height = stats->height;
     d.fps = stats->captureFps.load(std::memory_order_relaxed);

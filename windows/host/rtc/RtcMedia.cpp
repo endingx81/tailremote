@@ -389,6 +389,7 @@ VideoPipeline::VideoPipeline(Display display,
                                     stats->hdr = desktop->isHdrOutput();
                                     stats->targetBitrate = rate;
                                     stats->error.clear();
+                                    stats->errorCode.clear();
                                 }
                             } else if (appliedBitrate != rate) {
                                 encoder->setBitrate(rate);
@@ -423,10 +424,17 @@ VideoPipeline::VideoPipeline(Display display,
                                 lastSent = now;
                                 if (!changed && settleRemaining > 0) --settleRemaining;
                                 encoded = true;
+                                if (consecutiveErrors > 0) {
+                                    consecutiveErrors = 0;
+                                    std::lock_guard lock(stats->mutex);
+                                    stats->error.clear();
+                                    stats->errorCode.clear();
+                                }
                             } else {
                                 {
                                     std::lock_guard lock(stats->mutex);
                                     stats->error = encErr;
+                                    stats->errorCode.clear();
                                 }
                                 if (encoder) {
                                     failed.push_back(implementation);
@@ -482,8 +490,10 @@ VideoPipeline::VideoPipeline(Display display,
                 if (iterFailed) {
                     if (checkThreadInputDesktop().mismatch) return ThreadExit::DesktopSwitch;
                     ++consecutiveErrors;
+                    const char* errCode = resolveCaptureErrorCode(isCurrentProcessSessionLocked());
                     std::lock_guard lock(stats->mutex);
                     stats->error = iterErr.empty() ? "Windows capture failed" : iterErr;
+                    stats->errorCode = errCode;
                 }
                 if (stop.stop_requested()) return ThreadExit::Stop;
                 if (switchRequested) {

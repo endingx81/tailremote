@@ -18,6 +18,7 @@ struct StreamStats {
     std::string capture;
     std::string colorConvert;
     std::string error;
+    std::string errorCode;
     int frames = 0, targetBitrate = 0;
     std::atomic_int captureFps{60};
     std::atomic_bool showCursor{false};

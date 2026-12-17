@@ -47,6 +47,7 @@
   "conn.activeOtherTab": "此顯示器已在另一個分頁中開啟。",
   "conn.directionSwitched": "控制權已切換至對方桌面。",
   "conn.lost": "連線已中斷。",
+  "conn.sessionLocked": "Windows 已鎖定。請在主機解鎖或開啟「遠端解鎖」。",
   "conn.reverseControl": "{name} 正在控制此裝置。切換後將中斷對方與本機的遠端桌面連線。",
   "conn.kept": "已保留現有連線。",
   "toolbar.aria": "桌面控制列",

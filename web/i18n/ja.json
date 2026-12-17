@@ -47,6 +47,7 @@
   "conn.activeOtherTab": "このディスプレイは別のタブで表示中です。",
   "conn.directionSwitched": "操作対象が相手のデスクトップに切り替わりました。",
   "conn.lost": "接続が切断されました。",
+  "conn.sessionLocked": "Windows がロックされています。ホストでロック解除するか、リモートロック解除を有効にしてください。",
   "conn.reverseControl": "{name} がこのデバイスを操作中です。切り替えると現在のリモートセッションが切断されます。",
   "conn.kept": "既存の接続を維持しました。",
   "toolbar.aria": "デスクトップコントロール",

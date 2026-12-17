@@ -116,6 +116,28 @@ export function resolveSlowConnectActions({
   };
 }
 
+const CAPTURE_CAUSE_CONTEXTS = new Set([
+  'Web Viewer reconnect',
+  'WebRTC video stream',
+  'WebRTC session',
+  'WebRTC signaling',
+]);
+
+export function shouldProbeHostCaptureCause(aiDiag) {
+  return Boolean(aiDiag && CAPTURE_CAUSE_CONTEXTS.has(aiDiag.context));
+}
+
+export function resolveHostCaptureCause(status) {
+  if (status?.lastSessionErrorCode === 'session-locked') {
+    return {
+      code: 'session-locked',
+      message: t('conn.sessionLocked'),
+      rawError: typeof status.lastSessionError === 'string' ? status.lastSessionError : '',
+    };
+  }
+  return null;
+}
+
 let activeTouchCursorShape = 'default';
 let activeOverlay = null;
 
@@ -186,7 +208,30 @@ export function initOverlay({
   let aiCopyResetTimer = null;
   let slowConnectTimer;
   let slowConnectPoll;
+  let connectionShowSeq = 0;
+  let hostCauseProbeInFlight = null;
+  let hostCauseProbeAt = 0;
+  let hostCauseCached = null;
   activeTouchCursorShape = 'default';
+
+  const probeHostCaptureCause = async (force = false) => {
+    const now = Date.now();
+    if (!force && now - hostCauseProbeAt < 1500) return hostCauseCached;
+    if (hostCauseProbeInFlight) return hostCauseProbeInFlight;
+    hostCauseProbeInFlight = (async () => {
+      try {
+        const status = await api('/api/status');
+        hostCauseCached = resolveHostCaptureCause(status);
+        hostCauseProbeAt = Date.now();
+        return hostCauseCached;
+      } catch {
+        return null;
+      } finally {
+        hostCauseProbeInFlight = null;
+      }
+    })();
+    return hostCauseProbeInFlight;
+  };
 
   const clearCompletedUpdateVersion = () => {
     completedUpdateVersion = null;
@@ -470,6 +515,8 @@ export function initOverlay({
     if (prefs) statusParts.push(`codec=${prefs.codec}, fps=${prefs.fps}, mode=${prefs.dataSaver ? 'dataSaver' : 'auto'}`);
     if (host?.networkPath) statusParts.push(`path=${host.networkPath}`);
     if (host?.virtualDisplayDriverDisabled) statusParts.push('vdd=disabled');
+    if (diag.hostErrorCode) statusParts.push(`hostCause=${diag.hostErrorCode}`);
+    if (diag.hostError) statusParts.push(`hostError=${diag.hostError}`);
     if (rtcStats) statusParts.push(rtcStats);
     const status = redactToken(statusParts.join(', '));
     if (isZh) {
@@ -480,6 +527,7 @@ export function initOverlay({
 
   const showConnection = (title, failed = false, aiDiag = null) => {
     if (hostUpdating) return;
+    const seq = ++connectionShowSeq;
     $('connectionSub').hidden = true;
     clearConnectOverlay();
     $('connection').hidden = false;
@@ -502,6 +550,18 @@ export function initOverlay({
       lastAIDiag = aiDiag;
       copyBtn.hidden = false;
       void refreshRtcStats?.();
+      if (shouldProbeHostCaptureCause(aiDiag)) {
+        void probeHostCaptureCause(true).then((cause) => {
+          if (seq !== connectionShowSeq || hostUpdating || $('connection').hidden || !$('connection').classList.contains('failed')) return;
+          if (!cause) return;
+          $('connectionTitle').textContent = cause.message;
+          $('dataSaverButton').hidden = true;
+          $('fallbackH264Button').hidden = true;
+          if (lastAIDiag === aiDiag) {
+            lastAIDiag = { ...aiDiag, hostErrorCode: cause.code, hostError: cause.rawError };
+          }
+        });
+      }
     } else {
       lastAIDiag = null;
       copyBtn.hidden = true;
@@ -536,6 +596,15 @@ export function initOverlay({
       if (ice !== 'connected' && ice !== 'completed') {
         sub.textContent = t('conn.diagIce');
       } else if (pkts === 0) {
+        const cause = await probeHostCaptureCause();
+        if (hostUpdating || getCurrent() !== curSession || $('connection').hidden || $('connection').classList.contains('failed')) return;
+        if (cause) {
+          sub.textContent = cause.message;
+          sub.hidden = false;
+          $('dataSaverButton').hidden = true;
+          $('fallbackH264Button').hidden = true;
+          return;
+        }
         sub.textContent = t('conn.diagNoVideo');
       } else {
         sub.textContent = t('conn.diagDecode');

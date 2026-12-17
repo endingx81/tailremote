@@ -47,6 +47,7 @@
   "conn.activeOtherTab": "Esta pantalla está activa en otra pestaña.",
   "conn.directionSwitched": "El control cambió al otro escritorio.",
   "conn.lost": "Conexión perdida.",
+  "conn.sessionLocked": "Windows está bloqueado. Desbloquéalo en el host o activa el desbloqueo remoto.",
   "conn.reverseControl": "{name} está controlando este dispositivo. Al cambiar se desconectarán las sesiones remotas con este equipo.",
   "conn.kept": "Se mantuvo la conexión actual.",
   "toolbar.aria": "Controles del escritorio",

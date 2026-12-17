@@ -47,6 +47,7 @@
   "conn.activeOtherTab": "Esta tela está ativa em outra aba.",
   "conn.directionSwitched": "Controle alternado para o outro computador.",
   "conn.lost": "Conexão perdida.",
+  "conn.sessionLocked": "O Windows está bloqueado. Desbloqueie no host ou ative o Desbloqueio Remoto.",
   "conn.reverseControl": "{name} está controlando este dispositivo. Alternar encerrará as sessões remotas dele.",
   "conn.kept": "Conexão atual mantida.",
   "toolbar.aria": "Controles da área de trabalho",

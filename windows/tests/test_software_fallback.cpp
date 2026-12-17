@@ -208,6 +208,11 @@ void testSystemCursorHiddenPolicy() {
     CHECK(!isSystemCursorHidden(true, 0x00000001u, true));
 }
 
+void testCaptureErrorCodePolicy() {
+    CHECK(std::strcmp(resolveCaptureErrorCode(true), "session-locked") == 0);
+    CHECK(std::strcmp(resolveCaptureErrorCode(false), "") == 0);
+}
+
 int main() {
     testSoftwareFallbackPolicy();
     testSoftwareBridgeRecoveryPolicy();
@@ -215,6 +220,7 @@ int main() {
     testBgraToNv12Bt709Colors();
     testBgraToNv12OddDimensionsAndSubsampling();
     testSystemCursorHiddenPolicy();
+    testCaptureErrorCodePolicy();
     std::printf("PASS test_software_fallback (%d checks)\n", g_checks);
     return 0;
 }

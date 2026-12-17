@@ -47,6 +47,7 @@
   "conn.activeOtherTab": "Cet écran est actif dans un autre onglet.",
   "conn.directionSwitched": "Le contrôle a été transféré à l’autre bureau.",
   "conn.lost": "Connexion perdue.",
+  "conn.sessionLocked": "Windows est verrouillé. Déverrouillez-le sur l’hôte ou activez le déverrouillage à distance.",
   "conn.reverseControl": "{name} contrôle cet appareil. Basculer déconnectera sa session à distance.",
   "conn.kept": "Connexion existante conservée.",
   "toolbar.aria": "Contrôles du bureau",

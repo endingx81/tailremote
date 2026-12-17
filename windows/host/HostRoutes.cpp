@@ -1,5 +1,6 @@
 #include "HostInternal.h"
 #include "DisplayModes.h"
+#include "media/DesktopSync.h"
 #include "Service.h"
 #include "VirtualDisplay.h"
 #include "WakeOnLAN.h"
@@ -250,12 +251,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         auto sessArr = payload.addArr("sessions");
         for (const auto& [sid, active] : sessions) {
             auto d = active.session->diagnostics();
-            if (!d.error.empty()) {
-                lastSessionError = d.error;
-                lastSessionErrorAtMs = GetTickCount64();
-            } else if (d.connectedAtMs > lastSessionErrorAtMs) {
-                lastSessionError.clear();
-            }
+            recordSessionDiagLocked(state, d);
             auto item = sessArr.pushObj();
             item.set("id", sid)
                 .set("direct", active.direct)
@@ -279,10 +275,16 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 }
             }
         }
+        if (state.lastSessionErrorCode == "session-locked" && !isCurrentProcessSessionLocked()) {
+            state.lastSessionErrorCode.clear();
+        }
         if (!lastSessionError.empty()) {
             payload.set("lastSessionError", lastSessionError);
         }
-        if (vdd::isDriverInstalled()) {
+        if (!state.lastSessionErrorCode.empty()) {
+            payload.set("lastSessionErrorCode", state.lastSessionErrorCode);
+        }
+        if (vddState != vdd::DriverState::NotInstalled) {
             state.lastVddInstallError.clear();
         } else if (!state.lastVddInstallError.empty()) {
             payload.set("lastVddInstallError", state.lastVddInstallError);

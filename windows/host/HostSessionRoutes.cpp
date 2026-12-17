@@ -194,6 +194,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 std::lock_guard lock(mutex);
                 sessions.erase(key);
                 lastSessionError = msg;
+                state.lastSessionErrorCode.clear();
                 lastSessionErrorAtMs = GetTickCount64();
             }
             return replyError(res, msg, 400);
@@ -285,7 +286,10 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                     }
                 }
             }
-            if (r.method == "DELETE") sessions.erase(i);
+            if (r.method == "DELETE") {
+                recordSessionDiagLocked(state, session->diagnostics());
+                sessions.erase(i);
+            }
         }
         if (r.method == "DELETE") return replyEmpty(res);
         if (r.method == "POST" && r.path.ends_with("/stream")) {
@@ -369,6 +373,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                   .set("hdr", s.hdr)
                   .set("totalEncodeTime", s.seconds)
                   .set("error", s.error);
+        if (!s.errorCode.empty()) doc.root().set("errorCode", s.errorCode);
         if (!networkPath.empty()) doc.root().set("networkPath", networkPath);
         reply(res, doc);
     };

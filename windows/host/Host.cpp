@@ -421,13 +421,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                 {
                     std::lock_guard lock(mutex);
                     for (const auto& [k, active] : sessions) {
-                        auto d = active.session->diagnostics();
-                        if (!d.error.empty()) {
-                            lastSessionError = d.error;
-                            lastSessionErrorAtMs = GetTickCount64();
-                        } else if (d.connectedAtMs > lastSessionErrorAtMs) {
-                            lastSessionError.clear();
-                        }
+                        recordSessionDiagLocked(state, active.session->diagnostics());
                     }
                     for (auto it = sessions.begin(); it != sessions.end(); ) {
                         if (it->second.session->expired()) {

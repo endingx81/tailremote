@@ -47,6 +47,7 @@
   "conn.activeOtherTab": "Dieser Bildschirm ist in einem anderen Tab aktiv.",
   "conn.directionSwitched": "Steuerung wurde auf den anderen Desktop übertragen.",
   "conn.lost": "Verbindung unterbrochen.",
+  "conn.sessionLocked": "Windows ist gesperrt. Entsperre den Host oder aktiviere „Fernentsperrung“.",
   "conn.reverseControl": "{name} steuert dieses Gerät. Beim Wechseln werden die aktiven Sitzungen getrennt.",
   "conn.kept": "Bestehende Verbindung beibehalten.",
   "toolbar.aria": "Desktop-Steuerung",

@@ -34,6 +34,7 @@ struct SessionDiag {
     std::string capture;
     std::string colorConvert;
     std::string error;
+    std::string errorCode;
     int width = 0;
     int height = 0;
     int fps = 0;
