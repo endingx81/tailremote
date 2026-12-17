@@ -409,7 +409,7 @@ int tr_vaapi_import_dmabuf_via_vpp(tr_vaapi_ctx_t *enc, const tr_frame_t *frame)
 
     pp.output_color_properties.color_range              = VA_SOURCE_RANGE_REDUCED;
     pp.output_color_properties.colour_primaries         = 1; /* BT.709 */
-    pp.output_color_properties.transfer_characteristics = 1; /* BT.709 */
+    pp.output_color_properties.transfer_characteristics = 13; /* sRGB */
     pp.output_color_properties.matrix_coefficients      = 1; /* BT.709 */
 
     VABufferID pp_buf = VA_INVALID_ID;

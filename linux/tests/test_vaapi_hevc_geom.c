@@ -75,12 +75,11 @@ typedef struct {
     size_t  bit_pos;
 } rbsp_reader_t;
 
-static void rbsp_from_nal(const uint8_t *nal, size_t nal_len, rbsp_reader_t *r) {
+static void rbsp_from_nal_hdr(const uint8_t *nal, size_t nal_len, size_t hdr_len, rbsp_reader_t *r) {
     memset(r, 0, sizeof(*r));
-    /* Skip 2-byte HEVC NAL header and strip emulation prevention 0x03 bytes */
-    CHECK(nal_len > 2U);
+    CHECK(nal_len > hdr_len);
     int zeros = 0;
-    for (size_t i = 2; i < nal_len && r->len < sizeof(r->buf); i++) {
+    for (size_t i = hdr_len; i < nal_len && r->len < sizeof(r->buf); i++) {
         uint8_t b = nal[i];
         if (zeros == 2 && b == 0x03U) {
             zeros = 0;
@@ -89,6 +88,10 @@ static void rbsp_from_nal(const uint8_t *nal, size_t nal_len, rbsp_reader_t *r) 
         r->buf[r->len++] = b;
         zeros = (b == 0x00U) ? (zeros + 1) : 0;
     }
+}
+
+static void rbsp_from_nal(const uint8_t *nal, size_t nal_len, rbsp_reader_t *r) {
+    rbsp_from_nal_hdr(nal, nal_len, 2U, r);
 }
 
 static uint32_t rbsp_u(rbsp_reader_t *r, int n) {
@@ -177,6 +180,99 @@ static void parse_sps_geom(const uint8_t *sps_nal, size_t sps_len,
     *out_diff_tb     = rbsp_ue(&r);
     *out_depth_inter = rbsp_ue(&r);
     *out_depth_intra = rbsp_ue(&r);
+
+    CHECK(rbsp_u(&r, 1) == 0U); /* scaling_list_enabled_flag */
+    (void)rbsp_u(&r, 1);        /* amp_enabled_flag */
+    (void)rbsp_u(&r, 1);        /* sample_adaptive_offset_enabled_flag */
+    CHECK(rbsp_u(&r, 1) == 0U); /* pcm_enabled_flag */
+    uint32_t num_rps = rbsp_ue(&r);
+    CHECK(num_rps == 1U);
+    uint32_t num_neg = rbsp_ue(&r);
+    uint32_t num_pos = rbsp_ue(&r);
+    for (uint32_t i = 0; i < num_neg + num_pos; i++) {
+        (void)rbsp_ue(&r);
+        (void)rbsp_u(&r, 1);
+    }
+    CHECK(rbsp_u(&r, 1) == 0U); /* long_term_ref_pics_present_flag */
+    (void)rbsp_u(&r, 1);        /* sps_temporal_mvp_enabled_flag */
+    (void)rbsp_u(&r, 1);        /* strong_intra_smoothing_enabled_flag */
+
+    CHECK(rbsp_u(&r, 1) == 1U); /* vui_parameters_present_flag */
+    CHECK(rbsp_u(&r, 1) == 0U); /* aspect_ratio_info_present_flag */
+    CHECK(rbsp_u(&r, 1) == 0U); /* overscan_info_present_flag */
+    CHECK(rbsp_u(&r, 1) == 1U); /* video_signal_type_present_flag */
+    CHECK(rbsp_u(&r, 3) == 5U); /* video_format */
+    CHECK(rbsp_u(&r, 1) == 0U); /* video_full_range_flag = limited */
+    CHECK(rbsp_u(&r, 1) == 1U); /* colour_description_present_flag */
+    CHECK(rbsp_u(&r, 8) == 1U); /* colour_primaries = BT.709 */
+    CHECK(rbsp_u(&r, 8) == 13U); /* transfer_characteristics = sRGB */
+    CHECK(rbsp_u(&r, 8) == 1U); /* matrix_coefficients = BT.709 */
+}
+
+static void check_h264_sps_vui(VAProfile profile) {
+    memset(&g_mock, 0, sizeof(g_mock));
+    tr_vaapi_ctx_t enc;
+    memset(&enc, 0, sizeof(enc));
+    enc.libs.vaCreateBuffer = mock_vaCreateBuffer;
+    enc.codec               = TR_CODEC_H264;
+    enc.va_profile          = profile;
+    enc.va_entrypoint       = VAEntrypointEncSlice;
+    enc.rc_mode             = VA_RC_CBR;
+    enc.packed_hdr_caps     = VA_ENC_PACKED_HEADER_SEQUENCE | VA_ENC_PACKED_HEADER_PICTURE;
+    enc.enc_w               = 1920;
+    enc.enc_h               = 1080;
+    enc.aligned_w           = 1920;
+    enc.aligned_h           = 1088;
+    enc.fps                 = 60;
+    enc.bitrate_bps         = 8000000;
+    enc.level_idc           = 42;
+
+    VABufferID bufs[16];
+    int nbufs = 0;
+    CHECK(tr_vaapi_build_h264_buffers(&enc, true, bufs, &nbufs, 16) == 0);
+    CHECK(g_mock.packed_seq_len > 5U);
+    CHECK(g_mock.packed_seq[0] == 0 && g_mock.packed_seq[1] == 0 &&
+          g_mock.packed_seq[2] == 0 && g_mock.packed_seq[3] == 1);
+    CHECK((g_mock.packed_seq[4] & 0x1FU) == 7U);
+
+    rbsp_reader_t r;
+    rbsp_from_nal_hdr(g_mock.packed_seq + 4U, g_mock.packed_seq_len - 4U, 1U, &r);
+    uint32_t profile_idc = rbsp_u(&r, 8);
+    (void)rbsp_u(&r, 8); /* constraint flags + reserved */
+    (void)rbsp_u(&r, 8); /* level_idc */
+    (void)rbsp_ue(&r);   /* seq_parameter_set_id */
+    if (profile_idc == 100U) {
+        (void)rbsp_ue(&r);          /* chroma_format_idc */
+        (void)rbsp_ue(&r);          /* bit_depth_luma_minus8 */
+        (void)rbsp_ue(&r);          /* bit_depth_chroma_minus8 */
+        (void)rbsp_u(&r, 1);        /* qpprime_y_zero_transform_bypass_flag */
+        CHECK(rbsp_u(&r, 1) == 0U); /* seq_scaling_matrix_present_flag */
+    }
+    (void)rbsp_ue(&r);              /* log2_max_frame_num_minus4 */
+    CHECK(rbsp_ue(&r) == 0U);       /* pic_order_cnt_type */
+    (void)rbsp_ue(&r);              /* log2_max_pic_order_cnt_lsb_minus4 */
+    (void)rbsp_ue(&r);              /* max_num_ref_frames */
+    (void)rbsp_u(&r, 1);            /* gaps_in_frame_num_value_allowed_flag */
+    (void)rbsp_ue(&r);              /* pic_width_in_mbs_minus1 */
+    (void)rbsp_ue(&r);              /* pic_height_in_map_units_minus1 */
+    CHECK(rbsp_u(&r, 1) == 1U);     /* frame_mbs_only_flag */
+    (void)rbsp_u(&r, 1);            /* direct_8x8_inference_flag */
+    if (rbsp_u(&r, 1) != 0U) {
+        (void)rbsp_ue(&r);
+        (void)rbsp_ue(&r);
+        (void)rbsp_ue(&r);
+        (void)rbsp_ue(&r);
+    }
+    CHECK(rbsp_u(&r, 1) == 1U);     /* vui_parameters_present_flag */
+    CHECK(rbsp_u(&r, 1) == 0U);     /* aspect_ratio_info_present_flag */
+    CHECK(rbsp_u(&r, 1) == 0U);     /* overscan_info_present_flag */
+    CHECK(rbsp_u(&r, 1) == 1U);     /* video_signal_type_present_flag */
+    CHECK(rbsp_u(&r, 3) == 5U);     /* video_format */
+    CHECK(rbsp_u(&r, 1) == 0U);     /* video_full_range_flag = limited */
+    CHECK(rbsp_u(&r, 1) == 1U);     /* colour_description_present_flag */
+    CHECK(rbsp_u(&r, 8) == 1U);     /* colour_primaries = BT.709 */
+    CHECK(rbsp_u(&r, 8) == 13U);    /* transfer_characteristics = sRGB */
+    CHECK(rbsp_u(&r, 8) == 1U);     /* matrix_coefficients = BT.709 */
 }
 
 static uint32_t parse_pps_diff_cu_qp_delta_depth(const uint8_t *pps_nal, size_t pps_len) {
@@ -369,6 +465,9 @@ int main(void) {
     check_buffers_and_bitstream(VA_ATTRIB_NOT_SUPPORTED, 1280, 720, 64, 240);
     check_buffers_and_bitstream(VA_ATTRIB_NOT_SUPPORTED, 1920, 1080, 64, 510);
     check_buffers_and_bitstream(VA_ATTRIB_NOT_SUPPORTED, 3024, 1964, 64, 1488);
+
+    check_h264_sps_vui(VAProfileH264High);
+    check_h264_sps_vui(VAProfileH264ConstrainedBaseline);
 
     puts("test_vaapi_hevc_geom: all checks passed");
     return 0;
