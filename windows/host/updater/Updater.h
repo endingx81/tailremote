@@ -99,6 +99,9 @@ bool isInstalledBuild();
 // Computes lowercase 64-hex SHA-256 of a file using Windows CNG (BCrypt).
 std::string computeFileSha256(const std::wstring& filePath);
 
+// Returns the raw WinVerifyTrust status for a file (ERROR_SUCCESS on valid signature).
+long verifyAuthenticodeSignature(const std::wstring& filePath);
+
 // Checks whether a PE file has a valid Authenticode signature via WinVerifyTrust.
 bool isAuthenticodeSigned(const std::wstring& filePath);
 

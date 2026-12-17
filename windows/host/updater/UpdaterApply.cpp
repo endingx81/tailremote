@@ -251,7 +251,7 @@ std::string computeFileSha256(const std::wstring& filePath) {
     return out;
 }
 
-bool isAuthenticodeSigned(const std::wstring& filePath) {
+long verifyAuthenticodeSignature(const std::wstring& filePath) {
     auto verifyWithFlags = [&](DWORD provFlags) -> LONG {
         WINTRUST_FILE_INFO fileInfo{};
         fileInfo.cbStruct = sizeof(fileInfo);
@@ -279,7 +279,11 @@ bool isAuthenticodeSigned(const std::wstring& filePath) {
     if (status == CERT_E_UNTRUSTEDROOT || status == CERT_E_CHAINING) {
         status = verifyWithFlags(0);
     }
-    return status == ERROR_SUCCESS;
+    return status;
+}
+
+bool isAuthenticodeSigned(const std::wstring& filePath) {
+    return verifyAuthenticodeSignature(filePath) == ERROR_SUCCESS;
 }
 
 ApplyResult downloadAndApplyUpdate(const UpdateInfo& info,

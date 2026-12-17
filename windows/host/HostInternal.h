@@ -38,6 +38,7 @@ struct HostState {
     std::string directError;
     std::string lastSessionError;
     uint64_t lastSessionErrorAtMs = 0;
+    std::string lastVddInstallError;
     AuthFailures authFailures;
     Rtc rtc;
     Transfer transfer;

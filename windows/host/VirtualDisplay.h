@@ -19,6 +19,7 @@ struct InstallResult {
     bool ok = false;
     bool cancelled = false;
     std::string error;
+    std::string detail;
 };
 
 // Returns pinned 26.12.3 spec for Windows x64,

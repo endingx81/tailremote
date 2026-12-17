@@ -269,40 +269,52 @@ bool applyModeToDevice(const std::wstring& deviceName, int targetW, int targetH,
            ChangeDisplaySettingsExW(deviceName.c_str(), &best, nullptr, 0, nullptr) == DISP_CHANGE_SUCCESSFUL;
 }
 
-bool installRootMttVddDevice(const std::wstring& infPath) {
+bool installRootMttVddDevice(const std::wstring& infPath, policy::InstallStage* failStage, DWORD* failErr) {
     if (isDriverInstalled()) return true;
+    auto recordFail = [&](policy::InstallStage stage, DWORD err) {
+        if (failStage) *failStage = stage;
+        if (failErr) *failErr = err;
+        return false;
+    };
 
     GUID classGuid = GUID_DEVCLASS_DISPLAY;
     HDEVINFO devInfo = SetupDiCreateDeviceInfoList(&classGuid, nullptr);
-    if (devInfo == INVALID_HANDLE_VALUE) return false;
+    if (devInfo == INVALID_HANDLE_VALUE) return recordFail(policy::InstallStage::DeviceCreate, GetLastError());
 
     SP_DEVINFO_DATA devData{};
     devData.cbSize = sizeof(devData);
     bool created = SetupDiCreateDeviceInfoW(devInfo, L"MttVDD", &classGuid, L"Virtual Display Driver",
                                             nullptr, DICD_GENERATE_ID, &devData) != FALSE;
     if (!created) {
+        DWORD err = GetLastError();
         SetupDiDestroyDeviceInfoList(devInfo);
-        return false;
+        return recordFail(policy::InstallStage::DeviceCreate, err);
     }
 
     const wchar_t hwId[] = L"Root\\MttVDD\0";
-    bool ok = SetupDiSetDeviceRegistryPropertyW(devInfo, &devData, SPDRP_HARDWAREID,
-                                                reinterpret_cast<const BYTE*>(hwId), sizeof(hwId)) != FALSE &&
-              SetupDiCallClassInstaller(DIF_REGISTERDEVICE, devInfo, &devData) != FALSE;
-    if (!ok) {
+    if (SetupDiSetDeviceRegistryPropertyW(devInfo, &devData, SPDRP_HARDWAREID,
+                                          reinterpret_cast<const BYTE*>(hwId), sizeof(hwId)) == FALSE) {
+        DWORD err = GetLastError();
         SetupDiDestroyDeviceInfoList(devInfo);
-        return false;
+        return recordFail(policy::InstallStage::DeviceRegister, err);
+    }
+    if (SetupDiCallClassInstaller(DIF_REGISTERDEVICE, devInfo, &devData) == FALSE) {
+        DWORD err = GetLastError();
+        SetupDiDestroyDeviceInfoList(devInfo);
+        return recordFail(policy::InstallStage::DeviceRegister, err);
     }
 
     BOOL rebootRequired = FALSE;
     if (!UpdateDriverForPlugAndPlayDevicesW(nullptr, L"Root\\MttVDD", infPath.c_str(),
                                             INSTALLFLAG_FORCE, &rebootRequired)) {
+        DWORD err = GetLastError();
         SetupDiCallClassInstaller(DIF_REMOVE, devInfo, &devData);
         SetupDiDestroyDeviceInfoList(devInfo);
-        return false;
+        return recordFail(policy::InstallStage::DeviceBind, err);
     }
     SetupDiDestroyDeviceInfoList(devInfo);
-    return isDriverInstalled();
+    if (!isDriverInstalled()) return recordFail(policy::InstallStage::DeviceNotDetected, 0);
+    return true;
 }
 
 } // namespace
@@ -637,7 +649,8 @@ bool isProcessElevated() {
     return elevated;
 }
 
-int runInstallVdd(const std::vector<std::wstring>& args) {
+namespace detail {
+int runInstallVddDetailed(const std::vector<std::wstring>& args, std::string* detailOut) {
     // args: ["--install-vdd", driverDir, initialCount, width, height]
     if (args.size() < 2) return 2;
     std::wstring driverDir = args[1];
@@ -669,19 +682,38 @@ int runInstallVdd(const std::vector<std::wstring>& args) {
 
     // 2. Write initial vdd_settings.xml before starting the device so it boots with the exact desired count/mode
     std::string xmlErr;
-    if (!writeSettingsXml(initialCount, width, height, xmlErr)) return 4;
+    if (!writeSettingsXml(initialCount, width, height, xmlErr)) {
+        if (detailOut && !xmlErr.empty()) *detailOut = xmlErr;
+        return 4;
+    }
 
     // 3. Stage driver into Windows Driver Store via pnputil
     auto pnputil = fs::join(sysDir, L"pnputil.exe");
     DWORD pnpCode = 0;
-    runHiddenProcess(pnputil,
-                     L"\"" + pnputil + L"\" /add-driver \"" + infPath + L"\" /install",
-                     45000, &pnpCode);
+    const bool pnpRan = runHiddenProcess(pnputil,
+                                         L"\"" + pnputil + L"\" /add-driver \"" + infPath + L"\" /install",
+                                         45000, &pnpCode);
+    const bool pnpOk = policy::isBenignPnputilExit(pnpRan, pnpCode);
+    if (!pnpOk) {
+        std::string warn = policy::formatInstallFailureDetail(policy::InstallStage::Pnputil, pnpCode, pnpRan, pnpCode);
+        OutputDebugStringA((warn + "\n").c_str());
+    }
 
     // 4. Register and bind Root\MttVDD device node if not already present
     const auto savedPhysical = snapshotPhysicalModes();
     const bool wasInstalled = isDriverInstalled();
-    if (!installRootMttVddDevice(infPath)) return 5;
+    policy::InstallStage bindStage = policy::InstallStage::None;
+    DWORD bindErr = 0;
+    if (!installRootMttVddDevice(infPath, &bindStage, &bindErr)) {
+        const auto effectiveStage = bindErr != 0 ? bindStage
+                                                 : (!pnpOk && pnpCode != 0 ? policy::InstallStage::Pnputil : bindStage);
+        const uint32_t effectiveErr = bindErr != 0 ? static_cast<uint32_t>(bindErr)
+                                                   : (!pnpOk ? static_cast<uint32_t>(pnpCode) : 0u);
+        std::string detail = policy::formatInstallFailureDetail(bindStage, bindErr, pnpRan, pnpCode);
+        OutputDebugStringA((detail + "\n").c_str());
+        if (detailOut) *detailOut = std::move(detail);
+        return static_cast<int>(policy::encodeVddInstallExit(effectiveStage, effectiveErr));
+    }
 
     // 5. If initialCount > 0, wait for the virtual display to attach and apply the requested mode.
     if (initialCount > 0) {
@@ -696,9 +728,17 @@ int runInstallVdd(const std::vector<std::wstring>& args) {
             }
         }
         restorePhysicalModes(savedPhysical);
-        if (!ok) return 6;
+        if (!ok) {
+            if (detailOut) *detailOut = "VDD installed, but applying initial display mode failed";
+            return 6;
+        }
     }
     return 0;
+}
+} // namespace detail
+
+int runInstallVdd(const std::vector<std::wstring>& args) {
+    return detail::runInstallVddDetailed(args, nullptr);
 }
 
 } // namespace tv::vdd

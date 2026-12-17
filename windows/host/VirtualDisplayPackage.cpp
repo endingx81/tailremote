@@ -114,6 +114,7 @@ struct PreparedDriver {
     std::wstring stageDir;
     std::wstring driverDir;
     std::string error;
+    std::string detail;
     bool ok = false;
 };
 
@@ -174,9 +175,22 @@ PreparedDriver prepareVerifiedDriverPackage(const std::wstring& stagePrefix,
         out.error = "Driver package is missing required MttVDD files.";
         return out;
     }
-    if (!updater::isAuthenticodeSigned(dllPath) || !updater::isAuthenticodeSigned(catPath)) {
+    const long dllTrust = updater::verifyAuthenticodeSignature(dllPath);
+    if (dllTrust != ERROR_SUCCESS) {
         fs::removeAll(out.stageDir);
-        out.error = "Virtual Display Driver Authenticode signature check failed.";
+        const uint32_t code = static_cast<uint32_t>(dllTrust);
+        out.error = policy::formatAuthenticodeFailureError(code);
+        out.detail = policy::formatAuthenticodeFailureDetail("MttVDD.dll", code);
+        OutputDebugStringA((out.detail + "\n").c_str());
+        return out;
+    }
+    const long catTrust = updater::verifyAuthenticodeSignature(catPath);
+    if (catTrust != ERROR_SUCCESS) {
+        fs::removeAll(out.stageDir);
+        const uint32_t code = static_cast<uint32_t>(catTrust);
+        out.error = policy::formatAuthenticodeFailureError(code);
+        out.detail = policy::formatAuthenticodeFailureDetail("MttVDD.cat", code);
+        OutputDebugStringA((out.detail + "\n").c_str());
         return out;
     }
 
@@ -195,20 +209,22 @@ InstallResult downloadAndInstallDriverSilent(int initialWidth, int initialHeight
     auto prep = prepareVerifiedDriverPackage(L"stage-silent-", nullptr);
     if (!prep.ok) {
         res.error = prep.error;
+        res.detail = prep.detail;
         return res;
     }
-    int code = runInstallVdd({
+    int code = detail::runInstallVddDetailed({
         L"--install-vdd",
         prep.driverDir,
         createDisplay ? L"1" : L"0",
         std::to_wstring(std::clamp(initialWidth, 640, 5120)),
         std::to_wstring(std::clamp(initialHeight, 480, 2880))
-    });
+    }, &res.detail);
     fs::removeAll(prep.stageDir);
     if (code != 0) {
-        res.error = (code == 6)
-            ? "Virtual Display Driver installed, but failed to apply the requested display mode."
-            : "Virtual Display Driver installation failed (code " + std::to_string(code) + ").";
+        const uint32_t ucode = static_cast<uint32_t>(code);
+        res.error = policy::formatInstallExitError(ucode);
+        if (res.detail.empty()) res.detail = policy::formatInstallExitDetail(ucode);
+        OutputDebugStringA((res.detail + "\n").c_str());
         return res;
     }
     res.ok = isDriverInstalled();
@@ -225,6 +241,7 @@ InstallResult downloadAndInstallDriver(HWND parentHwnd,
     auto prep = prepareVerifiedDriverPackage(L"stage-", onStage);
     if (!prep.ok) {
         res.error = prep.error;
+        res.detail = prep.detail;
         return res;
     }
 
@@ -274,7 +291,9 @@ InstallResult downloadAndInstallDriver(HWND parentHwnd,
         CloseHandle(sei.hProcess);
         fs::removeAll(prep.stageDir);
         if (code != 0) {
-            res.error = "Virtual Display Driver installation failed (code " + std::to_string(code) + ").";
+            res.error = policy::formatInstallExitError(static_cast<uint32_t>(code));
+            res.detail = policy::formatInstallExitDetail(static_cast<uint32_t>(code));
+            OutputDebugStringA((res.detail + "\n").c_str());
             return res;
         }
     }

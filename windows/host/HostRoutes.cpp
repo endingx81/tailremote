@@ -282,6 +282,11 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         if (!lastSessionError.empty()) {
             payload.set("lastSessionError", lastSessionError);
         }
+        if (vdd::isDriverInstalled()) {
+            state.lastVddInstallError.clear();
+        } else if (!state.lastVddInstallError.empty()) {
+            payload.set("lastVddInstallError", state.lastVddInstallError);
+        }
         if (serviceInstalled()) {
             auto childExit = lastServiceChildExit();
             if (childExit.hasExitCode) payload.set("lastServiceChildExitCode", static_cast<uint64_t>(childExit.exitCode));
@@ -568,7 +573,15 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 int pxH = std::clamp(reqH * (hiDPI ? 2 : 1), 480, 2880) & ~1;
                 auto inst = vdd::downloadAndInstallDriverSilent(pxW, pxH, true);
                 if (!inst.ok) {
+                    {
+                        std::lock_guard lock(mutex);
+                        state.lastVddInstallError = inst.detail.empty() ? inst.error : inst.detail;
+                    }
                     return replyError(res, inst.error.empty() ? "Could not install Virtual Display Driver." : inst.error, 500);
+                }
+                {
+                    std::lock_guard lock(mutex);
+                    state.lastVddInstallError.clear();
                 }
                 auto list = available();
                 auto d = std::find_if(list.begin(), list.end(), [](const auto& item){ return vdd::isVirtualOutput(item.name); });
