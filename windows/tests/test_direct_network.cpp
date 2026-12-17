@@ -62,6 +62,38 @@ int main() {
     CHECK(rVpn < rPriv);
     CHECK(rPriv < rOther);
 
+    // 3. Link-local IPv4 host resolution (RFC 3927 169.254.0.0/16)
+    CHECK(isLinkLocalDirectIPv4("169.254.1.2"));
+    CHECK(!isLinkLocalDirectIPv4("192.168.1.2"));
+
+    DirectInterface llEth{"Ethernet", "169.254.10.20", "Ethernet \xC2\xB7 169.254.10.20"};
+    DirectInterface llAlt{"Ethernet 2", "169.254.88.5", "Ethernet 2 \xC2\xB7 169.254.88.5"};
+    const std::vector<DirectInterface> active{wlan};
+    const std::vector<DirectInterface> emptyActive{};
+    const std::vector<DirectInterface> linkLocal{llEth, llAlt};
+    const std::vector<DirectInterface> emptyLinkLocal{};
+
+    // Explicit local 169.254.x.x Host header matches active local link-local interface
+    CHECK(resolveDirectHostIP("169.254.10.20:7444", "169.254.42.9", active, linkLocal) == "169.254.10.20");
+    CHECK(resolveDirectHostIP("[::ffff:169.254.10.20]:7444", "::ffff:169.254.42.9", active, linkLocal) == "169.254.10.20");
+    CHECK(resolveDirectHostIP("169.254.88.5:7444", "169.254.42.9", active, linkLocal) == "169.254.88.5");
+    CHECK(resolveDirectHostIP("169.254.10.20:7444", "169.254.42.9", emptyActive, linkLocal) == "169.254.10.20");
+
+    // Link-local peer with non-IP Host header resolves to local link-local interface (/24 preferred, then /16)
+    CHECK(resolveDirectHostIP("host.local:7444", "169.254.88.99", active, linkLocal) == "169.254.88.5");
+    CHECK(resolveDirectHostIP("host.local:7444", "::ffff:169.254.88.99", active, linkLocal) == "169.254.88.5");
+    CHECK(resolveDirectHostIP("host.local:7444", "169.254.42.9", active, linkLocal) == "169.254.10.20");
+    CHECK(resolveDirectHostIP("host.local:7444", "169.254.42.9", emptyActive, linkLocal) == "169.254.10.20");
+
+    // Spoofed/non-local 169.254.x.x Host header is rejected
+    CHECK(resolveDirectHostIP("169.254.99.99:7444", "192.168.1.55", active, linkLocal) == "192.168.1.20");
+    CHECK(resolveDirectHostIP("169.254.99.99:7444", "192.168.1.55", emptyActive, linkLocal).empty());
+    CHECK(resolveDirectHostIP("169.254.10.20:7444", "192.168.1.55", active, emptyLinkLocal) == "192.168.1.20");
+
+    // Normal non-link-local requests never fall back to link-local interfaces
+    CHECK(resolveDirectHostIP("192.168.1.20:7444", "192.168.1.55", active, linkLocal) == "192.168.1.20");
+    CHECK(resolveDirectHostIP("host.local:7444", "192.168.1.55", emptyActive, linkLocal).empty());
+
     std::puts("test_direct_network: ALL PASSED");
     return 0;
 }

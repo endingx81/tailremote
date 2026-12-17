@@ -332,6 +332,70 @@ final class DirectShortTokenTests: XCTestCase {
         }
     }
 
+    func testResolveHostIPSupportsActiveLinkLocalWithoutDefaultLeak() {
+        let lan = DirectNetworkInterface(name: "en0", address: "192.168.1.20", label: "LAN · 192.168.1.20")
+        let llPrimary = DirectNetworkInterface(name: "en5", address: "169.254.10.20", label: "en5 · 169.254.10.20")
+        let llAlt = DirectNetworkInterface(name: "en6", address: "169.254.88.5", label: "en6 · 169.254.88.5")
+
+        // Explicit local 169.254.x.x Host header matches active local link-local interface
+        XCTAssertEqual(
+            DirectNetwork.resolveHostIP(hostHeader: "169.254.10.20:7444", clientIP: "169.254.42.9", active: [lan], linkLocal: [llPrimary, llAlt]),
+            "169.254.10.20"
+        )
+        XCTAssertEqual(
+            DirectNetwork.resolveHostIP(hostHeader: "[::ffff:169.254.10.20]:7444", clientIP: "::ffff:169.254.42.9", active: [lan], linkLocal: [llPrimary, llAlt]),
+            "169.254.10.20"
+        )
+        XCTAssertEqual(
+            DirectNetwork.resolveHostIP(hostHeader: "169.254.88.5:7444", clientIP: "169.254.42.9", active: [lan], linkLocal: [llPrimary, llAlt]),
+            "169.254.88.5"
+        )
+        XCTAssertEqual(
+            DirectNetwork.resolveHostIP(hostHeader: "169.254.10.20:7444", clientIP: "169.254.42.9", active: [], linkLocal: [llPrimary, llAlt]),
+            "169.254.10.20"
+        )
+
+        // Link-local peer with non-IP Host header resolves to local link-local interface (/24 preferred, then /16)
+        XCTAssertEqual(
+            DirectNetwork.resolveHostIP(hostHeader: "mac.local:7444", clientIP: "169.254.88.99", active: [lan], linkLocal: [llPrimary, llAlt]),
+            "169.254.88.5"
+        )
+        XCTAssertEqual(
+            DirectNetwork.resolveHostIP(hostHeader: "mac.local:7444", clientIP: "::ffff:169.254.88.99", active: [lan], linkLocal: [llPrimary, llAlt]),
+            "169.254.88.5"
+        )
+        XCTAssertEqual(
+            DirectNetwork.resolveHostIP(hostHeader: "mac.local:7444", clientIP: "169.254.42.9", active: [lan], linkLocal: [llPrimary, llAlt]),
+            "169.254.10.20"
+        )
+        XCTAssertEqual(
+            DirectNetwork.resolveHostIP(hostHeader: "mac.local:7444", clientIP: "169.254.42.9", active: [], linkLocal: [llPrimary, llAlt]),
+            "169.254.10.20"
+        )
+
+        // Spoofed/non-local 169.254.x.x Host header is rejected
+        XCTAssertEqual(
+            DirectNetwork.resolveHostIP(hostHeader: "169.254.99.99:7444", clientIP: "192.168.1.55", active: [lan], linkLocal: [llPrimary, llAlt]),
+            "192.168.1.20"
+        )
+        XCTAssertNil(
+            DirectNetwork.resolveHostIP(hostHeader: "169.254.99.99:7444", clientIP: "192.168.1.55", active: [], linkLocal: [llPrimary, llAlt])
+        )
+        XCTAssertEqual(
+            DirectNetwork.resolveHostIP(hostHeader: "169.254.10.20:7444", clientIP: "192.168.1.55", active: [lan], linkLocal: []),
+            "192.168.1.20"
+        )
+
+        // Normal non-link-local requests never fall back to link-local interfaces
+        XCTAssertEqual(
+            DirectNetwork.resolveHostIP(hostHeader: "192.168.1.20:7444", clientIP: "192.168.1.55", active: [lan], linkLocal: [llPrimary, llAlt]),
+            "192.168.1.20"
+        )
+        XCTAssertNil(
+            DirectNetwork.resolveHostIP(hostHeader: "mac.local:7444", clientIP: "192.168.1.55", active: [], linkLocal: [llPrimary, llAlt])
+        )
+    }
+
     func testOccupiedPortRecoveryAllowsPortChangeWhileDisabled() async throws {
         // Hold an occupied port on INADDR_ANY so enabling Direct Network on it fails.
         let (fd, occupiedPort) = try reservePort()

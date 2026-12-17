@@ -94,12 +94,85 @@ struct DirectNetworkInterface: Equatable, Sendable {
 
 enum DirectNetwork {
     static func interfaces() -> [DirectNetworkInterface] {
+        enumerateInterfaces(collectLinkLocal: false).active
+    }
+
+    static func resolveHostIP(hostHeader: String?, clientIP: String?) -> String? {
+        let lists = enumerateInterfaces(collectLinkLocal: true)
+        return resolveHostIP(
+            hostHeader: hostHeader,
+            clientIP: clientIP,
+            active: lists.active,
+            linkLocal: lists.linkLocal
+        )
+    }
+
+    private static func normalizeMappedIPv4(_ raw: String) -> String {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.hasPrefix("["), value.hasSuffix("]") {
+            value = String(value.dropFirst().dropLast())
+        }
+        if value.lowercased().hasPrefix("::ffff:") {
+            let tail = String(value.dropFirst(7))
+            let parts = tail.split(separator: ".")
+            if parts.count == 4, parts.allSatisfy({ Int($0).map({ (0...255).contains($0) }) ?? false }) {
+                return tail
+            }
+        }
+        return value
+    }
+
+    static func resolveHostIP(
+        hostHeader: String?,
+        clientIP: String?,
+        active: [DirectNetworkInterface],
+        linkLocal: [DirectNetworkInterface]
+    ) -> String? {
+        guard !active.isEmpty || !linkLocal.isEmpty else { return nil }
+        if let rawHost = hostHeader {
+            let host = normalizeMappedIPv4(stripPort(rawHost))
+            if let matched = active.first(where: { $0.address == host }) {
+                return matched.address
+            }
+            if isLinkLocalIPv4(host),
+               let matched = linkLocal.first(where: { $0.address == host }) {
+                return matched.address
+            }
+        }
+        if let rawClientIP = clientIP {
+            let clientIP = normalizeMappedIPv4(rawClientIP)
+            let clientParts = clientIP.split(separator: ".")
+            if clientParts.count == 4,
+               let a = Int(clientParts[0]), let b = Int(clientParts[1]),
+               let c = Int(clientParts[2]), let d = Int(clientParts[3]),
+               (0...255).contains(a), (0...255).contains(b),
+               (0...255).contains(c), (0...255).contains(d) {
+                let pool = (a == 169 && b == 254) ? linkLocal : active
+                if !pool.isEmpty {
+                    let prefix24 = "\(a).\(b).\(c)."
+                    if let matched = pool.first(where: { $0.address.hasPrefix(prefix24) }) {
+                        return matched.address
+                    }
+                    let prefix16 = "\(a).\(b)."
+                    if let matched = pool.first(where: { $0.address.hasPrefix(prefix16) }) {
+                        return matched.address
+                    }
+                }
+            }
+        }
+        return active.first?.address
+    }
+
+    private static func enumerateInterfaces(
+        collectLinkLocal: Bool
+    ) -> (active: [DirectNetworkInterface], linkLocal: [DirectNetworkInterface]) {
         var pointer: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&pointer) == 0, let first = pointer else { return [] }
+        guard getifaddrs(&pointer) == 0, let first = pointer else { return ([], []) }
         defer { freeifaddrs(first) }
 
         var seen: [String] = []
-        var results: [DirectNetworkInterface] = []
+        var activeResults: [DirectNetworkInterface] = []
+        var linkLocalResults: [DirectNetworkInterface] = []
         var cursor: UnsafeMutablePointer<ifaddrs>? = first
         while let current = cursor {
             defer { cursor = current.pointee.ifa_next }
@@ -115,46 +188,37 @@ enum DirectNetwork {
                               &hostBuffer, socklen_t(hostBuffer.count),
                               nil, 0, NI_NUMERICHOST) == 0 else { continue }
             let ip = String(cString: hostBuffer)
-            guard !isExcludedIPv4(ip), !seen.contains(ip) else { continue }
+            let isLinkLocal = isLinkLocalIPv4(ip)
+            if !isLinkLocal && isExcludedIPv4(ip) { continue }
+            if isLinkLocal && !collectLinkLocal { continue }
+            guard !seen.contains(ip) else { continue }
             seen.append(ip)
 
             let name = String(cString: current.pointee.ifa_name)
             let kind = classify(ip: ip, interfaceName: name)
-            results.append(DirectNetworkInterface(name: name, address: ip, label: "\(kind) · \(ip)"))
+            let item = DirectNetworkInterface(name: name, address: ip, label: "\(kind) · \(ip)")
+            if isLinkLocal {
+                linkLocalResults.append(item)
+            } else {
+                activeResults.append(item)
+            }
         }
 
-        return results.insertionSorted { lhs, rhs in
+        let sortedActive = activeResults.insertionSorted { lhs, rhs in
             let lRank = sortRank(lhs)
             let rRank = sortRank(rhs)
             if lRank != rRank { return lRank < rRank }
             if lhs.name != rhs.name { return lhs.name < rhs.name }
             return lhs.address < rhs.address
         }
-    }
-
-    static func resolveHostIP(hostHeader: String?, clientIP: String?) -> String? {
-        let active = interfaces()
-        guard !active.isEmpty else { return nil }
-        if let rawHost = hostHeader {
-            let host = stripPort(rawHost)
-            if let matched = active.first(where: { $0.address == host }) {
-                return matched.address
-            }
+        let sortedLinkLocal = linkLocalResults.insertionSorted { lhs, rhs in
+            let lEn = lhs.name.hasPrefix("en") ? 0 : 1
+            let rEn = rhs.name.hasPrefix("en") ? 0 : 1
+            if lEn != rEn { return lEn < rEn }
+            if lhs.name != rhs.name { return lhs.name < rhs.name }
+            return lhs.address < rhs.address
         }
-        if let clientIP {
-            let clientParts = clientIP.split(separator: ".")
-            if clientParts.count == 4 {
-                let prefix24 = clientParts.prefix(3).joined(separator: ".") + "."
-                if let matched = active.first(where: { $0.address.hasPrefix(prefix24) }) {
-                    return matched.address
-                }
-                let prefix16 = clientParts.prefix(2).joined(separator: ".") + "."
-                if let matched = active.first(where: { $0.address.hasPrefix(prefix16) }) {
-                    return matched.address
-                }
-            }
-        }
-        return active.first?.address
+        return (sortedActive, sortedLinkLocal)
     }
 
     static func shareURL(ip: String, port: UInt16, token: String) -> String {
@@ -175,9 +239,13 @@ enum DirectNetwork {
         "http://\(ip):\(port)"
     }
 
+    static func isLinkLocalIPv4(_ ip: String) -> Bool {
+        ip.hasPrefix("169.254.")
+    }
+
     static func isExcludedIPv4(_ ip: String) -> Bool {
         ip.hasPrefix("127.") ||
-        ip.hasPrefix("169.254.") ||
+        isLinkLocalIPv4(ip) ||
         ip.hasPrefix("198.18.") ||
         ip.hasPrefix("198.19.")
     }
