@@ -12,6 +12,8 @@
 
 **[ウェブサイト](https://tailremote.com/ja)** &nbsp;·&nbsp; **[ドキュメント](https://tailremote.com/ja/docs)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[サポート](https://buymeacoffee.com/lewisorton)**
 
+**[iPad・iPhone・Android・Steam ネイティブアプリ · TestFlight & ウェイトリスト登録 →](https://tailremote.com/ja/apps)**
+
 <sub>
 <a href="../../README.md">English</a> ·
 <a href="README.zh-CN.md">简体中文</a> ·

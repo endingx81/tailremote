@@ -12,6 +12,8 @@
 
 **[Site](https://tailremote.com/pt)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/pt/docs)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[Apoiar](https://buymeacoffee.com/lewisorton)**
 
+**[Apps nativos para iPad, iPhone, Android e Steam · TestFlight e lista de espera →](https://tailremote.com/pt/apps)**
+
 <sub>
 <a href="../../README.md">English</a> ·
 <a href="README.zh-CN.md">简体中文</a> ·

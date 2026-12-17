@@ -12,6 +12,8 @@
 
 **[官方网站](https://tailremote.com/zh)** &nbsp;·&nbsp; **[文档](https://tailremote.com/zh/docs)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[赞助支持](https://buymeacoffee.com/lewisorton)**
 
+**[iPad、iPhone、Android 与 Steam 原生客户端 · 报名 TestFlight 与上线通知 →](https://tailremote.com/zh/apps)**
+
 <sub>
 <a href="../../README.md">English</a> ·
 <b>简体中文</b> ·

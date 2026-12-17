@@ -12,6 +12,8 @@
 
 **[웹사이트](https://tailremote.com/ko)** &nbsp;·&nbsp; **[문서](https://tailremote.com/ko/docs)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[후원하기](https://buymeacoffee.com/lewisorton)**
 
+**[iPad · iPhone · Android · Steam 네이티브 앱 · TestFlight 및 출시 알림 신청 →](https://tailremote.com/ko/apps)**
+
 <sub>
 <a href="../../README.md">English</a> ·
 <a href="README.zh-CN.md">简体中文</a> ·
