@@ -6,13 +6,11 @@
 
 # TailRemote
 
-**El escritorio remoto más rápido. Host nativo de 0,5 MB (macOS · Windows · Omarchy), con latencia ultrabaja y máxima fluidez por Tailscale y LAN.**
-
-[N.º 1 en benchmark frente a 8 apps de escritorio remoto →](https://tailremote.com/blog/fastest-remote-desktop-benchmark) &nbsp;·&nbsp; [Benchmark Mac →](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)
-
-**[Sitio web](https://tailremote.com/es)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/es/docs)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[Apoyar](https://buymeacoffee.com/lewisorton)**
+**El escritorio remoto más rápido. Host nativo de 0,5 MB (macOS · Windows · Omarchy) por Tailscale y LAN.**
 
 **[Apps nativas para iPad, iPhone, Android y Steam · TestFlight y lista de espera →](https://tailremote.com/es/apps)**
+
+**[Sitio web](https://tailremote.com/es)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/es/docs)** &nbsp;·&nbsp; **[N.º 1 Benchmark](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Benchmark Mac](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[Apoyar](https://buymeacoffee.com/lewisorton)**
 
 <sub>
 <a href="../../README.md">English</a> ·
