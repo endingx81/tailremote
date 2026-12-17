@@ -55,6 +55,16 @@ bool adapterInfo(ID3D11Device* device, LUID& outLuid, UINT& outVendorId, std::st
     return true;
 }
 
+bool ensureMediaFoundation(std::string* err) {
+    static std::mutex mfMutex;
+    static bool mfReady = false;
+    std::lock_guard lk(mfMutex);
+    if (mfReady) return true;
+    if (!formatHrErr(MFStartup(MF_VERSION, MFSTARTUP_LITE), "MFStartup", err)) return false;
+    mfReady = true;
+    return true;
+}
+
 } // namespace
 
 bool Encoder::requireHr(HRESULT hr, const char* op, std::string* err) {
@@ -77,24 +87,47 @@ std::vector<std::string> encoders(UINT /*vendor*/, VideoCodec codec) {
 Encoder::Encoder() = default;
 
 Encoder::~Encoder() {
-    stopping_.store(true, std::memory_order_release);
     {
         std::lock_guard lk(callbackMutex_);
         packetCallback_ = {};
     }
+    bool sentEndOfStream = false;
+    if (async_ && mft_ && eventThread_.joinable()) {
+        {
+            std::lock_guard lk(stateMutex_);
+            drainComplete_ = false;
+        }
+        {
+            std::lock_guard lk(mftMutex_);
+            mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+            mft_->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
+            sentEndOfStream = true;
+        }
+        std::unique_lock lk(stateMutex_);
+        stateCv_.wait_for(lk, std::chrono::milliseconds(150), [&] {
+            return pendingOutputs_ == 0 || drainComplete_ || hasAsyncError_;
+        });
+    }
+    stopping_.store(true, std::memory_order_release);
     stateCv_.notify_all();
     {
         std::lock_guard lk(mftMutex_);
         if (mft_) {
-            mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+            if (!sentEndOfStream) {
+                mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+            }
             mft_->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+            mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+            if (dxgiManager_) {
+                mft_->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, 0);
+            }
         }
-    }
-    if (shutdown_) {
-        shutdown_->Shutdown();
-    } else if (mft_) {
-        ComPtr<IMFShutdown> shutdown;
-        if (SUCCEEDED(mft_.As(&shutdown))) shutdown->Shutdown();
+        if (shutdown_) {
+            shutdown_->Shutdown();
+        } else if (mft_) {
+            ComPtr<IMFShutdown> shutdown;
+            if (SUCCEEDED(mft_.As(&shutdown))) shutdown->Shutdown();
+        }
     }
     if (eventThread_.joinable()) eventThread_.join();
     outBuffer_.Reset();
@@ -108,17 +141,16 @@ Encoder::~Encoder() {
     pool_.clear();
     uploadStaging_.Reset();
     staging_.Reset();
+    if (context_) context_->Flush();
     context_.Reset();
     captureContext_.Reset();
     encodeDevice_.Reset();
-    if (mfStarted_) MFShutdown();
 }
 
 bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int h, int fps, int bitrate,
                    ID3D11Device* encodeDevice, std::string* err, H264Profile h264Profile, bool hdr) {
     if (mft_ || eventThread_.joinable()) { if (err) *err = "Encoder already open"; return false; }
-    if (!requireHr(MFStartup(MF_VERSION, MFSTARTUP_LITE), "MFStartup", err)) return false;
-    mfStarted_ = true;
+    if (!ensureMediaFoundation(err)) return false;
 
     software_ = (backend == "h264_mf_software");
     vbrRateControl_ = false;

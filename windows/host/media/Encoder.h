@@ -130,7 +130,6 @@ private:
     bool vbrRateControl_ = false;
     bool nvencVbr_ = false;
     bool providesSamples_ = false;
-    bool mfStarted_ = false;
 
     std::mutex mftMutex_;
     std::mutex stateMutex_;
