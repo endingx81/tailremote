@@ -523,12 +523,37 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
     return host;
 }
 
+static int generate_local_key(char *out, size_t cap) {
+    if (!out || cap < TR_LOCAL_KEY_HEX_LEN + 1) return -1;
+    uint8_t raw[TR_LOCAL_KEY_BYTES];
+    if (read_csprng_bytes(raw, sizeof(raw)) != 0) {
+        memset(out, 0, cap);
+        return -1;
+    }
+    static const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < sizeof(raw); ++i) {
+        out[i * 2] = hex[raw[i] >> 4];
+        out[i * 2 + 1] = hex[raw[i] & 0x0F];
+    }
+    out[TR_LOCAL_KEY_HEX_LEN] = '\0';
+    return 0;
+}
+
 int tr_host_start(tr_host_t *host) {
     if (!host) return -1;
 
     pthread_mutex_lock(&host->mu);
     host->stopping = false;
     pthread_mutex_unlock(&host->mu);
+
+    if (!host->cfg.direct_mode) {
+        if (generate_local_key(host->local_key, sizeof(host->local_key)) != 0 ||
+            !tr_settings_write_local_key(host->local_key)) {
+            host->local_key[0] = '\0';
+            return -1;
+        }
+        host->local_key_written = true;
+    }
 
     if (host->cfg.headless) {
         tr_display_t d[4];
@@ -546,7 +571,13 @@ int tr_host_start(tr_host_t *host) {
         snprintf(host->hostname, sizeof(host->hostname), "%s", host->ts.hostname);
     }
 
-    if (tr_host_start_http(host) != 0) return -1;
+    if (tr_host_start_http(host) != 0) {
+        if (host->local_key_written) {
+            tr_settings_remove_local_key(host->local_key);
+            host->local_key_written = false;
+        }
+        return -1;
+    }
 
     uint16_t bound_port = tailhttp_port(host->http);
     if (host->cfg.direct_mode) {
@@ -619,6 +650,10 @@ void tr_host_stop(tr_host_t *host) {
         tailhttp_stop(host->http);
         tailhttp_destroy(host->http);
         host->http = NULL;
+    }
+    if (host->local_key_written) {
+        tr_settings_remove_local_key(host->local_key);
+        host->local_key_written = false;
     }
     if (host->direct_http) {
         tailhttp_stop(host->direct_http);

@@ -71,6 +71,11 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
         if !fields.keys.contains(where: { $0.lowercased() == "host" }) {
             fields["Host"] = "127.0.0.1:\(port)"
         }
+        if !fields.keys.contains(where: { $0.lowercased() == "x-forwarded-for" }) &&
+            !fields.keys.contains(where: { $0.lowercased() == "x-tailremote-local" }) &&
+            fields.first(where: { $0.key.lowercased() == "host" })?.value == "127.0.0.1:\(port)" {
+            fields[LocalKeyStore.headerName] = server.localKey
+        }
         if !fields.keys.contains(where: { $0.lowercased() == "content-length" }) {
             fields["Content-Length"] = String(body.count)
         }

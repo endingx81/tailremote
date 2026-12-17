@@ -97,9 +97,40 @@ def find_chrome(explicit: str | None = None) -> str:
     )
 
 
+def _read_local_key() -> str | None:
+    candidates: list[Path] = []
+    override = os.environ.get("TAILREMOTE_SETTINGS_PATH")
+    if override:
+        candidates.append(Path(override).parent / "local.key")
+    system = platform.system()
+    if system == "Darwin":
+        candidates.append(Path.home() / "Library/Application Support/TailRemote/local.key")
+    elif system == "Windows":
+        prog_data = os.environ.get("PROGRAMDATA", r"C:\ProgramData")
+        candidates.append(Path(prog_data) / "TailRemote" / "local.key")
+    else:
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        base = Path(xdg) if xdg else (Path.home() / ".config")
+        candidates.append(base / "tailremote" / "local.key")
+    for path in candidates:
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            key = path.read_text(encoding="utf-8").strip()
+            if len(key) == 64 and all(c in "0123456789abcdef" for c in key):
+                return key
+        except OSError:
+            continue
+    return None
+
+
 def _http_json(url: str, *, method: str = "GET", body: dict[str, Any] | None = None, origin: str | None = None) -> dict[str, Any]:
     headers = {"Accept": "application/json"}
     data = None
+    if is_loopback_url(url):
+        local_key = _read_local_key()
+        if local_key:
+            headers["X-TailRemote-Local"] = local_key
     if origin:
         headers["Origin"] = origin
     if body is not None:

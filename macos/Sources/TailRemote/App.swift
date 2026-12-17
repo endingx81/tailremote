@@ -100,7 +100,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     guard let entry = host.transfer.download(for: token) else { return nil }
                     return (entry.url, entry.name)
                 }
-            }
+            },
+            localKeyURL: uiTestMode ? nil : LocalKeyStore.defaultURL
         )
         host.onDirectConfigChanged = { [server] config, done in
             guard let server else { done(nil); return }
@@ -210,6 +211,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
+        let uiTestMode = UITestHarness.isEnabled(CommandLine.arguments)
+        #else
+        let uiTestMode = false
+        #endif
+        if !uiTestMode, let server {
+            LocalKeyStore.remove(at: LocalKeyStore.defaultURL, matching: server.localKey)
+        }
         tailnetRecovery.stop()
         menuDiscoveryGen &+= 1
         pathMonitor?.cancel()

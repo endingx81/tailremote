@@ -4,6 +4,7 @@
 #include "DisplayModes.h"
 #include "Firewall.h"
 #include "Service.h"
+#include "SettingsStore.h"
 #include "VirtualDisplay.h"
 #include "WinFs.h"
 #include <algorithm>
@@ -43,6 +44,24 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     state.physicalModes = !test || testOutput;
     state.port = options ? options->port : (test ? 17582 : 17581);
     state.localHost = "127.0.0.1:" + std::to_string(state.port);
+    state.localKey = settings::generateLocalKey();
+    if (state.localKey.empty()) {
+        if (errOut) *errOut = "Could not generate local management key";
+        return false;
+    }
+    const std::wstring localKeyOverride = options ? options->localKeyPath : std::wstring{};
+    const bool persistLocalKey = !test || !localKeyOverride.empty();
+    if (persistLocalKey && !settings::writeLocalKey(state.localKey, localKeyOverride, errOut)) {
+        return false;
+    }
+    struct LocalKeyCleanup {
+        bool active = false;
+        std::string key;
+        std::wstring pathOverride;
+        ~LocalKeyCleanup() {
+            if (active) settings::removeLocalKey(key, pathOverride);
+        }
+    } localKeyCleanup{persistLocalKey, state.localKey, localKeyOverride};
     state.web = std::move(web);
     state.directCfg = test ? DirectConfig{} : loadDirectConfig();
     if (!test && state.directCfg.enabled && state.directCfg.token.empty()) {
@@ -135,7 +154,12 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         return complete;
     };
     using Clock = std::chrono::steady_clock;
-    state.local = [&state](const Req& r){ return r.get_header_value("Host") == state.localHost && !r.has_header("X-Forwarded-For"); };
+    state.local = [&state](const Req& r){
+        return r.get_header_value("Host") == state.localHost &&
+               !r.has_header("X-Forwarded-For") &&
+               !state.localKey.empty() &&
+               constantTimeEqual(r.get_header_value(settings::kLocalKeyHeader), state.localKey);
+    };
     registerTailnetAuth(server, state);
     updaterMgr.setOnStateChanged([&](const updater::RemoteSnapshot& snap) {
         if (quitting) return;
@@ -504,6 +528,9 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                 } else {
                     directBindPending.store(false, std::memory_order_release);
                 }
+            }
+            if (!test && ticks % 25 == 0) {
+                settings::refreshLocalKeyAcl({}, true);
             }
             if (!test && ticks == 75 && !rtc.hevcSupported()) {
                 HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);

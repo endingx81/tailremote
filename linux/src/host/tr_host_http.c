@@ -46,7 +46,10 @@ bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, 
     uint16_t bound_port = host->http ? tailhttp_port(host->http) : host->cfg.port;
     char expected_host[64];
     snprintf(expected_host, sizeof(expected_host), "127.0.0.1:%u", (unsigned)bound_port);
-    return strcmp(host_hdr, expected_host) == 0;
+    if (strcmp(host_hdr, expected_host) != 0) return false;
+    const char *local_hdr = tailhttp_header(req, TR_LOCAL_KEY_HEADER);
+    if (!local_hdr || !local_hdr[0] || !host->local_key[0]) return false;
+    return tailhttp_const_time_eq(local_hdr, host->local_key);
 }
 
 static bool is_tailnet_ip(const char *ip) {

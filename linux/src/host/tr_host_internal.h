@@ -89,6 +89,8 @@ struct tr_host {
     char hostname[128];
     const char *device_type;
     char direct_token[65];
+    char local_key[65];
+    bool local_key_written;
     char url[320];
     tr_vdisp_state_t vdisp;
     bool serve_started;

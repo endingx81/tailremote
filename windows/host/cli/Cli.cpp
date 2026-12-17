@@ -2,6 +2,8 @@
 #include "CliInternal.h"
 #include "DirectNetwork.h"
 #include "HttpClient.h"
+#include "I18n.h"
+#include "SettingsStore.h"
 #include "Tailnet.h"
 #include "WakeOnLAN.h"
 #include <windows.h>
@@ -52,12 +54,19 @@ bool isHostNotRunningError(DWORD err) {
 }
 
 HttpResult localApi(const wchar_t* method, const wchar_t* path, const std::string& body = {}, int receiveTimeoutMs = 3000) {
+    std::wstring headers = body.empty()
+        ? L"Origin: http://127.0.0.1:17581\r\n"
+        : L"Origin: http://127.0.0.1:17581\r\nContent-Type: application/json\r\n";
+    if (const std::string localKey = settings::readLocalKey(); !localKey.empty()) {
+        headers += settings::kLocalKeyHeaderW;
+        headers += L": ";
+        headers += i18n::toWide(localKey);
+        headers += L"\r\n";
+    }
     tv::http::RequestOptions opts;
     opts.method = method;
     opts.path = path;
-    opts.headers = body.empty()
-        ? L"Origin: http://127.0.0.1:17581\r\n"
-        : L"Origin: http://127.0.0.1:17581\r\nContent-Type: application/json\r\n";
+    opts.headers = headers.c_str();
     opts.body = body;
     opts.maxBytes = 1024 * 1024;
     auto resp = tv::http::requestDirect(L"127.0.0.1", 17581, opts, 1500, 1500, 2000, receiveTimeoutMs);

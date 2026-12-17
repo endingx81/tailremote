@@ -314,6 +314,23 @@ if(BUILD_TESTING)
   target_link_libraries(test_wol PRIVATE dl pthread)
   add_test(NAME test_wol COMMAND test_wol)
 
+  add_executable(test_local_auth
+    tests/test_local_auth.c
+    src/tr_settings.c
+    src/tr_json.c
+    src/tailhttp/tailhttp_request.c
+  )
+  target_include_directories(test_local_auth PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_local_auth PRIVATE _GNU_SOURCE)
+  target_compile_options(test_local_auth PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  add_test(NAME test_local_auth COMMAND test_local_auth)
+
   add_executable(test_vaapi_hevc_geom
     tests/test_vaapi_hevc_geom.c
     src/encoder/tr_vaapi_buffers.c

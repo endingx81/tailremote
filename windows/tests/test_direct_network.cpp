@@ -1,6 +1,10 @@
 #include "DirectNetwork.h"
+#include "SettingsStore.h"
+#include "WinFs.h"
 #include <winsock2.h>
 #include <iphlpapi.h>
+#include <aclapi.h>
+#include <sddl.h>
 #include <cstdio>
 
 using namespace tv;
@@ -93,6 +97,61 @@ int main() {
     // Normal non-link-local requests never fall back to link-local interfaces
     CHECK(resolveDirectHostIP("192.168.1.20:7444", "192.168.1.55", active, linkLocal) == "192.168.1.20");
     CHECK(resolveDirectHostIP("host.local:7444", "192.168.1.55", emptyActive, linkLocal).empty());
+
+    // 4. Per-boot local management key persistence & safe removal
+    {
+        wchar_t tempRoot[MAX_PATH]{};
+        DWORD n = GetTempPathW(ARRAYSIZE(tempRoot), tempRoot);
+        CHECK(n > 0 && n < ARRAYSIZE(tempRoot));
+        const std::wstring dir = fs::join(tempRoot, L"tr-local-key-test-" + std::to_wstring(GetCurrentProcessId()));
+        const std::wstring keyPath = fs::join(dir, L"local.key");
+        const std::string keyA = settings::generateLocalKey();
+        const std::string keyB = settings::generateLocalKey();
+        CHECK(settings::isValidLocalKey(keyA));
+        CHECK(settings::isValidLocalKey(keyB));
+        CHECK(keyA != keyB);
+        CHECK(!settings::isValidLocalKey("short"));
+        CHECK(settings::writeLocalKey(keyA, keyPath));
+        CHECK(settings::readLocalKey(keyPath) == keyA);
+        CHECK(settings::writeLocalKey(keyB, keyPath));
+        CHECK(settings::readLocalKey(keyPath) == keyB);
+
+        auto applyTestSddl = [](const std::wstring& target, const wchar_t* sddl) -> bool {
+            PSECURITY_DESCRIPTOR sd = nullptr;
+            if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sd, nullptr) || !sd) {
+                return false;
+            }
+            PACL dacl = nullptr;
+            BOOL present = FALSE, defaulted = FALSE;
+            bool ok = GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted) && present && dacl &&
+                      SetNamedSecurityInfoW(const_cast<LPWSTR>(target.c_str()), SE_FILE_OBJECT,
+                                            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                            nullptr, nullptr, dacl, nullptr) == ERROR_SUCCESS;
+            LocalFree(sd);
+            return ok;
+        };
+
+        // Pre-login SYSTEM/Admins-only ACL followed by post-login refresh grants active user access.
+        CHECK(applyTestSddl(dir, L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"));
+        CHECK(applyTestSddl(keyPath, L"D:P(A;;FA;;;SY)(A;;FA;;;BA)"));
+        CHECK(settings::refreshLocalKeyAcl(keyPath));
+        CHECK(settings::verifyLocalKeyAcl(dir, true));
+        CHECK(settings::verifyLocalKeyAcl(keyPath, true));
+        CHECK(settings::readLocalKey(keyPath) == keyB);
+
+        // Unauthorized Users read ACE is rejected by read+write ACL verification and repaired on refresh.
+        CHECK(applyTestSddl(keyPath, L"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;BU)"));
+        CHECK(settings::verifyLocalKeyAcl(keyPath, false));
+        CHECK(!settings::verifyLocalKeyAcl(keyPath, true));
+        CHECK(settings::refreshLocalKeyAcl(keyPath));
+        CHECK(settings::verifyLocalKeyAcl(keyPath, true));
+
+        settings::removeLocalKey(keyA, keyPath);
+        CHECK(settings::readLocalKey(keyPath) == keyB);
+        settings::removeLocalKey(keyB, keyPath);
+        CHECK(settings::readLocalKey(keyPath).empty());
+        RemoveDirectoryW(dir.c_str());
+    }
 
     std::puts("test_direct_network: ALL PASSED");
     return 0;

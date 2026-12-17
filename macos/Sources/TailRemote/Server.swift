@@ -105,6 +105,9 @@ actor HostHTTPServer {
     private let downloadLookup: DownloadLookup
     private let appleTouchIconProvider: (@Sendable () -> Data?)?
     private let tailscaleProxyVerifier: TailscaleProxyVerifier
+    nonisolated let localKey: String
+    private let localKeyURL: URL?
+    private var persistedLocalKey = false
     private var remoteOrigin: String?
     private var remoteAvailable = false
 
@@ -155,7 +158,9 @@ actor HostHTTPServer {
         pacer: HTTPTransferPacer = .shared,
         tailscaleProxyVerifier: @escaping TailscaleProxyVerifier = {
             TailscaleProxyPeer.isTrustedLoopbackProxy(clientIP: $0, clientPort: $1, serverPort: $2)
-        }
+        },
+        localKey: String = LocalKeyStore.generateKey(),
+        localKeyURL: URL? = nil
     ) {
         self.pacer = pacer
         self.listener = TailHTTPServer(host: "127.0.0.1", port: port, pacer: pacer)
@@ -165,6 +170,8 @@ actor HostHTTPServer {
         self.downloadLookup = downloadLookup
         self.appleTouchIconProvider = appleTouchIconProvider
         self.tailscaleProxyVerifier = tailscaleProxyVerifier
+        self.localKey = localKey
+        self.localKeyURL = localKeyURL
     }
 
     func setRemoteURL(_ url: URL?) {
@@ -188,9 +195,23 @@ actor HostHTTPServer {
         directConfig.enabled = false
         await stopDirect()
         await listener.stop()
+        if persistedLocalKey, let localKeyURL {
+            LocalKeyStore.remove(at: localKeyURL, matching: localKey)
+            persistedLocalKey = false
+        }
     }
 
     func run() async throws {
+        if let localKeyURL {
+            try LocalKeyStore.write(localKey, to: localKeyURL)
+            persistedLocalKey = true
+        }
+        defer {
+            if persistedLocalKey, let localKeyURL {
+                LocalKeyStore.remove(at: localKeyURL, matching: localKey)
+                persistedLocalKey = false
+            }
+        }
         try await listener.run { request in await self.httpResponse(to: request) }
     }
 
@@ -278,7 +299,9 @@ actor HostHTTPServer {
         }
         let boundPort = await listeningPort
         let localAuthority = boundPort.map { "127.0.0.1:\($0)" }
-        let local = host == localAuthority && headers["x-forwarded-for"] == nil
+        let localSecretOk = !localKey.isEmpty
+            && headers["x-tailremote-local"].map { DirectNetworkConfig.constantTimeEqual($0, localKey) } == true
+        let local = host == localAuthority && headers["x-forwarded-for"] == nil && localSecretOk
         let origin = (local ? "http://" : "https://") + host
         let isVerifiedRemote = !local
             && origin == remoteOrigin

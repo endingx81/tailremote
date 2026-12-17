@@ -4,6 +4,7 @@
 #include "tr_json.h"
 #include "tr_omarchy.h"
 #include "panel/tr_panel.h"
+#include "tr_settings.h"
 #include "tr_tailscale.h"
 #include "util/tr_hypr.h"
 
@@ -117,11 +118,21 @@ static tr_jv_t *query_local_status(uint16_t port, status_query_err_t *err_out) {
         return NULL;
     }
 
-    char req[128];
-    int rlen = snprintf(req, sizeof(req),
+    char local_key[TR_LOCAL_KEY_HEX_LEN + 1] = {0};
+    bool has_key = tr_settings_read_local_key(local_key, sizeof(local_key));
+    char req[256];
+    int rlen = 0;
+    if (has_key) {
+        rlen = snprintf(req, sizeof(req),
+                        "GET /api/status HTTP/1.0\r\nHost: 127.0.0.1:%u\r\n"
+                        "%s: %s\r\nConnection: close\r\n\r\n",
+                        (unsigned)port, TR_LOCAL_KEY_HEADER, local_key);
+    } else {
+        rlen = snprintf(req, sizeof(req),
                         "GET /api/status HTTP/1.0\r\nHost: 127.0.0.1:%u\r\nConnection: close\r\n\r\n",
                         (unsigned)port);
-    if (rlen <= 0 || send(fd, req, (size_t)rlen, 0) != rlen) {
+    }
+    if (rlen <= 0 || (size_t)rlen >= sizeof(req) || send(fd, req, (size_t)rlen, 0) != rlen) {
         int e = errno;
         close(fd);
         if (err_out) {

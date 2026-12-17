@@ -229,14 +229,17 @@ final class DirectSameDeviceTests: XCTestCase {
         }
 
         // Local listener retains sameDevice == true and 409 offer rejection.
-        let localStatus = try request("/api/status", on: localPort)
+        let localAuth = [LocalKeyStore.headerName: srv.localKey]
+        let localStatus = try request("/api/status", headers: localAuth, on: localPort)
         XCTAssertEqual(localStatus.status, 200)
         XCTAssertEqual(try parseJSON(localStatus.body)["sameDevice"] as? Bool, true)
 
+        var localOfferHeaders = localAuth
+        localOfferHeaders["Origin"] = "http://127.0.0.1:\(localPort)"
         let localOffer = try request(
             "/api/offer",
             method: "POST",
-            headers: ["Origin": "http://127.0.0.1:\(localPort)"],
+            headers: localOfferHeaders,
             body: Data("{}".utf8),
             on: localPort
         )

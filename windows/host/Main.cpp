@@ -6,6 +6,7 @@
 #include "I18n.h"
 #include "Json.h"
 #include "Service.h"
+#include "SettingsStore.h"
 #include "Tailnet.h"
 #include "transfer/Transfer.h"
 #include "updater/Updater.h"
@@ -65,7 +66,13 @@ uint16_t trayApiPort() {
 
 bool fetchTrayUpdateState(TrayUpdateState& out) {
     const uint16_t port = trayApiPort();
-    const std::wstring headers = L"Origin: http://127.0.0.1:" + std::to_wstring(port) + L"\r\n";
+    std::wstring headers = L"Origin: http://127.0.0.1:" + std::to_wstring(port) + L"\r\n";
+    if (const std::string localKey = tv::settings::readLocalKey(); !localKey.empty()) {
+        headers += tv::settings::kLocalKeyHeaderW;
+        headers += L": ";
+        headers += tv::i18n::toWide(localKey);
+        headers += L"\r\n";
+    }
     tv::http::RequestOptions opts;
     opts.method = L"GET";
     opts.path = L"/api/status";

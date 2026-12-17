@@ -1,6 +1,7 @@
 #include "tr_panel_state.h"
 #include "tr_capture.h"
 #include "tr_json.h"
+#include "tr_settings.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -183,7 +184,13 @@ bool tr_panel_local_http_request(uint16_t port, const char *method, const char *
         return false;
     }
 
-    char req[1024];
+    char local_key[TR_LOCAL_KEY_HEX_LEN + 1] = {0};
+    char local_hdr[128] = {0};
+    if (tr_settings_read_local_key(local_key, sizeof(local_key))) {
+        snprintf(local_hdr, sizeof(local_hdr), "%s: %s\r\n", TR_LOCAL_KEY_HEADER, local_key);
+    }
+
+    char req[1280];
     int rlen = 0;
     if (json_body) {
         size_t blen = strlen(json_body);
@@ -191,16 +198,18 @@ bool tr_panel_local_http_request(uint16_t port, const char *method, const char *
                         "%s %s HTTP/1.1\r\n"
                         "Host: 127.0.0.1:%u\r\n"
                         "Origin: http://127.0.0.1:%u\r\n"
+                        "%s"
                         "Content-Type: application/json\r\n"
                         "Content-Length: %zu\r\n"
                         "Connection: close\r\n\r\n%s",
-                        method, path, (unsigned)port, (unsigned)port, blen, json_body);
+                        method, path, (unsigned)port, (unsigned)port, local_hdr, blen, json_body);
     } else {
         rlen = snprintf(req, sizeof(req),
                         "%s %s HTTP/1.1\r\n"
                         "Host: 127.0.0.1:%u\r\n"
+                        "%s"
                         "Connection: close\r\n\r\n",
-                        method, path, (unsigned)port);
+                        method, path, (unsigned)port, local_hdr);
     }
     if (rlen <= 0 || (size_t)rlen >= sizeof(req) ||
         send(fd, req, (size_t)rlen, MSG_NOSIGNAL) != rlen) {

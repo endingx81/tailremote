@@ -29,6 +29,7 @@ struct HostState {
     bool physicalModes = false;
     int port = 0;
     std::string localHost;
+    std::string localKey;
     std::wstring web;
     std::mutex mutex;
     Tailnet net;

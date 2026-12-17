@@ -2,6 +2,7 @@
 #include "SetupError.h"
 #include "media/DesktopSync.h"
 #include "Firewall.h"
+#include "SettingsStore.h"
 #include "Tailnet.h"
 #include "WinFs.h"
 #include <objbase.h>
@@ -62,7 +63,8 @@ DWORD WINAPI serviceControlHandler(DWORD control, DWORD eventType, LPVOID, LPVOI
         return NO_ERROR;
     case SERVICE_CONTROL_SESSIONCHANGE:
         if (eventType == WTS_CONSOLE_CONNECT || eventType == WTS_CONSOLE_DISCONNECT ||
-            eventType == WTS_SESSION_LOGON || eventType == WTS_SESSION_LOGOFF) {
+            eventType == WTS_SESSION_LOGON || eventType == WTS_SESSION_LOGOFF ||
+            eventType == WTS_SESSION_UNLOCK) {
             if (gSessionEvent) SetEvent(gSessionEvent);
         }
         return NO_ERROR;
@@ -250,6 +252,9 @@ VOID WINAPI serviceMain(DWORD, LPWSTR*) {
         }
         DWORD result = WaitForMultipleObjects(count, waits, FALSE, child ? 5000 : 1000);
         if (result == WAIT_OBJECT_0 + stopIdx) break;
+        if (result == WAIT_OBJECT_0 + sessIdx) {
+            settings::refreshLocalKeyAcl();
+        }
         if (sasIdx != 0xFFFFFFFF && result == WAIT_OBJECT_0 + sasIdx) {
             const ULONGLONG now = GetTickCount64();
             if (lastSasMs == 0 || now < lastSasMs || (now - lastSasMs) >= 500ULL) {

@@ -483,3 +483,207 @@ enum SettingsStore {
         }
     }
 }
+
+@_silgen_name("flock")
+private func posixFlock(_ fd: Int32, _ op: Int32) -> Int32
+
+enum LocalKeyStore {
+    static let headerName = "X-TailRemote-Local"
+    static let keyByteCount = 32
+    static let keyHexLength = keyByteCount * 2
+
+    static var defaultURL: URL {
+        SettingsStore.defaultURL
+            .deletingLastPathComponent()
+            .appendingPathComponent("local.key")
+    }
+
+    static func generateKey() -> String {
+        var bytes = [UInt8](repeating: 0, count: keyByteCount)
+        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        guard status == errSecSuccess else { return "" }
+        let hex: [UInt8] = Array("0123456789abcdef".utf8)
+        var chars = [UInt8]()
+        chars.reserveCapacity(keyHexLength)
+        for b in bytes {
+            chars.append(hex[Int(b >> 4)])
+            chars.append(hex[Int(b & 0x0F)])
+        }
+        return String(decoding: chars, as: UTF8.self)
+    }
+
+    static func isValidKey(_ key: String) -> Bool {
+        let bytes = Array(key.utf8)
+        guard bytes.count == keyHexLength else { return false }
+        for b in bytes {
+            let isDigit = b >= 0x30 && b <= 0x39
+            let isLowerHex = b >= 0x61 && b <= 0x66
+            if !isDigit && !isLowerHex { return false }
+        }
+        return true
+    }
+
+    private static func acquireLock(for url: URL, createDir: Bool) throws -> Int32 {
+        let dir = url.deletingLastPathComponent()
+        if createDir {
+            try FileManager.default.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+        }
+        let uid = geteuid()
+        var dst = stat()
+        guard Darwin.lstat(dir.path, &dst) == 0,
+              (dst.st_mode & S_IFMT) == S_IFDIR else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTDIR))
+        }
+        if dst.st_uid == uid {
+            if createDir,
+               dir.standardizedFileURL != FileManager.default.temporaryDirectory.standardizedFileURL,
+               (dst.st_mode & 0o777) != 0o700 {
+                guard Darwin.chmod(dir.path, 0o700) == 0 else {
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                }
+            }
+        } else if !(dst.st_uid == 0 && (dst.st_mode & S_ISVTX) != 0) {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))
+        }
+
+        let lockPath = url.path + ".lock"
+        let fd = Darwin.open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        var lst = stat()
+        guard Darwin.fstat(fd, &lst) == 0,
+              (lst.st_mode & S_IFMT) == S_IFREG,
+              lst.st_uid == uid else {
+            _ = Darwin.close(fd)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))
+        }
+        _ = Darwin.fchmod(fd, 0o600)
+        while posixFlock(fd, LOCK_EX) != 0 {
+            if errno == EINTR { continue }
+            let err = errno
+            _ = Darwin.close(fd)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+        }
+        return fd
+    }
+
+    private static func releaseLock(_ fd: Int32) {
+        _ = posixFlock(fd, LOCK_UN)
+        _ = Darwin.close(fd)
+    }
+
+    static func write(_ key: String, to url: URL = defaultURL) throws {
+        guard isValidKey(key) else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL))
+        }
+        let lockFD = try acquireLock(for: url, createDir: true)
+        defer { releaseLock(lockFD) }
+        let dir = url.deletingLastPathComponent()
+
+        let tmpPath = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp").path
+        let fd = Darwin.open(tmpPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        var closed = false
+        defer {
+            if !closed { _ = Darwin.close(fd) }
+        }
+        guard Darwin.fchmod(fd, 0o600) == 0 else {
+            let err = errno
+            _ = Darwin.close(fd)
+            closed = true
+            _ = Darwin.unlink(tmpPath)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+        }
+        let data = Data((key + "\n").utf8)
+        let writeErr: Int32 = data.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return 0 }
+            var written = 0
+            while written < rawBuf.count {
+                let n = Darwin.write(fd, base.advanced(by: written), rawBuf.count - written)
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    return errno
+                }
+                written += n
+            }
+            return 0
+        }
+        if writeErr != 0 || Darwin.fsync(fd) != 0 {
+            let err = writeErr != 0 ? writeErr : errno
+            _ = Darwin.close(fd)
+            closed = true
+            _ = Darwin.unlink(tmpPath)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+        }
+        let closeRc = Darwin.close(fd)
+        closed = true
+        if closeRc != 0 {
+            let err = errno
+            _ = Darwin.unlink(tmpPath)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+        }
+        if Darwin.rename(tmpPath, url.path) != 0 {
+            let err = errno
+            _ = Darwin.unlink(tmpPath)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+        }
+    }
+
+    static func read(from url: URL = defaultURL) -> String? {
+        let uid = geteuid()
+        let dir = url.deletingLastPathComponent()
+        var dst = stat()
+        guard Darwin.lstat(dir.path, &dst) == 0,
+              (dst.st_mode & S_IFMT) == S_IFDIR,
+              dst.st_uid == uid || (dst.st_uid == 0 && (dst.st_mode & S_ISVTX) != 0) else {
+            return nil
+        }
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { _ = Darwin.close(fd) }
+        var fst = stat()
+        guard Darwin.fstat(fd, &fst) == 0,
+              (fst.st_mode & S_IFMT) == S_IFREG,
+              fst.st_uid == uid,
+              (fst.st_mode & 0o077) == 0,
+              fst.st_size > 0,
+              fst.st_size <= 256 else {
+            return nil
+        }
+        var buf = [UInt8](repeating: 0, count: Int(fst.st_size))
+        var total = 0
+        while total < buf.count {
+            let n = buf.withUnsafeMutableBytes { raw in
+                Darwin.read(fd, raw.baseAddress!.advanced(by: total), raw.count - total)
+            }
+            if n < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            if n == 0 { break }
+            total += n
+        }
+        let trimmed = String(decoding: buf.prefix(total), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return isValidKey(trimmed) ? trimmed : nil
+    }
+
+    static func remove(at url: URL = defaultURL, matching expectedKey: String? = nil) {
+        guard let lockFD = try? acquireLock(for: url, createDir: false) else { return }
+        defer { releaseLock(lockFD) }
+        if let expectedKey {
+            guard let current = read(from: url),
+                  DirectNetworkConfig.constantTimeEqual(current, expectedKey) else {
+                return
+            }
+        }
+        _ = Darwin.unlink(url.path)
+    }
+}

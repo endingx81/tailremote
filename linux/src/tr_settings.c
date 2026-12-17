@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#ifdef __linux__
+#include <sys/random.h>
+#endif
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -78,6 +81,11 @@ int tr_settings_lock_acquire(const char *path) {
 
     int fd = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return -1;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid()) {
+        close(fd);
+        return -1;
+    }
     (void)fchmod(fd, 0600);
 
     while (flock(fd, LOCK_EX) != 0) {
@@ -99,12 +107,50 @@ bool tr_settings_write_atomic_0600(const char *path, const char *data, size_t le
     if (!verify_or_repair_parent_dir(path, true)) return false;
 
     char tmp[PATH_MAX];
-    int tn = snprintf(tmp, sizeof(tmp), "%s.XXXXXX", path);
-    if (tn <= 0 || (size_t)tn >= sizeof(tmp)) return false;
-
-    int fd = mkstemp(tmp);
+    int fd = -1;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        uint8_t rnd[8] = {0};
+        size_t got = 0;
+#ifdef __linux__
+        while (got < sizeof(rnd)) {
+            ssize_t r = getrandom(rnd + got, sizeof(rnd) - got, 0);
+            if (r > 0) {
+                got += (size_t)r;
+                continue;
+            }
+            if (r < 0 && errno == EINTR) continue;
+            break;
+        }
+#endif
+        if (got < sizeof(rnd)) {
+            int ufd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+            if (ufd >= 0) {
+                while (got < sizeof(rnd)) {
+                    ssize_t r = read(ufd, rnd + got, sizeof(rnd) - got);
+                    if (r > 0) {
+                        got += (size_t)r;
+                        continue;
+                    }
+                    if (r < 0 && errno == EINTR) continue;
+                    break;
+                }
+                close(ufd);
+            }
+        }
+        static const char hex[] = "0123456789abcdef";
+        char suffix[17];
+        for (size_t i = 0; i < sizeof(rnd); ++i) {
+            suffix[i * 2] = hex[rnd[i] >> 4];
+            suffix[i * 2 + 1] = hex[rnd[i] & 0x0F];
+        }
+        suffix[16] = '\0';
+        int tn = snprintf(tmp, sizeof(tmp), "%s.%ld.%s.tmp", path, (long)getpid(), suffix);
+        if (tn <= 0 || (size_t)tn >= sizeof(tmp)) return false;
+        fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd >= 0) break;
+        if (errno != EEXIST) return false;
+    }
     if (fd < 0) return false;
-    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
     if (fchmod(fd, 0600) != 0) {
         close(fd);
         (void)unlink(tmp);
@@ -282,6 +328,116 @@ bool tr_settings_load_share_tab_is_direct(void) {
     bool is_direct = parse_share_tab_from_doc(root);
     tr_json_free(root);
     return is_direct;
+}
+
+bool tr_settings_local_key_path(char *out, size_t cap) {
+    if (!out || cap == 0) return false;
+    const char *override = getenv("TAILREMOTE_SETTINGS_PATH");
+    if (override && override[0]) {
+        const char *slash = strrchr(override, '/');
+        if (slash && slash != override) {
+            size_t dir_len = (size_t)(slash - override);
+            int n = snprintf(out, cap, "%.*s/local.key", (int)dir_len, override);
+            return n > 0 && (size_t)n < cap;
+        }
+        int n = snprintf(out, cap, "local.key");
+        return n > 0 && (size_t)n < cap;
+    }
+    char dir[PATH_MAX];
+    if (!tr_settings_config_dir(dir, sizeof(dir))) return false;
+    int n = snprintf(out, cap, "%s/local.key", dir);
+    return n > 0 && (size_t)n < cap;
+}
+
+bool tr_settings_is_valid_local_key(const char *key) {
+    if (!key) return false;
+    size_t len = strlen(key);
+    if (len != TR_LOCAL_KEY_HEX_LEN) return false;
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = (unsigned char)key[i];
+        bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        if (!ok) return false;
+    }
+    return true;
+}
+
+bool tr_settings_write_local_key(const char *key) {
+    if (!tr_settings_is_valid_local_key(key)) return false;
+    char path[PATH_MAX];
+    if (!tr_settings_local_key_path(path, sizeof(path))) return false;
+    int lock_fd = tr_settings_lock_acquire(path);
+    if (lock_fd < 0) return false;
+    char payload[TR_LOCAL_KEY_HEX_LEN + 2];
+    int n = snprintf(payload, sizeof(payload), "%s\n", key);
+    bool ok = (n == TR_LOCAL_KEY_HEX_LEN + 1) &&
+              tr_settings_write_atomic_0600(path, payload, (size_t)n);
+    tr_settings_lock_release(lock_fd);
+    return ok;
+}
+
+bool tr_settings_read_local_key(char *out, size_t cap) {
+    if (!out || cap < TR_LOCAL_KEY_HEX_LEN + 1) return false;
+    out[0] = '\0';
+    char path[PATH_MAX];
+    if (!tr_settings_local_key_path(path, sizeof(path))) return false;
+    if (!verify_or_repair_parent_dir(path, false)) return false;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return false;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
+        (st.st_mode & 0077) != 0 || st.st_size <= 0 || st.st_size > 256) {
+        close(fd);
+        return false;
+    }
+    char buf[257];
+    size_t n = 0;
+    while (n < sizeof(buf) - 1) {
+        ssize_t r = read(fd, buf + n, sizeof(buf) - 1 - n);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            close(fd);
+            return false;
+        }
+        if (r == 0) break;
+        n += (size_t)r;
+    }
+    close(fd);
+    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' ||
+                     buf[n - 1] == ' ' || buf[n - 1] == '\t')) {
+        --n;
+    }
+    buf[n] = '\0';
+    if (!tr_settings_is_valid_local_key(buf)) return false;
+    memcpy(out, buf, TR_LOCAL_KEY_HEX_LEN + 1);
+    return true;
+}
+
+static bool local_key_const_time_eq(const char *a, const char *b) {
+    if (!a || !b) return false;
+    size_t la = strlen(a), lb = strlen(b);
+    if (la == 0 || la != lb) return false;
+    unsigned char diff = 0;
+    for (size_t i = 0; i < la; ++i) {
+        diff |= (unsigned char)a[i] ^ (unsigned char)b[i];
+    }
+    return diff == 0;
+}
+
+void tr_settings_remove_local_key(const char *expected_key) {
+    char path[PATH_MAX];
+    if (!tr_settings_local_key_path(path, sizeof(path))) return;
+    int lock_fd = tr_settings_lock_acquire(path);
+    if (lock_fd < 0) return;
+    if (expected_key && expected_key[0]) {
+        char current[TR_LOCAL_KEY_HEX_LEN + 1];
+        if (!tr_settings_read_local_key(current, sizeof(current)) ||
+            !local_key_const_time_eq(current, expected_key)) {
+            tr_settings_lock_release(lock_fd);
+            return;
+        }
+    }
+    (void)unlink(path);
+    tr_settings_lock_release(lock_fd);
 }
 
 bool tr_settings_save_share_tab_is_direct(bool is_direct) {

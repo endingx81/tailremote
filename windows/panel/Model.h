@@ -1,6 +1,7 @@
 #pragma once
 #include "HttpClient.h"
 #include "I18n.h"
+#include "SettingsStore.h"
 #include "Tailnet.h"
 #include <windows.h>
 #include "Json.h"
@@ -60,13 +61,18 @@ inline uint16_t apiPort() {
 inline bool isIsolated() {
     return apiPort() != 17581;
 }
-inline const std::wstring &originHeader() {
-    static const std::wstring hdr = L"Origin: http://127.0.0.1:" + std::to_wstring(apiPort()) + L"\r\n";
+inline std::wstring originHeader() {
+    std::wstring hdr = L"Origin: http://127.0.0.1:" + std::to_wstring(apiPort()) + L"\r\n";
+    if (const std::string localKey = tv::settings::readLocalKey(); !localKey.empty()) {
+        hdr += tv::settings::kLocalKeyHeaderW;
+        hdr += L": ";
+        hdr += tv::i18n::toWide(localKey);
+        hdr += L"\r\n";
+    }
     return hdr;
 }
-inline const std::wstring &jsonHeaders() {
-    static const std::wstring hdr = originHeader() + L"Content-Type: application/json\r\n";
-    return hdr;
+inline std::wstring jsonHeaders() {
+    return originHeader() + L"Content-Type: application/json\r\n";
 }
 inline bool serviceInstalled() {
     if (isIsolated())
@@ -95,10 +101,11 @@ inline tv::JsonDoc request(const tv::http::Connection &connection, const wchar_t
         if (errOut) *errOut = msg;
         return {};
     };
+    const std::wstring headers = jsonHeaders();
     tv::http::RequestOptions opts;
     opts.method = body.empty() ? L"GET" : L"POST";
     opts.path = path;
-    opts.headers = jsonHeaders().c_str();
+    opts.headers = headers.c_str();
     opts.body = body;
     opts.maxBytes = 2 * 1024 * 1024;
     auto resp = connection.send(opts);
@@ -222,10 +229,11 @@ struct DiscoverResult {
 };
 inline std::optional<DiscoverResult> discover(bool progressive = false, size_t seen = 0) {
     std::wstring path = progressive ? (L"/api/peers?progressive=1&seen=" + std::to_wstring(seen)) : L"/api/peers";
+    const std::wstring headers = originHeader();
     tv::http::RequestOptions opts;
     opts.method = L"GET";
     opts.path = path.c_str();
-    opts.headers = originHeader().c_str();
+    opts.headers = headers.c_str();
     opts.maxBytes = 2 * 1024 * 1024;
     opts.responseHeaderName = L"X-Discovery-Complete";
     auto resp = tv::http::requestDirect(L"127.0.0.1", apiPort(), opts, 2000, 2000, 2000, 30000);
@@ -271,10 +279,11 @@ inline WakeCallResult wakePeer(const std::string &peerKey) {
     auto bodyDoc = tv::MutJsonDoc::object();
     bodyDoc.root().set("peer", peerKey);
     std::string body = bodyDoc.dump();
+    const std::wstring headers = jsonHeaders();
     tv::http::RequestOptions opts;
     opts.method = L"POST";
     opts.path = L"/api/wake";
-    opts.headers = jsonHeaders().c_str();
+    opts.headers = headers.c_str();
     opts.body = body;
     opts.maxBytes = 32768;
     auto resp = tv::http::requestDirect(L"127.0.0.1", apiPort(), opts, 2000, 2000, 3000, 12000);
