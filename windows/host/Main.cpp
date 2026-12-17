@@ -251,7 +251,12 @@ LRESULT CALLBACK messages(HWND window, UINT msg, WPARAM w, LPARAM l) {
         auto choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, window, nullptr);
         DestroyMenu(menu);
         if (choice == 1) panel();
-        if (choice == 3) panel(L"--check-updates");
+        if (choice == 3) {
+            const bool inFlight = cachedUpdate.state == "downloading" ||
+                                  cachedUpdate.state == "verifying" ||
+                                  cachedUpdate.state == "installing";
+            panel(inFlight ? nullptr : L"--check-updates");
+        }
         if (choice == 2 && IsWindow(window)) DestroyWindow(window);
         return 0;
     }

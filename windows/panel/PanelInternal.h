@@ -120,7 +120,7 @@ struct DialogState {
 
     std::optional<tv::updater::UpdateInfo> activeUpdateInfo;
     std::string activeUpdateCurrentVer;
-    bool updateCheckBusy = false, updateApplyBusy = false;
+    bool updateCheckBusy = false, updateApplyBusy = false, updatePromptOpen = false;
     float updateSpinAngle = 0.0f;
 
     HWND vddWindow = nullptr, vddStatusLbl = nullptr, vddInstallBtn = nullptr, vddCancelBtn = nullptr;
@@ -192,6 +192,7 @@ void applyPortFromPopover();
 LRESULT CALLBACK vddProc(HWND w, UINT msg, WPARAM a, LPARAM b);
 void openVddDialog();
 void startUpdateCheck(bool manual);
+void promptAvailableUpdate();
 void startUpdateInstall();
 
 } // namespace panel_ui

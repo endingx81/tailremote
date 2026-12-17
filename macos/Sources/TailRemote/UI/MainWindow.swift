@@ -428,7 +428,7 @@ final class HubViewController: NSViewController {
         case .available(let release):
             let text = lang.t("menu.updateAvailable", ["version": release.version])
             next = makeFooterIconButton(symbol: "arrow.up.circle.fill", size: 16, tint: .controlAccentColor, tooltip: text, a11y: text) {
-                updater.install(release: release)
+                updater.presentAvailableUpdate(release)
             }
         case .downloading(let version, let progress):
             let ring = CustomDrawView(width: 23, height: 15, content: .progressRing(progress))

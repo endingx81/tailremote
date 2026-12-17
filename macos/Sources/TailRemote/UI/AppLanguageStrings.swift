@@ -99,6 +99,9 @@ extension AppLanguage {
     update.upToDateTitle
     update.upToDateBody
     update.ok
+    update.availableTitle
+    update.now
+    update.later
     ai.copy
     ai.copied
     devices.wake
@@ -170,6 +173,9 @@ extension AppLanguage {
         You’re up to date
         TailRemote {version} is currently the newest version available.
         OK
+        Update Available (v{version})
+        Update Now
+        Later
         Copy for AI
         Copied · Paste to AI
         Wake
@@ -239,6 +245,9 @@ extension AppLanguage {
         已是最新版本
         TailRemote {version} 已是当前最新版本。
         好
+        发现新版本 (v{version})
+        立即更新
+        稍后
         复制给 AI 排错
         已复制 · 粘贴给 AI
         唤醒
@@ -308,6 +317,9 @@ extension AppLanguage {
         已是最新版本
         TailRemote {version} 已是目前最新版本。
         好
+        有新版本可用 (v{version})
+        立即更新
+        稍後
         複製給 AI 診斷
         已複製 · 貼給 AI
         喚醒
@@ -377,6 +389,9 @@ extension AppLanguage {
         最新バージョンです
         TailRemote {version} は現在最新です。
         OK
+        アップデートあり (v{version})
+        今すぐアップデート
+        後で
         AI 診断用にコピー
         コピー済み · AI に貼り付け
         スリープ解除
@@ -446,6 +461,9 @@ extension AppLanguage {
         최신 버전입니다
         현재 최신 버전(TailRemote {version})을 사용 중입니다.
         확인
+        업데이트 가능 (v{version})
+        지금 업데이트
+        나중에
         AI용으로 복사
         복사됨 · AI에 붙여넣기
         깨우기
@@ -515,6 +533,9 @@ extension AppLanguage {
         Auf dem neuesten Stand
         TailRemote {version} ist die neueste Version.
         OK
+        Update verfügbar (v{version})
+        Jetzt aktualisieren
+        Später
         Für KI kopieren
         Kopiert · In KI einfügen
         Aufwecken
@@ -584,6 +605,9 @@ extension AppLanguage {
         À jour
         TailRemote {version} est la dernière version disponible.
         OK
+        Mise à jour disponible (v{version})
+        Mettre à jour
+        Plus tard
         Copier pour l’IA
         Copié · Coller dans l’IA
         Réveiller
@@ -653,6 +677,9 @@ extension AppLanguage {
         Estás al día
         TailRemote {version} es la versión más reciente.
         Aceptar
+        Actualización disponible (v{version})
+        Actualizar ahora
+        Más tarde
         Copiar para IA
         Copiado · Pegar en IA
         Despertar
@@ -722,6 +749,9 @@ extension AppLanguage {
         Tudo atualizado
         TailRemote {version} já é a versão mais recente.
         OK
+        Atualização disponível (v{version})
+        Atualizar agora
+        Mais tarde
         Copiar para IA
         Copiado · Cole na IA
         Acordar

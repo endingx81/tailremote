@@ -247,7 +247,11 @@ LRESULT handlePanelAppMessage(HWND w, UINT msg, WPARAM a, LPARAM b) {
                 model.updateState = "available";
                 model.updateCurrent = res->currentVersion;
                 model.updateAvailable = res->info.version;
+                model.updateNotes = res->info.notes;
                 render();
+                if (manual) {
+                    promptAvailableUpdate();
+                }
             }
         } else {
             dialogs.activeUpdateInfo.reset();
@@ -256,6 +260,7 @@ LRESULT handlePanelAppMessage(HWND w, UINT msg, WPARAM a, LPARAM b) {
                 model.updateState != "idle") {
                 model.updateState = "idle";
                 model.updateAvailable.clear();
+                model.updateNotes.clear();
                 render();
             }
             if (manual) {

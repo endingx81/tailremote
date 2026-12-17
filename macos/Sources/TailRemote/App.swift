@@ -340,15 +340,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func checkForUpdates() {
+        showMainWindow(refreshPeers: false)
         switch updater.state {
         case .available(let release):
-            updater.install(release: release)
+            updater.presentAvailableUpdate(release)
         case .idle, .error:
             updater.checkForUpdates(manual: true)
         case .checking, .downloading, .verifying, .installing:
             break
         }
-        showMainWindow(refreshPeers: false)
     }
 
     func menuWillOpen(_ menu: NSMenu) {
