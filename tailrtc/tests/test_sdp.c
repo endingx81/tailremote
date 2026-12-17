@@ -777,6 +777,21 @@ int main(void)
         CHECK(offer.video_codec == TAILRTC_CODEC_H265 && offer.video_pt == 114 && offer.h265_profile_id == 1);
     }
 
+    CHECK(tailrtc_sdp_parse_offer(
+        "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=mid:0\ra=ice-ufrag:evil\r\n"
+        "a=ice-ufrag:u\r\na=ice-pwd:p\r\na=fingerprint:sha-256 AA\r\na=rtpmap:102 H264/90000\r\na=fmtp:102 packetization-mode=1\r\n", &offer) < 0);
+    CHECK(tailrtc_sdp_parse_offer(
+        "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=ice-ufrag:u\x01x\r\na=ice-pwd:p\r\n"
+        "a=fingerprint:sha-256 AA\r\na=rtpmap:102 H264/90000\r\na=fmtp:102 packetization-mode=1\r\n", &offer) < 0);
+    CHECK(tailrtc_sdp_parse_offer(
+        "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=ice-ufrag:u\r\na=ice-pwd:p\r\n"
+        "a=fingerprint:sha-256 AA\r\na=rtpmap:102 H264/90000\r\na=fmtp:102 packetization-mode=99999999999999\r\n", &offer) < 0);
+    CHECK(tailrtc_sdp_parse_offer_ex(
+        "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 114 115\r\na=ice-ufrag:u\r\na=ice-pwd:p\r\n"
+        "a=fingerprint:sha-256 AA\r\na=rtpmap:114 H265/90000\r\na=fmtp:114 profile-id=99999999999999\r\n"
+        "a=rtpmap:115 rtx/90000\r\na=fmtp:115 apt=128\r\n", "H265", &offer) == 0);
+    CHECK(offer.h265_profile_id == 0 && offer.rtx_pt == 0);
+
     printf("test_sdp: PASS\n");
     return 0;
 }

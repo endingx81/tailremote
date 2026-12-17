@@ -1,6 +1,7 @@
 #include "tailrtc_internal.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -122,6 +123,42 @@ static int parse_positive_u8(const char *s, size_t len)
     return (int)val;
 }
 
+static int parse_bounded_int(const char *s, size_t len, long min_val, long max_val, int *out_val)
+{
+    while (len > 0 && (*s == ' ' || *s == '\t')) {
+        s++;
+        len--;
+    }
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t')) {
+        len--;
+    }
+    if (len == 0 || len >= 32u || s[0] < '0' || s[0] > '9') {
+        return 0;
+    }
+    char tmp[32];
+    memcpy(tmp, s, len);
+    tmp[len] = '\0';
+    errno = 0;
+    char *endptr = NULL;
+    long val = strtol(tmp, &endptr, 10);
+    if (errno != 0 || endptr != tmp + len || val < min_val || val > max_val) {
+        return 0;
+    }
+    *out_val = (int)val;
+    return 1;
+}
+
+static int sdp_line_has_control_char(const char *s, size_t len)
+{
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if ((c < 0x20u && c != '\t') || c == 0x7Fu) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void parse_fmtp_params(const char *params, sdp_pt_entry_t *entry)
 {
     copy_str(entry->raw_fmtp, sizeof(entry->raw_fmtp), params, strlen(params));
@@ -137,7 +174,10 @@ static void parse_fmtp_params(const char *params, sdp_pt_entry_t *entry)
         const char *semi = strchr(p, ';');
         size_t tok_len = semi ? (size_t)(semi - p) : strlen(p);
         if (tok_len > 19 && strncasecmp(p, "packetization-mode=", 19) == 0) {
-            entry->packetization_mode = atoi(p + 19);
+            int pm = 0;
+            if (parse_bounded_int(p + 19, tok_len - 19, 0, 2, &pm)) {
+                entry->packetization_mode = pm;
+            }
         } else if (tok_len > 17 && strncasecmp(p, "profile-level-id=", 17) == 0) {
             size_t val_len = tok_len - 17;
             while (val_len > 0 && isspace((unsigned char)p[17 + val_len - 1])) {
@@ -148,12 +188,15 @@ static void parse_fmtp_params(const char *params, sdp_pt_entry_t *entry)
                 entry->profile_level_id[i] = (char)tolower((unsigned char)entry->profile_level_id[i]);
             }
         } else if (tok_len > 4 && strncasecmp(p, "apt=", 4) == 0) {
-            int apt = atoi(p + 4);
-            if (apt >= 0 && apt <= 127) {
+            int apt = -1;
+            if (parse_bounded_int(p + 4, tok_len - 4, 0, 127, &apt)) {
                 entry->rtx_apt = apt;
             }
         } else if (tok_len > 11 && strncasecmp(p, "profile-id=", 11) == 0) {
-            entry->h265_profile_id = atoi(p + 11);
+            int pid = 0;
+            if (parse_bounded_int(p + 11, tok_len - 11, 0, 31, &pid)) {
+                entry->h265_profile_id = pid;
+            }
         } else if (tok_len > 9 && strncasecmp(p, "level-id=", 9) == 0) {
             int lvl = parse_positive_u8(p + 9, tok_len - 9);
             if (lvl > 0) {
@@ -293,7 +336,13 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
     while (*p) {
         const char *eol = strchr(p, '\n');
         size_t len = eol ? (size_t)(eol - p) : strlen(p);
-        while (len > 0 && (p[len - 1] == '\r' || p[len - 1] == ' ' || p[len - 1] == '\t')) {
+        if (eol && len > 0 && p[len - 1] == '\r') {
+            len--;
+        }
+        if (sdp_line_has_control_char(p, len)) {
+            return -2;
+        }
+        while (len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\t')) {
             len--;
         }
 
@@ -396,7 +445,10 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
     while (*p) {
         const char *eol = strchr(p, '\n');
         size_t len = eol ? (size_t)(eol - p) : strlen(p);
-        while (len > 0 && (p[len - 1] == '\r' || p[len - 1] == ' ' || p[len - 1] == '\t')) {
+        if (eol && len > 0 && p[len - 1] == '\r') {
+            len--;
+        }
+        while (len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\t')) {
             len--;
         }
 
