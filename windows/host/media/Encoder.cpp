@@ -200,6 +200,7 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
 
     IMFActivate** activates = nullptr;
     UINT32 count = 0;
+    UINT vendorId = 0;
     if (software_) {
         MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER,
                   MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
@@ -212,7 +213,6 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
         ComPtr<IMFAttributes> enumAttrs;
         if (!requireHr(MFCreateAttributes(&enumAttrs, 1), "Create MFT enum attributes", err)) return false;
         LUID luid{};
-        UINT vendorId = 0;
         if (!adapterInfo(encodeDevice, luid, vendorId, err)) return false;
         vbrRateControl_ = (vendorId == 0x8086);
         nvencVbr_ = (vendorId == 0x10DE);
@@ -339,30 +339,41 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
         return false;
     outType->SetUINT32(MF_MT_YUV_MATRIX, hdr_ ? MFVideoTransferMatrix_BT2020_10 : MFVideoTransferMatrix_BT709);
     outType->SetUINT32(MF_MT_VIDEO_PRIMARIES, hdr_ ? MFVideoPrimaries_BT2020 : MFVideoPrimaries_BT709);
-    outType->SetUINT32(MF_MT_TRANSFER_FUNCTION, hdr_ ? MFVideoTransFunc_2084 : MFVideoTransFunc_sRGB);
     outType->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
-    HRESULT hr = E_FAIL;
-    if (hevc) {
-        outType->SetUINT32(MF_MT_MPEG2_PROFILE, hdr_ ? eAVEncH265VProfile_Main_420_10 : eAVEncH265VProfile_Main_420_8);
-        hr = mft_->SetOutputType(outStreamId_, outType.Get(), 0);
-    } else {
-        static constexpr UINT32 kProfiles[] = {
-            eAVEncH264VProfile_High,
-            eAVEncH264VProfile_Main,
-            eAVEncH264VProfile_ConstrainedBase,
-            eAVEncH264VProfile_Base
-        };
-        const size_t start = (h264Profile == H264Profile::High) ? 0
-                           : (h264Profile == H264Profile::Main) ? 1 : 2;
-        for (size_t i = start; i < sizeof(kProfiles) / sizeof(kProfiles[0]); ++i) {
-            outType->SetUINT32(MF_MT_MPEG2_PROFILE, kProfiles[i]);
-            hr = mft_->SetOutputType(outStreamId_, outType.Get(), 0);
-            if (SUCCEEDED(hr)) break;
+    UINT32 sdrTransfer = useBt709SdrTransfer(vendorId, friendlyName_)
+        ? MFVideoTransFunc_709
+        : MFVideoTransFunc_sRGB;
+    auto applyOutputType = [&]() -> HRESULT {
+        outType->SetUINT32(MF_MT_TRANSFER_FUNCTION, hdr_ ? MFVideoTransFunc_2084 : sdrTransfer);
+        HRESULT res = E_FAIL;
+        if (hevc) {
+            outType->SetUINT32(MF_MT_MPEG2_PROFILE, hdr_ ? eAVEncH265VProfile_Main_420_10 : eAVEncH265VProfile_Main_420_8);
+            res = mft_->SetOutputType(outStreamId_, outType.Get(), 0);
+        } else {
+            static constexpr UINT32 kProfiles[] = {
+                eAVEncH264VProfile_High,
+                eAVEncH264VProfile_Main,
+                eAVEncH264VProfile_ConstrainedBase,
+                eAVEncH264VProfile_Base
+            };
+            const size_t start = (h264Profile == H264Profile::High) ? 0
+                               : (h264Profile == H264Profile::Main) ? 1 : 2;
+            for (size_t i = start; i < sizeof(kProfiles) / sizeof(kProfiles[0]); ++i) {
+                outType->SetUINT32(MF_MT_MPEG2_PROFILE, kProfiles[i]);
+                res = mft_->SetOutputType(outStreamId_, outType.Get(), 0);
+                if (SUCCEEDED(res)) break;
+            }
         }
-    }
-    if (FAILED(hr) && !hdr_) {
-        outType->DeleteItem(MF_MT_MPEG2_PROFILE);
-        hr = mft_->SetOutputType(outStreamId_, outType.Get(), 0);
+        if (FAILED(res) && !hdr_) {
+            outType->DeleteItem(MF_MT_MPEG2_PROFILE);
+            res = mft_->SetOutputType(outStreamId_, outType.Get(), 0);
+        }
+        return res;
+    };
+    HRESULT hr = applyOutputType();
+    if (FAILED(hr) && !hdr_ && sdrTransfer == MFVideoTransFunc_sRGB) {
+        sdrTransfer = MFVideoTransFunc_709;
+        hr = applyOutputType();
     }
     if (FAILED(hr)) return requireHr(hr, ("SetOutputType [" + friendlyName_ + "]").c_str(), err);
 
@@ -377,9 +388,17 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
         return false;
     inType->SetUINT32(MF_MT_YUV_MATRIX, hdr_ ? MFVideoTransferMatrix_BT2020_10 : MFVideoTransferMatrix_BT709);
     inType->SetUINT32(MF_MT_VIDEO_PRIMARIES, hdr_ ? MFVideoPrimaries_BT2020 : MFVideoPrimaries_BT709);
-    inType->SetUINT32(MF_MT_TRANSFER_FUNCTION, hdr_ ? MFVideoTransFunc_2084 : MFVideoTransFunc_sRGB);
+    inType->SetUINT32(MF_MT_TRANSFER_FUNCTION, hdr_ ? MFVideoTransFunc_2084 : sdrTransfer);
     inType->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
-    if (!requireHr(mft_->SetInputType(inStreamId_, inType.Get(), 0), "SetInputType", err)) return false;
+    HRESULT inHr = mft_->SetInputType(inStreamId_, inType.Get(), 0);
+    if (FAILED(inHr) && !hdr_ && sdrTransfer == MFVideoTransFunc_sRGB) {
+        sdrTransfer = MFVideoTransFunc_709;
+        if (SUCCEEDED(applyOutputType())) {
+            inType->SetUINT32(MF_MT_TRANSFER_FUNCTION, sdrTransfer);
+            inHr = mft_->SetInputType(inStreamId_, inType.Get(), 0);
+        }
+    }
+    if (!requireHr(inHr, "SetInputType", err)) return false;
 
     setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonRateControlMode, rcMode);
     if (vbrRateControl_) {

@@ -269,6 +269,18 @@ std::unique_ptr<Encoder> selectNv12Encoder(int width, int height, VideoCodec cod
     return selectSoftwareEncoder(width, height, codec, fps, bitrate, implementation, failed, err, h264Profile);
 }
 
+void invalidateEncoderCache(std::string_view implementation) {
+    if (implementation.empty()) return;
+    std::lock_guard lock(cacheMutex);
+    for (auto it = cache.begin(); it != cache.end();) {
+        if (it->second == implementation) {
+            it = cache.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 bool supportsHardwareHEVC() {
     static std::atomic_bool cachedTrue{false};
     if (cachedTrue.load(std::memory_order_acquire)) return true;

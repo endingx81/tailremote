@@ -158,5 +158,6 @@ std::unique_ptr<Encoder> selectNv12Encoder(int width, int height, VideoCodec cod
                                            std::string& implementation, const std::vector<std::string>& failed,
                                            std::string* err = nullptr,
                                            H264Profile h264Profile = H264Profile::Baseline);
+void invalidateEncoderCache(std::string_view implementation);
 bool supportsHardwareHEVC();
 } // namespace tv
