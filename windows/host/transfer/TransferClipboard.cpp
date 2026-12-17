@@ -66,6 +66,13 @@ struct ScopedClipboardLock {
         o.open = false;
     }
     explicit operator bool() const { return open; }
+    void reset() {
+        if (open) {
+            CloseClipboard();
+            open = false;
+        }
+        if (opLock.owns_lock()) opLock.unlock();
+    }
 };
 
 ScopedClipboardLock acquireClipboard(std::mutex& clipboardMutex, HWND owner = nullptr, int maxAttempts = 6) {
@@ -518,6 +525,60 @@ bool Transfer::setClipboardFiles(const std::vector<std::string>& filenames, std:
     return true;
 }
 
+std::optional<std::string> Transfer::registerClipboardFiles(const std::vector<std::wstring>& paths) {
+    constexpr size_t kMaxClipboardExportFiles = 16;
+    constexpr size_t kMaxDownloadEntries = 64;
+    struct ExportedFile {
+        std::wstring path;
+        std::string name;
+        std::string token;
+        uint64_t size = 0;
+    };
+    std::vector<ExportedFile> exported;
+    exported.reserve(std::min<size_t>(paths.size(), kMaxClipboardExportFiles));
+    {
+        SessionUserImpersonation impersonate(/*requireInService=*/fixtureDirectory_.empty());
+        if (!impersonate.ok) return std::nullopt;
+        for (const auto& path : paths) {
+            if (exported.size() >= kMaxClipboardExportFiles) break;
+            uint64_t sz = 0;
+            if (fs::isRegularFile(path) && fs::fileSize(path, sz) && sz > 0) {
+                exported.push_back(ExportedFile{
+                    path,
+                    i18n::toUtf8(fs::filename(path)),
+                    randomToken(),
+                    sz,
+                });
+            }
+        }
+    }
+    if (exported.empty()) return std::nullopt;
+    {
+        std::lock_guard lock(mutex_);
+        for (const auto& item : exported) {
+            while (downloads_.size() >= kMaxDownloadEntries) {
+                downloads_.erase(downloads_.begin());
+            }
+            downloads_.emplace_back(item.token, DownloadEntry{item.path, item.name});
+        }
+    }
+    auto doc = MutJsonDoc::object();
+    doc.root().set("type", "clipboard-file")
+              .set("name", exported[0].name)
+              .set("size", exported[0].size)
+              .set("token", exported[0].token);
+    if (exported.size() > 1) {
+        auto arr = doc.root().addArr("files");
+        for (const auto& item : exported) {
+            arr.pushObj()
+               .set("name", item.name)
+               .set("size", item.size)
+               .set("token", item.token);
+        }
+    }
+    return doc.dump();
+}
+
 std::optional<std::string> Transfer::pollClipboard() {
     {
         std::lock_guard lock(mutex_);
@@ -534,64 +595,16 @@ std::optional<std::string> Transfer::pollClipboard() {
     }
 
     if (IsClipboardFormatAvailable(CF_HDROP)) {
+        std::vector<std::wstring> dropPaths;
         if (HANDLE h = GetClipboardData(CF_HDROP)) {
-            constexpr size_t kMaxClipboardExportFiles = 16;
-            constexpr UINT kMaxDropScanEntries = 64;
-            constexpr size_t kMaxDownloadEntries = 64;
-            struct ExportedFile {
-                std::wstring path;
-                std::string name;
-                std::string token;
-                uint64_t size = 0;
-            };
-            auto drop = static_cast<HDROP>(h);
-            const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
-            const UINT scanCount = std::min(count, kMaxDropScanEntries);
-            std::vector<ExportedFile> exported;
-            exported.reserve(std::min<size_t>(scanCount, kMaxClipboardExportFiles));
-            for (UINT i = 0; i < scanCount && exported.size() < kMaxClipboardExportFiles; ++i) {
-                const UINT len = DragQueryFileW(drop, i, nullptr, 0);
-                if (len == 0 || len >= 32768) continue;
-                std::wstring pathBuf(len + 1, L'\0');
-                if (!DragQueryFileW(drop, i, pathBuf.data(), len + 1)) continue;
-                pathBuf.resize(len);
-                uint64_t sz = 0;
-                if (fs::isRegularFile(pathBuf) && fs::fileSize(pathBuf, sz) && sz > 0) {
-                    std::string name = i18n::toUtf8(fs::filename(pathBuf));
-                    exported.push_back(ExportedFile{
-                        std::move(pathBuf),
-                        std::move(name),
-                        randomToken(),
-                        sz,
-                    });
-                }
-            }
-            if (!exported.empty()) {
-                {
-                    std::lock_guard lock(mutex_);
-                    for (const auto& item : exported) {
-                        while (downloads_.size() >= kMaxDownloadEntries) {
-                            downloads_.erase(downloads_.begin());
-                        }
-                        downloads_.emplace_back(item.token, DownloadEntry{item.path, item.name});
-                    }
-                }
-                auto doc = MutJsonDoc::object();
-                doc.root().set("type", "clipboard-file")
-                          .set("name", exported[0].name)
-                          .set("size", exported[0].size)
-                          .set("token", exported[0].token);
-                if (exported.size() > 1) {
-                    auto arr = doc.root().addArr("files");
-                    for (const auto& item : exported) {
-                        arr.pushObj()
-                           .set("name", item.name)
-                           .set("size", item.size)
-                           .set("token", item.token);
-                    }
-                }
-                return doc.dump();
-            }
+            extractDropPaths(static_cast<HDROP>(h), dropPaths, 64);
+        }
+        if (!dropPaths.empty()) {
+            clip.reset();
+            if (auto evt = registerClipboardFiles(dropPaths)) return evt;
+            auto doc = MutJsonDoc::object();
+            doc.root().set("type", "clipboard-rich");
+            return doc.dump();
         }
     }
 
@@ -639,7 +652,33 @@ std::optional<std::string> Transfer::pollClipboard() {
         }
     }
 
-    if (hasImage || htmlHasMedia || textTooLarge || (CountClipboardFormats() > 0 && !hasText)) {
+    const int formatCount = CountClipboardFormats();
+    const bool hasOwner = GetClipboardOwner() != nullptr;
+    const bool hasOpaqueFormat = EnumClipboardFormats(0) != 0;
+    clip.reset();
+
+    bool isSys = false;
+    if (fixtureDirectory_.empty() && isLocalSystemProcess(isSys) && isSys &&
+        !hasImage && !htmlHasMedia && !hasText && !textTooLarge &&
+        (hasOwner || hasOpaqueFormat || formatCount > 0)) {
+        const auto desktop = checkThreadInputDesktop();
+        if (desktop.lastError == ERROR_SUCCESS && (desktop.attachedToInput || desktop.mismatch) && !desktop.isSecure) {
+            auto probe = readUserSessionClipboardFiles();
+            if (!probe.paths.empty()) {
+                if (auto evt = registerClipboardFiles(probe.paths)) return evt;
+                auto doc = MutJsonDoc::object();
+                doc.root().set("type", "clipboard-rich");
+                return doc.dump();
+            }
+            if (probe.hasRichFormats) {
+                auto doc = MutJsonDoc::object();
+                doc.root().set("type", "clipboard-rich");
+                return doc.dump();
+            }
+        }
+    }
+
+    if (hasImage || htmlHasMedia || textTooLarge || (formatCount > 0 && !hasText)) {
         auto doc = MutJsonDoc::object();
         doc.root().set("type", "clipboard-rich");
         return doc.dump();

@@ -540,12 +540,12 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
     });
     srv.Get("/api/files/download", [&](const Req& r, Res& res){
         auto token = r.get_param_value("token");
-        auto entry = token.empty() ? std::nullopt : transfer.lookupDownload(token);
-        if (!entry) return replyError(res, "File is no longer available.", 404);
-        if (!res.file(entry->path, "application/octet-stream"))
+        auto opened = token.empty() ? std::nullopt : transfer.openDownload(token);
+        if (!opened) return replyError(res, "File is no longer available.", 404);
+        if (!res.file(opened->handle, "application/octet-stream"))
             return replyError(res, "File is no longer available.", 404);
         std::string ascii, encoded;
-        for (unsigned char c : entry->name) {
+        for (unsigned char c : opened->name) {
             ascii.push_back((c >= 32 && c < 127 && c != '"' && c != '\\') ? static_cast<char>(c) : '_');
             if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
                 c == '-' || c == '_' || c == '.' || c == '~') {

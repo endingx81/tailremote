@@ -19,6 +19,12 @@ public:
         std::string name;
     };
 
+    struct OpenedDownload {
+        HANDLE handle = INVALID_HANDLE_VALUE;
+        std::string name;
+        uint64_t size = 0;
+    };
+
     struct UploadFile {
         HANDLE handle = INVALID_HANDLE_VALUE;
         std::wstring path;
@@ -47,8 +53,9 @@ public:
                                const std::string& transferId = {},
                                int* httpStatus = nullptr,
                                const std::string& rawDestinationPath = {}) const;
-    std::optional<DownloadEntry> lookupDownload(const std::string& token) const;
+    std::optional<OpenedDownload> openDownload(const std::string& token) const;
     std::optional<std::string> pollClipboard();
+    static int runReadClipboardFilesHelper();
 
 private:
     struct ProbedFolderEntry {
@@ -66,6 +73,8 @@ private:
                            const std::string& transferId,
                            int* httpStatus,
                            const std::string& rawDestinationPath) const;
+
+    std::optional<std::string> registerClipboardFiles(const std::vector<std::wstring>& paths);
 
     std::wstring fixtureDirectory_;
     mutable std::mutex clipboardMutex_;

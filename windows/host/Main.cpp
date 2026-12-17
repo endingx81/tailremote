@@ -6,6 +6,7 @@
 #include "Json.h"
 #include "Service.h"
 #include "Tailnet.h"
+#include "transfer/Transfer.h"
 #include "updater/Updater.h"
 #include "VirtualDisplay.h"
 #include "WinFs.h"
@@ -269,6 +270,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
     {
         int wargc = 0;
         if (LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &wargc)) {
+            if (wargc >= 2 && std::wstring_view(wargv[1]) == L"--read-clipboard-files") {
+                LocalFree(wargv);
+                return tv::Transfer::runReadClipboardFilesHelper();
+            }
             if (wargc >= 2 && std::wstring_view(wargv[1]) == L"--setup") {
                 LocalFree(wargv);
                 return installer::runInstaller(instance, show);

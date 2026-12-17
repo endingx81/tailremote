@@ -141,6 +141,7 @@ add_library(host STATIC
   host/cli/CliService.cpp
   host/transfer/Transfer.cpp
   host/transfer/TransferClipboard.cpp
+  host/transfer/TransferClipboardBridge.cpp
   host/DirectNetwork.cpp
   host/Firewall.cpp
   host/WakeOnLAN.cpp
@@ -282,8 +283,12 @@ if(TAILREMOTE_BUILD_TESTS)
   target_link_libraries(test_session_bitrate PRIVATE host)
   add_test(NAME test_session_bitrate COMMAND test_session_bitrate)
 
+  add_executable(test_transfer_download tests/test_transfer_download.cpp)
+  target_link_libraries(test_transfer_download PRIVATE host)
+  add_test(NAME test_transfer_download COMMAND test_transfer_download)
+
   if(MSVC)
-    foreach(_tv_test test_json test_i18n test_capture_fit test_software_fallback test_software_pipeline test_transfer_path test_miniqr test_tailopus test_lzma_bcj test_wake_on_lan test_direct_network test_input test_virtual_display_mode test_tailnet_serve test_browser_select test_setup_error test_session_bitrate)
+    foreach(_tv_test test_json test_i18n test_capture_fit test_software_fallback test_software_pipeline test_transfer_path test_miniqr test_tailopus test_lzma_bcj test_wake_on_lan test_direct_network test_input test_virtual_display_mode test_tailnet_serve test_browser_select test_setup_error test_session_bitrate test_transfer_download)
       target_compile_options(${_tv_test} PRIVATE /utf-8)
     endforeach()
   endif()
