@@ -46,7 +46,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         set { UserDefaults.standard.set(newValue, forKey: "RecentDesktopNames") }
     }
 
+    static func makeMainMenu(target: AnyObject? = nil) -> NSMenu {
+        let mainMenu = NSMenu()
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu()
+        let quitItem = NSMenuItem(
+            title: AppLanguage.t("menu.quit"),
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+        quitItem.keyEquivalentModifierMask = .command
+        quitItem.target = target ?? NSApplication.shared
+        appMenu.addItem(quitItem)
+        appMenuItem.submenu = appMenu
+        return mainMenu
+    }
+
+    static func installMainMenu(on app: NSApplication, target: AnyObject? = nil) {
+        app.mainMenu = makeMainMenu(target: target ?? app)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.installMainMenu(on: NSApp)
         #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
         let uiTestMode = UITestHarness.isEnabled(CommandLine.arguments)
         #else

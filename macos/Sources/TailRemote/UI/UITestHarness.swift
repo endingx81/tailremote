@@ -123,6 +123,20 @@ enum UITestHarness {
         delegate.menuNeedsUpdate(menu)
         check(menu.items.count >= 5, "smoke-menu-items")
 
+        guard let mainMenu = NSApp.mainMenu,
+              mainMenu.delegate == nil,
+              let appMenu = mainMenu.items.first?.submenu,
+              appMenu.delegate == nil,
+              let quitItem = appMenu.items.first else {
+            fail("smoke-main-menu")
+        }
+        check(
+            quitItem.action == #selector(NSApplication.terminate(_:))
+                && quitItem.keyEquivalent == "q"
+                && quitItem.keyEquivalentModifierMask == .command,
+            "smoke-main-menu-quit"
+        )
+
         for h: CGFloat in [HubTheme.minHeight, 520, HubTheme.maxManualHeight, 300, 820] {
             resize(win, height: h)
             checkInvariants(win, "smoke-resize")
@@ -156,6 +170,20 @@ enum UITestHarness {
 
         check(vc.directCard.portPill.accessibilityPerformPress(), "smoke-popover-open")
         pump(0.02)
+        if let cmdQ = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: .command,
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "q",
+            charactersIgnoringModifiers: "q",
+            isARepeat: false,
+            keyCode: 12
+        ) {
+            check(!(NSApp.keyWindow?.performKeyEquivalent(with: cmdQ) ?? false), "smoke-popover-cmdq-fallthrough")
+        }
         check(vc.directCard.portPill.accessibilityPerformPress(), "smoke-popover-close")
 
         model.performBatch {
