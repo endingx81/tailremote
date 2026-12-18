@@ -286,7 +286,8 @@ static uint8_t clamp_hevc_tf_depth(uint8_t min_d, uint8_t max_d, uint8_t max_all
     return d;
 }
 
-static void set_default_hevc_geom(tr_vaapi_hevc_geom_t *out) {
+static void set_default_hevc_geom(VAEntrypoint entrypoint, const char *vendor,
+                                  tr_vaapi_hevc_geom_t *out) {
     out->log2_min_luma_cb_size_minus3        = 0U; /* 8x8 min CB */
     out->log2_diff_max_min_luma_cb_size      = 3U; /* 64x64 CTU */
     out->log2_min_luma_tb_size_minus2        = 0U; /* 4x4 min TB */
@@ -297,14 +298,22 @@ static void set_default_hevc_geom(tr_vaapi_hevc_geom_t *out) {
     out->ctu_log2                            = 6U;
     out->ctu_size                            = 64U;
     out->min_cb_size                         = 8U;
+
+    if (entrypoint == VAEntrypointEncSlice && vendor && strcasestr(vendor, "intel") != NULL) {
+        out->log2_diff_max_min_luma_cb_size = 2U; /* 32x32 CTU */
+        out->diff_cu_qp_delta_depth         = 2U;
+        out->ctu_log2                       = 5U;
+        out->ctu_size                       = 32U;
+    }
 }
 
-void tr_vaapi_hevc_select_geom(uint32_t block_sizes_attr, tr_vaapi_hevc_geom_t *out) {
+void tr_vaapi_hevc_select_geom(uint32_t block_sizes_attr, VAEntrypoint entrypoint,
+                               const char *vendor, tr_vaapi_hevc_geom_t *out) {
     if (!out) {
         return;
     }
     if (block_sizes_attr == VA_ATTRIB_NOT_SUPPORTED || block_sizes_attr == 0U) {
-        set_default_hevc_geom(out);
+        set_default_hevc_geom(entrypoint, vendor, out);
         return;
     }
 
@@ -320,7 +329,7 @@ void tr_vaapi_hevc_select_geom(uint32_t block_sizes_attr, tr_vaapi_hevc_geom_t *
     if (ctb_log2 < 4U || ctb_log2 < drv_min_ctb ||
         drv_min_cb_log2 > ctb_log2 || min_tb_log2 >= ctb_log2 ||
         drv_max_tb_log2 < min_tb_log2) {
-        set_default_hevc_geom(out);
+        set_default_hevc_geom(entrypoint, vendor, out);
         return;
     }
 
@@ -355,7 +364,10 @@ int tr_vaapi_build_hevc_buffers(tr_vaapi_ctx_t *enc, bool is_idr,
                                 VABufferID *bufs, int *nbufs, int max_bufs) {
     tr_vaapi_hevc_geom_t geom = enc->hevc_geom;
     if (geom.ctu_size == 0U) {
-        tr_vaapi_hevc_select_geom(VA_ATTRIB_NOT_SUPPORTED, &geom);
+        const char *vendor = (enc->dpy && enc->libs.vaQueryVendorString)
+            ? enc->libs.vaQueryVendorString(enc->dpy)
+            : NULL;
+        tr_vaapi_hevc_select_geom(VA_ATTRIB_NOT_SUPPORTED, enc->va_entrypoint, vendor, &geom);
         enc->hevc_geom = geom;
     }
     if (is_idr) {

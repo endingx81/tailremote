@@ -150,7 +150,8 @@ int tr_vaapi_upload_shm_to_nv12(tr_vaapi_ctx_t *enc, const tr_frame_t *frame);
 int tr_vaapi_import_dmabuf_via_vpp(tr_vaapi_ctx_t *enc, const tr_frame_t *frame);
 void tr_vaapi_dmabuf_cache_clear(tr_vaapi_ctx_t *enc);
 
-void tr_vaapi_hevc_select_geom(uint32_t block_sizes_attr, tr_vaapi_hevc_geom_t *out);
+void tr_vaapi_hevc_select_geom(uint32_t block_sizes_attr, VAEntrypoint entrypoint,
+                               const char *vendor, tr_vaapi_hevc_geom_t *out);
 
 int tr_vaapi_build_h264_buffers(tr_vaapi_ctx_t *enc, bool is_idr,
                                 VABufferID *bufs, int *nbufs, int max_bufs);
