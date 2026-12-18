@@ -2,11 +2,8 @@
 #include "ProtectedFs.h"
 #include "VirtualDisplay.h"
 #include "updater/Updater.h"
-<<<<<<< HEAD
 #include "../installer/InstallerInternal.h"
-=======
 #include <winioctl.h>
->>>>>>> 0916000f (Harden Windows service install path trust and VDD named pipe flags)
 #include <cstdio>
 #include <cstring>
 #include <string>
