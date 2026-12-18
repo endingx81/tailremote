@@ -10,7 +10,7 @@ body:
 
         **Note on Firefox:** Firefox has known upstream WebRTC limitations (lower frame rate, frame drops, and weaker hardware decoding compared to Chromium-based browsers). Please test in Chrome, Edge, Brave, or Vivaldi first, and do not open issues solely for Firefox streaming performance or dropped frames.
 
-        **Security notice:** Only trust official releases and commands from `@LewisOrton` (`tailremote.com` / `github.com/LewisOrton/tailremote`). Never run "fix scripts", PowerShell/shell one-liners, or external binaries posted by third-party commenters. TailRemote is provided as-is under the MIT License; we are not responsible for third-party links or scripts posted in comments.
+        **Security notice:** Only trust official releases and commands from `@LewisOrton` (`tailremote.com` / `github.com/LewisOrton/tailremote`). Never run "fix scripts", PowerShell/shell one-liners, or external binaries posted by third-party commenters. TailRemote is provided as-is under GNU AGPL-3.0; we are not responsible for third-party links or scripts posted in comments.
   - type: dropdown
     id: host_os
     attributes:
