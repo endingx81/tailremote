@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "tr_serve_error_log.h"
 #include "tr_settings.h"
 
 #include <dirent.h>
@@ -304,6 +305,8 @@ static bool refresh_tailscale_state(tr_host_t *host, bool force_query) {
             char serr[256] = {0};
             int serve_rc = tr_tailscale_serve_start(bound_port, https_port, serr, sizeof(serr));
 
+            char prev_err[sizeof(host->ts.error)];
+            const char *cur_err = serr[0] ? serr : "tailscale serve failed";
             pthread_mutex_lock(&host->mu);
             if (host->stopping) {
                 pthread_mutex_unlock(&host->mu);
@@ -312,6 +315,7 @@ static bool refresh_tailscale_state(tr_host_t *host, bool force_query) {
                 }
                 return false;
             }
+            snprintf(prev_err, sizeof(prev_err), "%s", host->ts.error);
             host->ts = fresh;
             if (fresh.hostname[0]) {
                 snprintf(host->hostname, sizeof(host->hostname), "%s", fresh.hostname);
@@ -328,11 +332,11 @@ static bool refresh_tailscale_state(tr_host_t *host, bool force_query) {
                 }
                 return false;
             }
-            snprintf(host->ts.error, sizeof(host->ts.error), "%s",
-                     serr[0] ? serr : "tailscale serve failed");
+            snprintf(host->ts.error, sizeof(host->ts.error), "%s", cur_err);
             host->serve_started = false;
             snprintf(host->url, sizeof(host->url), "http://127.0.0.1:%u", (unsigned)bound_port);
             pthread_mutex_unlock(&host->mu);
+            tr_serve_log_error_if_changed(stderr, prev_err, cur_err);
             return true;
         }
 
@@ -592,8 +596,12 @@ int tr_host_start(tr_host_t *host) {
             host->serve_owned = true;
             snprintf(host->url, sizeof(host->url), "%s", host->ts.url);
         } else {
-            snprintf(host->ts.error, sizeof(host->ts.error), "%s", serr);
+            const char *cur_err = serr[0] ? serr : "tailscale serve failed";
+            pthread_mutex_lock(&host->mu);
+            snprintf(host->ts.error, sizeof(host->ts.error), "%s", cur_err);
             snprintf(host->url, sizeof(host->url), "http://127.0.0.1:%u", (unsigned)bound_port);
+            pthread_mutex_unlock(&host->mu);
+            tr_serve_log_error_if_changed(stderr, "", cur_err);
         }
     } else if (host->ts.running && host->ts.url[0]) {
         snprintf(host->url, sizeof(host->url), "%s", host->ts.url);

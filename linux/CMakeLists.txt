@@ -391,6 +391,34 @@ if(BUILD_TESTING)
   target_compile_options(test_tailscale_proxy_peer PRIVATE -Wall -Wextra -Werror)
   add_test(NAME test_tailscale_proxy_peer COMMAND test_tailscale_proxy_peer)
 
+  add_executable(test_tailscale
+    tests/test_tailscale.c
+    src/tr_tailscale.c
+    src/tr_json.c
+    src/tr_proc.c
+    src/util/tr_proc_spawn.c
+  )
+  target_include_directories(test_tailscale PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_tailscale PRIVATE _GNU_SOURCE TR_TAILSCALE_TEST_HOOKS=1)
+  target_compile_options(test_tailscale PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  add_test(NAME test_tailscale COMMAND test_tailscale)
+
+  add_executable(test_serve_error_log
+    tests/test_serve_error_log.c
+  )
+  target_include_directories(test_serve_error_log PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_serve_error_log PRIVATE _GNU_SOURCE)
+  target_compile_options(test_serve_error_log PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME test_serve_error_log COMMAND test_serve_error_log)
+
   add_executable(test_transfer_sanitize
     tests/test_transfer_sanitize.c
     src/transfer/tr_transfer.c
