@@ -377,7 +377,8 @@ bool sendPipeCommand(const std::wstring& command, std::string* response) {
             Sleep(200);
             continue;
         }
-        HANDLE pipe = CreateFileW(kPipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        HANDLE pipe = CreateFileW(kPipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                  SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, nullptr);
         if (pipe == INVALID_HANDLE_VALUE) {
             Sleep(200);
             continue;

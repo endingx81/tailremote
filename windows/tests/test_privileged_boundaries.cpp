@@ -2,9 +2,15 @@
 #include "ProtectedFs.h"
 #include "VirtualDisplay.h"
 #include "updater/Updater.h"
+<<<<<<< HEAD
 #include "../installer/InstallerInternal.h"
+=======
+#include <winioctl.h>
+>>>>>>> 0916000f (Harden Windows service install path trust and VDD named pipe flags)
 #include <cstdio>
+#include <cstring>
 #include <string>
+#include <vector>
 
 using namespace tv;
 
@@ -15,6 +21,168 @@ using namespace tv;
             return 1;                                                            \
         }                                                                        \
     } while (0)
+
+namespace {
+
+bool createDirectoryJunction(const std::wstring& junctionDir, const std::wstring& targetDir) {
+    if (!CreateDirectoryW(junctionDir.c_str(), nullptr)) return false;
+    HANDLE h = CreateFileW(junctionDir.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        RemoveDirectoryW(junctionDir.c_str());
+        return false;
+    }
+
+    const std::wstring subst = L"\\??\\" + targetDir;
+    const WORD substBytes = static_cast<WORD>(subst.size() * sizeof(wchar_t));
+    const WORD printBytes = static_cast<WORD>(targetDir.size() * sizeof(wchar_t));
+    const WORD pathBytes = static_cast<WORD>(substBytes + sizeof(wchar_t) + printBytes + sizeof(wchar_t));
+
+    struct MountPointHeader {
+        DWORD reparseTag;
+        WORD reparseDataLength;
+        WORD reserved;
+        WORD substituteNameOffset;
+        WORD substituteNameLength;
+        WORD printNameOffset;
+        WORD printNameLength;
+    };
+    static_assert(sizeof(MountPointHeader) == 16);
+
+    std::vector<uint8_t> buf(sizeof(MountPointHeader) + pathBytes, 0);
+    MountPointHeader hdr{};
+    hdr.reparseTag = IO_REPARSE_TAG_MOUNT_POINT;
+    hdr.reparseDataLength = static_cast<WORD>(8 + pathBytes);
+    hdr.substituteNameOffset = 0;
+    hdr.substituteNameLength = substBytes;
+    hdr.printNameOffset = static_cast<WORD>(substBytes + sizeof(wchar_t));
+    hdr.printNameLength = printBytes;
+    std::memcpy(buf.data(), &hdr, sizeof(hdr));
+    std::memcpy(buf.data() + sizeof(hdr), subst.c_str(), substBytes);
+    std::memcpy(buf.data() + sizeof(hdr) + hdr.printNameOffset, targetDir.c_str(), printBytes);
+
+    DWORD returned = 0;
+    const BOOL ok = DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, buf.data(), static_cast<DWORD>(buf.size()),
+                                    nullptr, 0, &returned, nullptr);
+    CloseHandle(h);
+    if (!ok) {
+        RemoveDirectoryW(junctionDir.c_str());
+        return false;
+    }
+    return true;
+}
+
+int testServiceDirectoryTrust() {
+    CHECK(!fs::isTrustedServiceDirectory(L""));
+    CHECK(!fs::isTrustedServiceExecutable(L""));
+
+    wchar_t sysDirBuf[MAX_PATH]{};
+    const UINT sysLen = GetSystemDirectoryW(sysDirBuf, ARRAYSIZE(sysDirBuf));
+    CHECK(sysLen > 0 && sysLen < ARRAYSIZE(sysDirBuf));
+    const std::wstring sysDir(sysDirBuf, sysLen);
+    CHECK(fs::isTrustedServiceDirectory(sysDir));
+    CHECK(!fs::isTrustedServiceExecutable(sysDir));
+
+    const std::wstring cmdExe = fs::join(sysDir, L"cmd.exe");
+    CHECK(fs::isTrustedServiceExecutable(cmdExe));
+
+    wchar_t pfBuf[MAX_PATH]{};
+    const DWORD pfLen = GetEnvironmentVariableW(L"ProgramFiles", pfBuf, ARRAYSIZE(pfBuf));
+    if (pfLen > 0 && pfLen < ARRAYSIZE(pfBuf)) {
+        CHECK(fs::isTrustedServiceDirectory(std::wstring(pfBuf, pfLen)));
+    }
+
+    const std::wstring tempRoot = fs::tempDirectory();
+    CHECK(!tempRoot.empty());
+    const std::wstring scratch = fs::join(tempRoot, L"TailRemoteSvcTrust-" + fs::randomHexNonce(8));
+    CHECK(CreateDirectoryW(scratch.c_str(), nullptr) != FALSE);
+
+    const std::wstring writableDir = fs::join(scratch, L"user-writable");
+    PSECURITY_DESCRIPTOR writableSd = nullptr;
+    CHECK(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+              L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)", SDDL_REVISION_1, &writableSd, nullptr) !=
+          FALSE);
+    SECURITY_ATTRIBUTES writableSa{sizeof(SECURITY_ATTRIBUTES), writableSd, FALSE};
+    const BOOL createdWritable = CreateDirectoryW(writableDir.c_str(), &writableSa);
+    LocalFree(writableSd);
+    CHECK(createdWritable != FALSE);
+    CHECK(!fs::isTrustedServiceDirectory(writableDir));
+
+    const std::wstring writableExe = fs::join(writableDir, L"fake.exe");
+    HANDLE f = CreateFileW(writableExe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(f != INVALID_HANDLE_VALUE);
+    CloseHandle(f);
+    CHECK(!fs::isTrustedServiceExecutable(writableExe));
+
+    const std::wstring junctionDir = fs::join(scratch, L"trusted-junction");
+    CHECK(createDirectoryJunction(junctionDir, sysDir));
+    CHECK(fs::isReparsePoint(junctionDir));
+    CHECK(!fs::isTrustedServiceDirectory(junctionDir));
+    CHECK(!fs::isTrustedServiceExecutable(fs::join(junctionDir, L"cmd.exe")));
+    RemoveDirectoryW(junctionDir.c_str());
+
+    const std::wstring symlinkExe = fs::join(scratch, L"cmd-link.exe");
+    bool symlinkCreated = CreateSymbolicLinkW(symlinkExe.c_str(), cmdExe.c_str(),
+                                              SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) != 0;
+    if (!symlinkCreated && GetLastError() == ERROR_INVALID_PARAMETER) {
+        symlinkCreated = CreateSymbolicLinkW(symlinkExe.c_str(), cmdExe.c_str(), 0) != 0;
+    }
+    if (symlinkCreated) {
+        CHECK(fs::isReparsePoint(symlinkExe));
+        CHECK(!fs::isTrustedServiceExecutable(symlinkExe));
+        DeleteFileW(symlinkExe.c_str());
+    } else if (fs::isCurrentProcessElevated()) {
+        CHECK(false);
+    }
+
+    if (fs::isCurrentProcessElevated()) {
+        const std::wstring protectedUnderWritable = fs::join(writableDir, L"admin-protected-leaf");
+        CHECK(fs::ensureProtectedDirectory(protectedUnderWritable,
+                                           L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)"));
+        CHECK(!fs::isTrustedServiceDirectory(protectedUnderWritable));
+
+        if (pfLen > 0 && pfLen < ARRAYSIZE(pfBuf)) {
+            const std::wstring trustedDir =
+                fs::join(std::wstring(pfBuf, pfLen), L"TailRemoteSvcTrust-" + fs::randomHexNonce(8));
+            CHECK(fs::ensureProtectedDirectory(trustedDir,
+                                               L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)"));
+            CHECK(fs::isTrustedServiceDirectory(trustedDir));
+
+            const std::wstring trustedExe = fs::join(trustedDir, L"trusted.exe");
+            HANDLE tf = CreateFileW(trustedExe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL,
+                                    nullptr);
+            CHECK(tf != INVALID_HANDLE_VALUE);
+            CloseHandle(tf);
+            CHECK(fs::isTrustedServiceExecutable(trustedExe));
+
+            const std::wstring writableExeInTrusted = fs::join(trustedDir, L"writable.exe");
+            PSECURITY_DESCRIPTOR fileWritableSd = nullptr;
+            CHECK(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                      L"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1301bf;;;BU)", SDDL_REVISION_1, &fileWritableSd, nullptr) !=
+                  FALSE);
+            SECURITY_ATTRIBUTES fileWritableSa{sizeof(SECURITY_ATTRIBUTES), fileWritableSd, FALSE};
+            HANDLE wf = CreateFileW(writableExeInTrusted.c_str(), GENERIC_WRITE, 0, &fileWritableSa, CREATE_NEW,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+            LocalFree(fileWritableSd);
+            CHECK(wf != INVALID_HANDLE_VALUE);
+            CloseHandle(wf);
+            CHECK(!fs::isTrustedServiceExecutable(writableExeInTrusted));
+
+            const std::wstring symlinkExeInTrusted = fs::join(trustedDir, L"symlink.exe");
+            const BOOL symOk = CreateSymbolicLinkW(symlinkExeInTrusted.c_str(), cmdExe.c_str(), 0);
+            CHECK(symOk != 0);
+            CHECK(fs::isReparsePoint(symlinkExeInTrusted));
+            CHECK(!fs::isTrustedServiceExecutable(symlinkExeInTrusted));
+
+            CHECK(fs::removeAll(trustedDir));
+        }
+    }
+
+    CHECK(fs::removeAll(scratch));
+    return 0;
+}
+
+} // namespace
 
 int main() {
     // 1. Updater publisher allowlist pinning
@@ -247,6 +415,9 @@ int main() {
 
         CHECK(fs::removeAll(stage));
     }
+
+    // 6. Service install path & executable trust
+    if (int rc = testServiceDirectoryTrust(); rc != 0) return rc;
 
     std::printf("PASS: test_privileged_boundaries\n");
     return 0;

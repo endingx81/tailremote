@@ -4,6 +4,7 @@
 #include "Firewall.h"
 #include "SettingsStore.h"
 #include "Tailnet.h"
+#include "ProtectedFs.h"
 #include "WinFs.h"
 #include <objbase.h>
 #include <sddl.h>
@@ -449,9 +450,15 @@ bool serviceManaged() {
 }
 
 int installService() {
+    const std::wstring exeDir = executableDirectory();
+    const std::wstring exePath = fs::join(exeDir, L"TailRemote.exe");
+    if (!fs::isTrustedServiceExecutable(exePath)) {
+        std::fprintf(stderr, "Refusing to install service from an unprotected path.\n");
+        return static_cast<int>(packSetupError(SetupStage::ServiceConfig, ERROR_ACCESS_DENIED));
+    }
     stopUserHost();
-    ensureFirewallRules(fs::join(executableDirectory(), L"TailRemote.exe"));
-    std::wstring binPath = L"\"" + fs::join(executableDirectory(), L"TailRemote.exe") + L"\" --service";
+    ensureFirewallRules(exePath);
+    std::wstring binPath = L"\"" + exePath + L"\" --service";
 
     struct WinScmOps {
         const std::wstring& binPath;

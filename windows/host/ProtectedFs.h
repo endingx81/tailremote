@@ -8,6 +8,7 @@
 #include <wtsapi32.h>
 #include <algorithm>
 #include <cstdint>
+#include <cwchar>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -420,6 +421,114 @@ inline bool writeFileAtomicExclusive(const std::wstring& targetPath,
         return false;
     }
     return true;
+}
+
+inline bool isTrustedServicePrincipal(PSID sid) {
+    if (!sid || !IsValidSid(sid)) return false;
+    if (IsWellKnownSid(sid, WinLocalSystemSid) || IsWellKnownSid(sid, WinBuiltinAdministratorsSid)) return true;
+    LPWSTR sidStr = nullptr;
+    bool trusted = false;
+    if (ConvertSidToStringSidW(sid, &sidStr) && sidStr) {
+        trusted = _wcsicmp(sidStr, L"S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464") == 0;
+        LocalFree(sidStr);
+    }
+    return trusted;
+}
+
+inline bool isTrustedSecurityObject(const std::wstring& path,
+                                    bool expectDirectory,
+                                    ACCESS_MASK forbiddenWriteMask,
+                                    bool allowInheritOnly) {
+    if (path.empty()) return false;
+    const DWORD flags = (expectDirectory ? FILE_FLAG_BACKUP_SEMANTICS : 0u) | FILE_FLAG_OPEN_REPARSE_POINT;
+    HANDLE raw = CreateFileW(path.c_str(), READ_CONTROL,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                             flags, nullptr);
+    if (raw == INVALID_HANDLE_VALUE) return false;
+    struct HandleGuard {
+        HANDLE h = INVALID_HANDLE_VALUE;
+        ~HandleGuard() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
+    } handleGuard{raw};
+
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(raw, &info) ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+        ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) != expectDirectory) {
+        return false;
+    }
+
+    PSID ownerSid = nullptr;
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (GetSecurityInfo(raw, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                        &ownerSid, nullptr, &dacl, nullptr, &sd) != ERROR_SUCCESS) {
+        return false;
+    }
+    struct LocalFreeGuard {
+        PSECURITY_DESCRIPTOR p = nullptr;
+        ~LocalFreeGuard() { if (p) LocalFree(p); }
+    } sdGuard{sd};
+
+    if (!ownerSid || !dacl || !IsValidAcl(dacl) || !isTrustedServicePrincipal(ownerSid)) return false;
+    ACL_SIZE_INFORMATION aclInfo{};
+    if (!GetAclInformation(dacl, &aclInfo, sizeof(aclInfo), AclSizeInformation) || aclInfo.AceCount == 0) return false;
+
+    for (DWORD i = 0; i < aclInfo.AceCount; ++i) {
+        LPVOID rawAce = nullptr;
+        if (!GetAce(dacl, i, &rawAce) || !rawAce) return false;
+        const auto* hdr = static_cast<const ACE_HEADER*>(rawAce);
+        if (hdr->AceType == ACCESS_DENIED_ACE_TYPE || hdr->AceType == ACCESS_DENIED_OBJECT_ACE_TYPE) continue;
+        if (hdr->AceType != ACCESS_ALLOWED_ACE_TYPE) return false;
+        if (allowInheritOnly && (hdr->AceFlags & INHERIT_ONLY_ACE) != 0) continue;
+        const auto* ace = static_cast<const ACCESS_ALLOWED_ACE*>(rawAce);
+        if ((ace->Mask & forbiddenWriteMask) == 0) continue;
+        PSID sid = reinterpret_cast<PSID>(const_cast<DWORD*>(&ace->SidStart));
+        if ((hdr->AceFlags & INHERIT_ONLY_ACE) != 0 && IsWellKnownSid(sid, WinCreatorOwnerSid)) continue;
+        if (!isTrustedServicePrincipal(sid)) return false;
+    }
+    return true;
+}
+
+inline bool isTrustedServiceDirectory(const std::wstring& dir) {
+    if (dir.empty() || !isAbsolute(dir)) return false;
+    const std::wstring norm = stripTrailingSeparators(normalize(dir));
+    const std::wstring root = rootPath(norm);
+    const bool isLocalDrive =
+        (root.size() == 3 && isDriveLetter(root[0]) && root[1] == L':' && root[2] == L'\\') ||
+        (root.size() == 7 && root[0] == L'\\' && root[1] == L'\\' && (root[2] == L'?' || root[2] == L'.') &&
+         root[3] == L'\\' && isDriveLetter(root[4]) && root[5] == L':' && root[6] == L'\\');
+    if (!isLocalDrive) return false;
+
+    constexpr ACCESS_MASK kLeafWriteMask =
+        GENERIC_ALL | GENERIC_WRITE | DELETE | WRITE_DAC | WRITE_OWNER |
+        FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_DELETE_CHILD | FILE_WRITE_ATTRIBUTES;
+    constexpr ACCESS_MASK kAncestorWriteMask =
+        GENERIC_ALL | GENERIC_WRITE | DELETE | WRITE_DAC | WRITE_OWNER | FILE_DELETE_CHILD;
+
+    if (!isTrustedSecurityObject(norm, true, kLeafWriteMask, false)) return false;
+
+    std::wstring cur = norm;
+    for (;;) {
+        const std::wstring parent = parentPath(cur);
+        if (parent.empty() || _wcsicmp(parent.c_str(), cur.c_str()) == 0) break;
+        if (!isTrustedSecurityObject(parent, true, kAncestorWriteMask, true)) return false;
+        if (_wcsicmp(parent.c_str(), root.c_str()) == 0) break;
+        cur = parent;
+    }
+    return true;
+}
+
+inline bool isTrustedServiceExecutable(const std::wstring& exePath) {
+    if (exePath.empty() || !isAbsolute(exePath)) return false;
+    const std::wstring norm = stripTrailingSeparators(normalize(exePath));
+    const std::wstring dir = parentPath(norm);
+    if (dir.empty() || _wcsicmp(dir.c_str(), norm.c_str()) == 0) return false;
+    if (!isTrustedServiceDirectory(dir)) return false;
+
+    constexpr ACCESS_MASK kFileWriteMask =
+        GENERIC_ALL | GENERIC_WRITE | DELETE | WRITE_DAC | WRITE_OWNER |
+        FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_DELETE_CHILD | FILE_WRITE_ATTRIBUTES;
+    return isTrustedSecurityObject(norm, false, kFileWriteMask, false);
 }
 
 } // namespace tv::fs
