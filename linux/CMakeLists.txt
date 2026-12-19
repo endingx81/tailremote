@@ -110,6 +110,7 @@ set(TR_LINUX_SOURCES
   src/tr_proc.c
   src/util/tr_proc_spawn.c
   src/util/tr_curl.c
+  src/util/tr_diag.c
   src/util/tr_hypr.c
   src/tr_settings.c
   src/tr_tailscale.c
@@ -810,6 +811,24 @@ if(BUILD_TESTING)
     target_link_libraries(test_portal_pipewire PRIVATE PkgConfig::SYSTEMD)
   endif()
   add_test(NAME test_portal_pipewire COMMAND test_portal_pipewire)
+
+  add_executable(test_diag
+    tests/test_diag.c
+    src/util/tr_diag.c
+  )
+  target_include_directories(test_diag PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_diag PRIVATE _GNU_SOURCE)
+  target_compile_options(test_diag PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  if(SYSTEMD_FOUND)
+    target_compile_definitions(test_diag PRIVATE TAILREMOTE_HAS_SDBUS=1)
+    target_link_libraries(test_diag PRIVATE PkgConfig::SYSTEMD)
+  endif()
+  add_test(NAME test_diag COMMAND test_diag)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)

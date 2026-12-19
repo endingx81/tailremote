@@ -400,6 +400,7 @@ static void test_panel_fractional_scale_protocol(void) {
 #endif
 
 static void test_panel_shadow_pad_rules(void) {
+    CHECK(TR_SHADOW_PAD == 34);
     CHECK(tr_panel_compute_shadow_pad(false, false, false) == TR_SHADOW_PAD);
     CHECK(tr_panel_compute_shadow_pad(true, false, false) == 0);
     CHECK(tr_panel_compute_shadow_pad(false, true, false) == 0);

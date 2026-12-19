@@ -357,14 +357,14 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
         double sw = content_w - 48.0;
         if (sw > 344.0) sw = 344.0;
         if (sw < 280.0) sw = 280.0;
-        double sh = 228.0;
+        double sh = 244.0;
         if (sh > content_h - 64.0) sh = content_h - 64.0;
         double sx = floor(ox + (content_w - sw) * 0.5);
         double sy = floor(oy + (content_h - sh) * 0.5);
         l->update_sheet_card = (tr_rect_t){ sx, sy, sw, sh };
 
-        double pad_s = 20.0;
-        double btn_h = 34.0;
+        double pad_s = 18.0;
+        double btn_h = 32.0;
         double now_w = 122.0;
         double later_w = 84.0;
         double btn_y = sy + sh - pad_s - btn_h;

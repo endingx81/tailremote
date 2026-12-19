@@ -189,7 +189,7 @@ enum {
     TR_PANEL_DEFAULT_H = 532,
     TR_PANEL_MIN_H     = 448,
     TR_PANEL_MAX_H     = 680,
-    TR_SHADOW_PAD      = 18,
+    TR_SHADOW_PAD      = 34,
     TR_OUTER_MARGIN    = 18,
     TR_CARD_RADIUS     = 14,
     TR_CARD_PAD        = 16,

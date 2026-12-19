@@ -20,13 +20,13 @@ static tr_rgba_t craft_mix(tr_rgba_t a, tr_rgba_t b, double t) {
 void tr_panel_draw_window_shadow(const tr_gfx_t *g, cairo_t *cr,
                                  double x, double y, double w, double h,
                                  double radius, const tr_palette_t *pal) {
-    const int steps = 10;
-    const double peak = pal->is_light ? 0.038 : 0.074;
+    const int steps = 18;
+    const double peak = pal->is_light ? 0.022 : 0.044;
     for (int i = steps; i >= 1; --i) {
         double t = (double)i / (double)steps;
-        double spread = t * 14.0;
-        double dy = 1.5 + t * 2.5;
-        double a = peak * exp(-2.7 * t * t);
+        double spread = t * 27.0;
+        double dy = 1.0 + t * 5.0;
+        double a = peak * exp(-3.2 * t * t);
         tr_panel_path_rounded_rect(g, cr,
                                    x - spread, y - spread * 0.65 + dy,
                                    w + spread * 2.0, h + spread * 1.65,
@@ -35,7 +35,7 @@ void tr_panel_draw_window_shadow(const tr_gfx_t *g, cairo_t *cr,
         g->fill(cr);
     }
     tr_panel_path_rounded_rect(g, cr, x - 0.5, y + 0.8, w + 1.0, h + 1.0, radius + 0.5);
-    g->set_source_rgba(cr, 0.0, 0.0, 0.0, pal->is_light ? 0.065 : 0.14);
+    g->set_source_rgba(cr, 0.0, 0.0, 0.0, pal->is_light ? 0.055 : 0.12);
     g->fill(cr);
 }
 
@@ -94,27 +94,25 @@ void tr_panel_draw_top_specular(const tr_gfx_t *g, cairo_t *cr,
 void tr_panel_draw_primary_btn_chrome(const tr_gfx_t *g, cairo_t *cr,
                                       tr_rect_t r, double radius,
                                       tr_rgba_t base_bg, const tr_palette_t *pal) {
-    for (int i = 3; i >= 1; --i) {
-        double spread = (double)i * 1.8;
-        double oy = 0.8 + (double)i * 1.1;
-        double a = (pal->is_light ? 0.07 : 0.11) / (double)i;
+    for (int i = 4; i >= 1; --i) {
+        double spread = (double)i * 1.5;
+        double oy = 0.8 + (double)i * 0.85;
+        double a = (pal->is_light ? 0.055 : 0.085) / (double)i;
         tr_panel_path_rounded_rect(g, cr,
-                                   r.x - spread * 0.55, r.y + oy,
-                                   r.w + spread * 1.1, r.h + spread * 0.45,
-                                   radius + spread * 0.35);
+                                   r.x - spread * 0.65, r.y + oy,
+                                   r.w + spread * 1.3, r.h + spread * 0.55,
+                                   radius + spread * 0.4);
         tr_panel_set_color(g, cr, tr_panel_rgba_with_alpha(base_bg, a));
         g->fill(cr);
     }
 
     tr_rgba_t white = tr_panel_rgba_make(1.0, 1.0, 1.0, 1.0);
     tr_rgba_t black = tr_panel_rgba_make(0.0, 0.0, 0.0, 1.0);
-    tr_rgba_t top_c = craft_mix(base_bg, white, pal->is_light ? 0.10 : 0.12);
-    tr_rgba_t bot_c = craft_mix(base_bg, black, 0.06);
+    tr_rgba_t top_c = craft_mix(base_bg, black, pal->is_light ? 0.08 : 0.10);
+    tr_rgba_t bot_c = craft_mix(base_bg, white, pal->is_light ? 0.08 : 0.10);
     tr_panel_fill_vgrad_rounded_rect(g, cr, r.x, r.y, r.w, r.h, radius,
                                      top_c, bot_c,
-                                     tr_panel_rgba_make(0, 0, 0, 0), 0.0);
-    tr_panel_draw_top_specular(g, cr, r.x, r.y, r.w, r.h, radius,
-                               tr_panel_rgba_make(1.0, 1.0, 1.0, 0.22));
+                                     tr_panel_rgba_make(1.0, 1.0, 1.0, 0.18), 1.0);
 }
 
 void tr_panel_draw_seg_control_bg(const tr_gfx_t *g, cairo_t *cr,
@@ -159,7 +157,7 @@ void tr_panel_draw_icon_update_arrow(const tr_gfx_t *g, cairo_t *cr,
     tr_panel_draw_circle_dot(g, cr, cx, cy, r, circle_col);
     g->save(cr);
     tr_panel_set_color(g, cr, arrow_col);
-    g->set_line_width(cr, r >= 10.0 ? 2.0 : 1.5);
+    g->set_line_width(cr, r > 10.0 ? 2.0 : 1.6);
     g->set_line_cap(cr, TR_CAIRO_LINE_CAP_ROUND);
     g->set_line_join(cr, TR_CAIRO_LINE_JOIN_ROUND);
     double stem = r * 0.44;
@@ -242,36 +240,29 @@ void tr_panel_draw_update_sheet(const tr_gfx_t *g, cairo_t *cr,
                                tr_panel_rgba_make(1.0, 1.0, 1.0, pal->is_light ? 0.90 : 0.12));
 
     const tr_text_style_t f_title = { "Inter, Sans", 15.0, TR_PANGO_WEIGHT_SEMIBOLD, TR_PANGO_ALIGN_LEFT, TR_PANGO_ELLIPSIZE_END };
-    const tr_text_style_t f_sub   = { "JetBrains Mono, Monospace", 11.5, TR_PANGO_WEIGHT_MEDIUM, TR_PANGO_ALIGN_LEFT, TR_PANGO_ELLIPSIZE_END };
     const tr_text_style_t f_notes = { "Inter, Sans", 12.5, TR_PANGO_WEIGHT_NORMAL, TR_PANGO_ALIGN_LEFT, TR_PANGO_ELLIPSIZE_NONE };
     const tr_text_style_t f_btn   = { "Inter, Sans", 12.5, TR_PANGO_WEIGHT_SEMIBOLD, TR_PANGO_ALIGN_CENTER, TR_PANGO_ELLIPSIZE_END };
 
-    double pad = 20.0;
-    double ix = card.x + pad + 16.0;
-    double iy = card.y + pad + 16.0;
-    tr_panel_draw_icon_update_arrow(g, cr, ix, iy, 15.0, pal->accent, pal->accent_fg);
+    double pad = 18.0;
+    double ix = card.x + pad + 10.0;
+    double iy = card.y + pad + 11.0;
+    tr_panel_draw_icon_update_arrow(g, cr, ix, iy, 10.0, pal->accent, pal->accent_fg);
 
-    double tx = card.x + pad + 42.0;
+    double tx = card.x + pad + 28.0;
     double tw = card.x + card.w - pad - tx;
     char title[96];
     snprintf(title, sizeof(title), "TailRemote v%s",
              st->update_latest[0] ? st->update_latest : TAILREMOTE_VERSION);
-    tr_panel_draw_text_box(g, cr, title, tx, card.y + pad - 1.0, tw, 20.0, &f_title, pal->fg);
+    tr_panel_draw_text_box(g, cr, title, tx, card.y + pad, tw, 22.0, &f_title, pal->fg);
 
-    char sub[144];
-    snprintf(sub, sizeof(sub), "v%s \xE2\x86\x92 v%s",
-             st->version[0] ? st->version : TAILREMOTE_VERSION,
-             st->update_latest[0] ? st->update_latest : TAILREMOTE_VERSION);
-    tr_panel_draw_text_box(g, cr, sub, tx, card.y + pad + 20.0, tw, 17.0, &f_sub, pal->fg_secondary);
-
-    double div_y = card.y + pad + 46.5;
+    double div_y = card.y + pad + 31.5;
     tr_panel_draw_hline(g, cr, card.x + pad, card.x + card.w - pad, div_y, pal->divider);
 
     const char *notes = st->update_notes[0]
                             ? st->update_notes
                             : "A new version of TailRemote is ready to install.";
-    double notes_y = div_y + 12.0;
-    double notes_h = l->update_sheet_now_btn.y - notes_y - 14.0;
+    double notes_y = div_y + 10.0;
+    double notes_h = l->update_sheet_now_btn.y - notes_y - 12.0;
     draw_wrapped_text(g, cr, notes, card.x + pad, notes_y, card.w - 2.0 * pad, notes_h,
                       &f_notes, pal->fg_secondary);
 
