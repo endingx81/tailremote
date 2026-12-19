@@ -65,4 +65,43 @@ final class HEVCLimitsTests: XCTestCase {
         XCTAssertEqual(uncapped.0, 5120)
         XCTAssertEqual(uncapped.1, 2880)
     }
+
+    func testHEVCPtsStepCapsIdleGapsWithoutAlteringShortIntervals() {
+        let minDeltaNs: Int64 = 16_666_666
+        let firstPts = TailRTCSession.nextEncoderPtsNs(
+            timestampNs: 10_000_000_000,
+            lastInputTimestampNs: 0,
+            lastEncoderPtsNs: 0,
+            minDeltaNs: minDeltaNs,
+            isHEVC: true
+        )
+        XCTAssertEqual(firstPts, 10_000_000_000)
+
+        let normalStep = TailRTCSession.nextEncoderPtsNs(
+            timestampNs: 10_120_000_000,
+            lastInputTimestampNs: 10_000_000_000,
+            lastEncoderPtsNs: firstPts,
+            minDeltaNs: minDeltaNs,
+            isHEVC: true
+        )
+        XCTAssertEqual(normalStep, 10_120_000_000)
+
+        let cappedIdle = TailRTCSession.nextEncoderPtsNs(
+            timestampNs: 15_120_000_000,
+            lastInputTimestampNs: 10_120_000_000,
+            lastEncoderPtsNs: normalStep,
+            minDeltaNs: minDeltaNs,
+            isHEVC: true
+        )
+        XCTAssertEqual(cappedIdle, normalStep + 500_000_000)
+
+        let h264Passthrough = TailRTCSession.nextEncoderPtsNs(
+            timestampNs: 15_120_000_000,
+            lastInputTimestampNs: 10_120_000_000,
+            lastEncoderPtsNs: normalStep,
+            minDeltaNs: minDeltaNs,
+            isHEVC: false
+        )
+        XCTAssertEqual(h264Passthrough, 15_120_000_000)
+    }
 }

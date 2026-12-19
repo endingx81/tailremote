@@ -140,6 +140,7 @@ final class TailRTCSession {
     var vtWideGamut: Bool = false
     var targetFps: Int = 30
     var lastEncodeTimestampNs: Int64 = 0
+    var lastVTPtsNs: Int64 = 0
     var appliedExpectedFps: Int = 30
     var appliedSettleActive: Bool = false
     var isPostStopSettle: Bool = false

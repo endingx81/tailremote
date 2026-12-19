@@ -327,6 +327,12 @@ enum JSONObject {
         return v
     }
 
+    static func optDouble(_ dict: [String: Any], _ key: String) throws -> Double? {
+        guard let raw = dict[key], !(raw is NSNull) else { return nil }
+        guard let v = double(dict, key), v.isFinite else { throw PlatformError("Invalid \(key).", status: 400) }
+        return v
+    }
+
     static func optString(_ dict: [String: Any], _ key: String) throws -> String? {
         guard let raw = dict[key], !(raw is NSNull) else { return nil }
         guard let v = raw as? String else { throw PlatformError("Invalid \(key).", status: 400) }

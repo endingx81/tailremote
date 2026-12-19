@@ -45,7 +45,8 @@ final class PlatformDisplaysTests: XCTestCase {
         let id: CGDirectDisplayID = 0x7A11_0001
         var active = false
         var currentMode: PlatformDisplayMode?
-        var appliedSpecs: [(width: Int, height: Int, hiDPI: Bool)] = []
+        var appliedSpecs: [(width: Int, height: Int, hiDPI: Bool, refreshRate: Double)] = []
+        var rejectHighRefresh = false
 
         func attach(to displays: PlatformDisplays) {
             displays.virtualDisplayIDProvider = {
@@ -54,7 +55,15 @@ final class PlatformDisplaysTests: XCTestCase {
             displays.displayModeProvider = { displayID in
                 (self.active && displayID == self.id) ? self.currentMode : nil
             }
-            displays.applyVirtualHook = { width, height, hiDPI in
+            displays.applyVirtualHook = { width, height, hiDPI, refreshRate in
+                let appliedRate = try PlatformDisplays.configureVirtualMonitor(
+                    width: width,
+                    height: height,
+                    hiDPI: hiDPI,
+                    refreshRate: refreshRate
+                ) { _, _, _, rate in
+                    !(self.rejectHighRefresh && rate > 60.0)
+                }
                 let scale = hiDPI ? 2 : 1
                 self.active = true
                 self.currentMode = PlatformDisplayMode(
@@ -63,9 +72,10 @@ final class PlatformDisplaysTests: XCTestCase {
                     height: height,
                     pixelWidth: width * scale,
                     pixelHeight: height * scale,
-                    refreshRate: 60
+                    refreshRate: appliedRate
                 )
-                self.appliedSpecs.append((width, height, hiDPI))
+                self.appliedSpecs.append((width, height, hiDPI, appliedRate))
+                return appliedRate
             }
             displays.removeVirtualHook = {
                 self.active = false
@@ -268,7 +278,7 @@ final class PlatformDisplaysTests: XCTestCase {
         var restoreEntered: CheckedContinuation<Void, Never>?
         var restoreRelease: CheckedContinuation<Void, Never>?
         let baseHook = try XCTUnwrap(displays.applyVirtualHook)
-        displays.applyVirtualHook = { width, height, hiDPI in
+        displays.applyVirtualHook = { width, height, hiDPI, refreshRate in
             if width == 1920 && height == 1080 {
                 restoreEntered?.resume()
                 restoreEntered = nil
@@ -276,7 +286,7 @@ final class PlatformDisplaysTests: XCTestCase {
                     restoreRelease = cont
                 }
             }
-            try await baseHook(width, height, hiDPI)
+            return try await baseHook(width, height, hiDPI, refreshRate)
         }
 
         let entered = Task { @MainActor in
@@ -347,5 +357,78 @@ final class PlatformDisplaysTests: XCTestCase {
         } catch let error as PlatformError {
             XCTAssertEqual(error.status, 400)
         }
+    }
+
+    @MainActor
+    func testVirtualDisplayRefreshRateSelectionAndFallback() async throws {
+        XCTAssertEqual(PlatformDisplays.resolvedVirtualRefreshRate(nil), 60.0)
+        XCTAssertEqual(PlatformDisplays.resolvedVirtualRefreshRate(60.0), 60.0)
+        XCTAssertEqual(PlatformDisplays.resolvedVirtualRefreshRate(30.0), 60.0)
+        XCTAssertEqual(PlatformDisplays.resolvedVirtualRefreshRate(90.0), 120.0)
+        XCTAssertEqual(PlatformDisplays.resolvedVirtualRefreshRate(120.0), 120.0)
+
+        var attemptedRates: [Double] = []
+        let fallbackRate = try PlatformDisplays.configureVirtualMonitor(
+            width: 1920,
+            height: 1080,
+            hiDPI: false,
+            refreshRate: 120.0
+        ) { _, _, _, rate in
+            attemptedRates.append(rate)
+            return rate <= 60.0
+        }
+        XCTAssertEqual(attemptedRates, [120.0, 60.0])
+        XCTAssertEqual(fallbackRate, 60.0)
+
+        let (displays, fake, settingsURL, dir) = try makeTempDisplays()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let host = HostController(displays: displays)
+
+        let create60Req = HostRequest(
+            method: "POST",
+            path: "/api/displays",
+            body: try JSONSerialization.data(withJSONObject: ["width": 1920, "height": 1080, "hiDPI": false]),
+            local: true, direct: false, directToken: nil, clientIP: nil, hostHeader: "127.0.0.1:17581"
+        )
+        let create60Resp = await host.handle(create60Req)
+        XCTAssertEqual(create60Resp.status, 200)
+        let id = try XCTUnwrap(displays.resolve("virtual"))
+        XCTAssertEqual(displays.row(id)?["refreshRate"] as? Double, 60.0)
+
+        let switch120Req = HostRequest(
+            method: "POST",
+            path: "/api/displays/virtual/mode",
+            body: try JSONSerialization.data(withJSONObject: ["width": 1920, "height": 1080, "hiDPI": false, "refreshRate": 120]),
+            local: true, direct: false, directToken: nil, clientIP: nil, hostHeader: "127.0.0.1:17581"
+        )
+        let switch120Resp = await host.handle(switch120Req)
+        XCTAssertEqual(switch120Resp.status, 200)
+        XCTAssertEqual(displays.row(id)?["refreshRate"] as? Double, 120.0)
+        XCTAssertEqual(fake.appliedSpecs.last?.refreshRate, 120.0)
+
+        await displays.restoreMatchedModes()
+        XCTAssertEqual(displays.row(id)?["refreshRate"] as? Double, 60.0)
+
+        fake.rejectHighRefresh = true
+        let create120FallbackReq = HostRequest(
+            method: "POST",
+            path: "/api/displays",
+            body: try JSONSerialization.data(withJSONObject: ["width": 2560, "height": 1440, "hiDPI": true, "refreshRate": 120]),
+            local: true, direct: false, directToken: nil, clientIP: nil, hostHeader: "127.0.0.1:17581"
+        )
+        let create120FallbackResp = await host.handle(create120FallbackReq)
+        XCTAssertEqual(create120FallbackResp.status, 200)
+        XCTAssertEqual(displays.row(id)?["refreshRate"] as? Double, 60.0)
+        let savedVirtual = try XCTUnwrap(SettingsStore.readDictionary(from: settingsURL)["virtualDisplay"] as? [String: Any])
+        XCTAssertNil(savedVirtual["refreshRate"])
+
+        let invalidRateReq = HostRequest(
+            method: "POST",
+            path: "/api/displays",
+            body: try JSONSerialization.data(withJSONObject: ["width": 1920, "height": 1080, "hiDPI": false, "refreshRate": 0]),
+            local: true, direct: false, directToken: nil, clientIP: nil, hostHeader: "127.0.0.1:17581"
+        )
+        let invalidRateResp = await host.handle(invalidRateReq)
+        XCTAssertEqual(invalidRateResp.status, 400)
     }
 }

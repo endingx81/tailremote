@@ -613,9 +613,13 @@ final class HostController {
               let hiDPI = JSONObject.bool(v, "hiDPI") else {
             throw PlatformError("Supply width, height and hiDPI.", status: 400)
         }
+        let refreshRate = try JSONObject.optDouble(v, "refreshRate")
+        if let refreshRate, refreshRate <= 0 {
+            throw PlatformError("Invalid refreshRate.", status: 400)
+        }
         _ = try PlatformDisplays.validatedVirtualLogicalSize(width: width, height: height, hiDPI: hiDPI)
         try await runDisplayMutation {
-            try await displays.setVirtual(width: width, height: height, hiDPI: hiDPI)
+            try await displays.setVirtual(width: width, height: height, hiDPI: hiDPI, refreshRate: refreshRate)
         }
         displayError = nil
         guard let id = displays.resolve("virtual"), let row = displays.row(id) else {
@@ -644,6 +648,10 @@ final class HostController {
         }
         let mode = try JSONObject.decode(req.body)
         let isRestore = try JSONObject.optBool(mode, "restore") == true
+        let refreshRate = try JSONObject.optDouble(mode, "refreshRate")
+        if let refreshRate, refreshRate <= 0 {
+            throw PlatformError("Invalid refreshRate.", status: 400)
+        }
         let target: (width: Int, height: Int, hiDPI: Bool)?
         if isRestore {
             target = nil
@@ -662,7 +670,13 @@ final class HostController {
         }
         try await runDisplayMutation {
             if let target {
-                try await displays.match(id, width: target.width, height: target.height, hiDPI: target.hiDPI)
+                try await displays.match(
+                    id,
+                    width: target.width,
+                    height: target.height,
+                    hiDPI: target.hiDPI,
+                    refreshRate: refreshRate
+                )
             } else {
                 try await displays.restoreMode(id)
             }
