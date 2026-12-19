@@ -133,6 +133,15 @@ typedef struct {
     bool update_done;
     char update_toast[96];
 
+    /* Async Launch-at-Login toggle worker */
+    pthread_t autostart_thread;
+    pthread_mutex_t autostart_mu;
+    bool autostart_mu_init;
+    bool autostart_thread_active;
+    bool autostart_done;
+    bool autostart_target;
+    bool autostart_ok;
+
     /* Non-blocking wl-copy / AI helper child watchers */
     struct {
         pid_t pid;
@@ -170,6 +179,8 @@ void tr_panel_poll_wake_result(tr_wl_panel_t *p, int64_t now);
 void tr_panel_cleanup_wake(tr_wl_panel_t *p);
 void tr_panel_poll_update_result(tr_wl_panel_t *p);
 void tr_panel_cleanup_update(tr_wl_panel_t *p);
+void tr_panel_poll_autostart_result(tr_wl_panel_t *p);
+void tr_panel_cleanup_autostart(tr_wl_panel_t *p);
 void tr_panel_action_copy_url(tr_wl_panel_t *p);
 void tr_panel_action_copy_direct_url(tr_wl_panel_t *p);
 void tr_panel_relayout(tr_wl_panel_t *p);

@@ -107,6 +107,7 @@ typedef struct {
 
 int64_t tr_panel_monotonic_ms(void);
 void tr_panel_update_direct_url_and_qr(tr_panel_state_t *st);
+bool tr_panel_autostart_is_enabled(void);
 bool tr_panel_autostart_set_enabled(bool enable);
 void tr_panel_sync_peer_incoming_flags(tr_panel_state_t *st);
 bool tr_panel_local_http_request(uint16_t port, const char *method, const char *path,

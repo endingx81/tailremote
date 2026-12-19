@@ -186,6 +186,8 @@ static void test_command_formatting(void) {
     CHECK(strstr(cmd, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef") != NULL);
     CHECK(strstr(cmd, "sha256sum -c -") != NULL);
     CHECK(strstr(cmd, "sudo pacman -U \"$f\"") != NULL);
+    CHECK(strstr(cmd, "systemctl --user daemon-reload") != NULL);
+    CHECK(strstr(cmd, "systemctl --user reenable tailremote-host.service") != NULL);
     CHECK(strstr(cmd, "systemctl --user restart tailremote-host.service") != NULL);
 
     /* Arch without sha256 or with malformed/injection sha256 omits sha256sum cleanly */
@@ -232,6 +234,8 @@ static void test_command_formatting(void) {
     CHECK(strstr(cmd, "'https://dl.tailremote.com/releases/v2.4.0/tailremote_2.4.0_amd64.deb'") != NULL);
     CHECK(strstr(cmd, "sha256sum -c -") != NULL);
     CHECK(strstr(cmd, "sudo apt-get install -y \"$f\"") != NULL);
+    CHECK(strstr(cmd, "systemctl --user daemon-reload") != NULL);
+    CHECK(strstr(cmd, "systemctl --user reenable tailremote-host.service") != NULL);
     CHECK(strstr(cmd, "systemctl --user restart tailremote-host.service") != NULL);
 
     /* Debian/Ubuntu arm64: untrusted URL falls back to canonical GitHub arm64 .deb URL */

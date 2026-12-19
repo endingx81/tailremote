@@ -354,15 +354,103 @@ static void action_rotate_direct_token(tr_wl_panel_t *p) {
     tr_panel_show_toast(p, "Direct Network token rotated", 1600);
 }
 
-static void action_toggle_launch_at_login(tr_wl_panel_t *p) {
-    bool next = !p->state.launch_at_login;
-    if (tr_panel_autostart_set_enabled(next)) {
-        p->state.launch_at_login = next;
+typedef struct {
+    tr_wl_panel_t *panel;
+    bool enable;
+} tr_autostart_job_t;
+
+static void *autostart_toggle_worker(void *arg) {
+    tr_autostart_job_t *job = (tr_autostart_job_t *)arg;
+    tr_wl_panel_t *p = job->panel;
+    bool ok = tr_panel_autostart_set_enabled(job->enable);
+
+    if (p->autostart_mu_init) {
+        pthread_mutex_lock(&p->autostart_mu);
+        p->autostart_ok = ok;
+        p->autostart_done = true;
+        pthread_mutex_unlock(&p->autostart_mu);
+    }
+    if (p->wake_evfd >= 0) {
+        uint64_t one = 1;
+        ssize_t wr = write(p->wake_evfd, &one, sizeof(one));
+        (void)wr;
+    }
+    free(job);
+    return NULL;
+}
+
+void tr_panel_poll_autostart_result(tr_wl_panel_t *p) {
+    if (!p || !p->autostart_thread_active || !p->autostart_mu_init) return;
+    bool done = false;
+    bool target = false;
+    bool ok = false;
+    pthread_mutex_lock(&p->autostart_mu);
+    if (p->autostart_done) {
+        done = true;
+        target = p->autostart_target;
+        ok = p->autostart_ok;
+        p->autostart_done = false;
+    }
+    pthread_mutex_unlock(&p->autostart_mu);
+    if (!done) return;
+
+    pthread_join(p->autostart_thread, NULL);
+    p->autostart_thread_active = false;
+    if (ok) {
+        p->state.launch_at_login = target;
         tr_panel_invalidate_refresh(p);
         p->dirty = true;
     } else {
+        p->state.launch_at_login = !target;
         tr_panel_show_toast(p, "Could not update autostart entry", 2000);
+        p->dirty = true;
     }
+}
+
+void tr_panel_cleanup_autostart(tr_wl_panel_t *p) {
+    if (!p) return;
+    if (p->autostart_thread_active) {
+        pthread_join(p->autostart_thread, NULL);
+        p->autostart_thread_active = false;
+    }
+    if (p->autostart_mu_init) {
+        pthread_mutex_destroy(&p->autostart_mu);
+        p->autostart_mu_init = false;
+    }
+}
+
+static void action_toggle_launch_at_login(tr_wl_panel_t *p) {
+    bool next = !p->state.launch_at_login;
+    if (p->cfg.fuzz_steps > 0) {
+        p->state.launch_at_login = next;
+        p->dirty = true;
+        return;
+    }
+    if (p->autostart_thread_active || !p->autostart_mu_init) return;
+
+    tr_autostart_job_t *job = (tr_autostart_job_t *)calloc(1, sizeof(*job));
+    if (!job) {
+        tr_panel_show_toast(p, "Could not update autostart entry", 2000);
+        return;
+    }
+    job->panel = p;
+    job->enable = next;
+
+    pthread_mutex_lock(&p->autostart_mu);
+    p->autostart_done = false;
+    p->autostart_target = next;
+    p->autostart_ok = false;
+    pthread_mutex_unlock(&p->autostart_mu);
+
+    if (pthread_create(&p->autostart_thread, NULL, autostart_toggle_worker, job) != 0) {
+        free(job);
+        tr_panel_show_toast(p, "Could not update autostart entry", 2000);
+        return;
+    }
+    p->autostart_thread_active = true;
+    p->state.launch_at_login = next;
+    tr_panel_invalidate_refresh(p);
+    p->dirty = true;
 }
 
 typedef struct {
@@ -380,7 +468,7 @@ static void *update_launch_worker(void *arg) {
     if (tr_update_launch_terminal(job->latest, job->pkg_url, job->sha256)) {
         snprintf(toast, sizeof(toast), "Opening terminal to update...");
     } else {
-        char cmd[768];
+        char cmd[1024];
         if (!tr_update_format_command(job->latest, job->pkg_url, job->sha256, cmd, sizeof(cmd))) {
             snprintf(toast, sizeof(toast), "No update command available");
         } else if (tr_omarchy_copy_text(cmd)) {

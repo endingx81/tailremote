@@ -361,6 +361,9 @@ bool tr_update_format_command_for_platform(const char *latest_version, const cha
                      "d=$(mktemp -d) && (trap 'rm -rf \"$d\"' EXIT; "
                      "f=\"$d/tailremote-%s-%s.deb\"; curl -fsSL -o \"$f\" '%s' && "
                      "%ssudo apt-get install -y \"$f\" && "
+                     "systemctl --user daemon-reload && "
+                     "(! systemctl --user is-enabled --quiet tailremote-host.service || "
+                     "systemctl --user reenable tailremote-host.service) && "
                      "systemctl --user restart tailremote-host.service)",
                      norm_ver, deb_arch, url_buf, sha_clause);
     } else {
@@ -368,6 +371,9 @@ bool tr_update_format_command_for_platform(const char *latest_version, const cha
                      "d=$(mktemp -d) && (trap 'rm -rf \"$d\"' EXIT; "
                      "f=\"$d/tailremote-%s-1-x86_64.pkg.tar.zst\"; curl -fsSL -o \"$f\" '%s' && "
                      "%ssudo pacman -U \"$f\" && "
+                     "systemctl --user daemon-reload && "
+                     "(! systemctl --user is-enabled --quiet tailremote-host.service || "
+                     "systemctl --user reenable tailremote-host.service) && "
                      "systemctl --user restart tailremote-host.service)",
                      norm_ver, url_buf, sha_clause);
     }
@@ -420,11 +426,11 @@ bool tr_update_build_terminal_argv(const char *term, const char *cmd, const char
 
 bool tr_update_launch_terminal(const char *latest_version, const char *pkg_url,
                                const char *sha256) {
-    char cmd[768];
+    char cmd[1024];
     if (!tr_update_format_command(latest_version, pkg_url, sha256, cmd, sizeof(cmd))) {
         return false;
     }
-    char script[896];
+    char script[1152];
     int sn = snprintf(script, sizeof(script),
                       "%s || { echo ''; read -rp 'Press Enter to close...'; }",
                       cmd);

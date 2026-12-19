@@ -328,7 +328,9 @@ void tr_panel_poll_refresh_result(tr_wl_panel_t *p) {
 
     if (snap) {
         if (p->refresh_start_gen == p->refresh_gen) {
+            bool keep_autostart = p->state.launch_at_login;
             tr_panel_merge_live_state(&p->state, snap);
+            if (p->autostart_thread_active) p->state.launch_at_login = keep_autostart;
             tr_panel_relayout(p);
         }
         free(snap);
@@ -516,12 +518,9 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
     if (pthread_mutex_init(&p.wake_mu, NULL) == 0) {
         p.wake_mu_init = true;
     }
-    if (pthread_mutex_init(&p.update_mu, NULL) == 0) {
-        p.update_mu_init = true;
-    }
-    if (pthread_mutex_init(&p.refresh_mu, NULL) == 0) {
-        p.refresh_mu_init = true;
-    }
+    if (pthread_mutex_init(&p.update_mu, NULL) == 0) p.update_mu_init = true;
+    if (pthread_mutex_init(&p.autostart_mu, NULL) == 0) p.autostart_mu_init = true;
+    if (pthread_mutex_init(&p.refresh_mu, NULL) == 0) p.refresh_mu_init = true;
     const char *no_probe_env = getenv("TAILREMOTE_PANEL_NO_PEER_PROBE");
     bool enable_peer_probe = (p.cfg.fuzz_steps == 0) && (!no_probe_env || no_probe_env[0] == '\0');
     if (enable_peer_probe) {
@@ -663,6 +662,7 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
         tr_panel_poll_pending_clips(&p, now, &any_clip_pending);
         tr_panel_poll_wake_result(&p, now);
         tr_panel_poll_update_result(&p);
+        tr_panel_poll_autostart_result(&p);
 
         /* Harvest async peer probe results & kick periodic discovery */
         tr_panel_poll_peer_probe_result(&p);
@@ -770,6 +770,7 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
 cleanup:
     tr_panel_cleanup_pending_clips(&p);
     tr_panel_cleanup_refresh(&p);
+    tr_panel_cleanup_autostart(&p);
     tr_panel_cleanup_update(&p);
     tr_panel_cleanup_wake(&p);
     if (p.probe_thread_active) {

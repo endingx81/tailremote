@@ -581,6 +581,42 @@ if(BUILD_TESTING)
   target_compile_options(test_panel_browser PRIVATE -Wall -Wextra -Werror)
   add_test(NAME test_panel_browser COMMAND test_panel_browser)
 
+  add_executable(test_systemd_autostart
+    tests/test_systemd_autostart.c
+    src/panel/tr_panel_state.c
+    src/capture/tr_capture_displays.c
+    src/tr_tailscale.c
+    src/tr_settings.c
+    src/tr_json.c
+    src/tr_proc.c
+    src/util/tr_proc_spawn.c
+    src/util/tr_hypr.c
+    "${TR_SHARED_DIR}/MiniQr.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-protocol.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-client-protocol.h"
+  )
+  target_include_directories(test_systemd_autostart PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${TR_SHARED_DIR}"
+    "${CMAKE_CURRENT_BINARY_DIR}"
+  )
+  target_compile_definitions(test_systemd_autostart PRIVATE
+    _GNU_SOURCE
+    TAILREMOTE_VERSION="${TAILREMOTE_VERSION}"
+    TAILREMOTE_SERVICE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/packaging/tailremote-host.service"
+  )
+  target_compile_options(test_systemd_autostart PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_systemd_autostart PRIVATE
+    PkgConfig::WAYLAND_CLIENT
+    pthread
+    m
+  )
+  add_test(NAME test_systemd_autostart COMMAND test_systemd_autostart)
+
   add_executable(test_wol
     tests/test_wol.c
     ${TR_WOL_SOURCES}
