@@ -1,4 +1,5 @@
 #include "tr_panel_internal.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <errno.h>
@@ -339,6 +340,144 @@ void tr_panel_cleanup_refresh(tr_wl_panel_t *p) {
     p->refresh_queued = false;
 }
 
+bool tr_panel_wayland_connect(tr_wl_panel_t *p) {
+    if (!p) return false;
+    if (p->width <= 0) p->width = TR_PANEL_DEFAULT_W;
+    if (p->height <= 0) p->height = TR_PANEL_DEFAULT_H;
+    if (p->scale <= 0) p->scale = 1;
+
+    p->display = wl_display_connect(NULL);
+    if (!p->display) {
+        fprintf(stderr, "Could not connect to Wayland display (is WAYLAND_DISPLAY set?).\n");
+        return false;
+    }
+
+    p->registry = wl_display_get_registry(p->display);
+    wl_registry_add_listener(p->registry, &tr_panel_registry_listener, p);
+    wl_display_roundtrip(p->display);
+    wl_display_roundtrip(p->display);
+
+    if (!p->compositor || !p->shm || !p->wm_base) {
+        fprintf(stderr, "Wayland compositor missing required globals (compositor/shm/xdg_wm_base).\n");
+        return false;
+    }
+    return true;
+}
+
+bool tr_panel_wayland_create_window(tr_wl_panel_t *p) {
+    if (!p || !p->display || !p->compositor || !p->wm_base) return false;
+
+    p->surface = wl_compositor_create_surface(p->compositor);
+    if (!p->surface) return false;
+    wl_surface_add_listener(p->surface, &tr_panel_surface_listener, p);
+
+    p->xdg_surface = xdg_wm_base_get_xdg_surface(p->wm_base, p->surface);
+    if (!p->xdg_surface) return false;
+    xdg_surface_add_listener(p->xdg_surface, &tr_panel_xdg_surface_listener, p);
+
+    p->xdg_toplevel = xdg_surface_get_toplevel(p->xdg_surface);
+    if (!p->xdg_toplevel) return false;
+    xdg_toplevel_add_listener(p->xdg_toplevel, &tr_panel_xdg_toplevel_listener, p);
+    xdg_toplevel_set_title(p->xdg_toplevel, "TailRemote");
+    xdg_toplevel_set_app_id(p->xdg_toplevel, "tailremote");
+    xdg_toplevel_set_min_size(p->xdg_toplevel, TR_PANEL_MIN_W, TR_PANEL_MIN_H);
+    xdg_toplevel_set_max_size(p->xdg_toplevel, TR_PANEL_MAX_W, TR_PANEL_MAX_H);
+
+    if (p->decoration_mgr) {
+        p->toplevel_decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(
+            p->decoration_mgr, p->xdg_toplevel);
+        if (p->toplevel_decoration) {
+            zxdg_toplevel_decoration_v1_add_listener(
+                p->toplevel_decoration, &tr_panel_decoration_listener, p);
+            zxdg_toplevel_decoration_v1_set_mode(
+                p->toplevel_decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+        }
+    }
+
+    wl_surface_commit(p->surface);
+    wl_display_flush(p->display);
+    return true;
+}
+
+void tr_panel_wayland_destroy_window(tr_wl_panel_t *p) {
+    if (!p) return;
+    shm_buf_destroy(&p->bufs[0]);
+    shm_buf_destroy(&p->bufs[1]);
+    if (p->toplevel_decoration) {
+        zxdg_toplevel_decoration_v1_destroy(p->toplevel_decoration);
+        p->toplevel_decoration = NULL;
+    }
+    if (p->xdg_toplevel) {
+        xdg_toplevel_destroy(p->xdg_toplevel);
+        p->xdg_toplevel = NULL;
+    }
+    if (p->xdg_surface) {
+        xdg_surface_destroy(p->xdg_surface);
+        p->xdg_surface = NULL;
+    }
+    if (p->surface) {
+        wl_surface_destroy(p->surface);
+        p->surface = NULL;
+    }
+}
+
+void tr_panel_wayland_disconnect(tr_wl_panel_t *p) {
+    if (!p) return;
+    tr_panel_wayland_destroy_window(p);
+    if (p->cursor_surface) {
+        wl_surface_destroy(p->cursor_surface);
+        p->cursor_surface = NULL;
+    }
+    if (p->cursor_theme && p->gfx.has_wlcursor) {
+        p->gfx.wl_cursor_theme_destroy(p->cursor_theme);
+        p->cursor_theme = NULL;
+    }
+    if (p->pointer) {
+        wl_pointer_destroy(p->pointer);
+        p->pointer = NULL;
+    }
+    if (p->keyboard) {
+        wl_keyboard_destroy(p->keyboard);
+        p->keyboard = NULL;
+    }
+    if (p->seat) {
+        wl_seat_destroy(p->seat);
+        p->seat = NULL;
+    }
+    for (size_t i = 0; i < p->output_count; ++i) {
+        if (p->outputs[i].output) {
+            wl_output_destroy(p->outputs[i].output);
+            p->outputs[i].output = NULL;
+        }
+    }
+    p->output_count = 0;
+    if (p->decoration_mgr) {
+        zxdg_decoration_manager_v1_destroy(p->decoration_mgr);
+        p->decoration_mgr = NULL;
+    }
+    if (p->wm_base) {
+        xdg_wm_base_destroy(p->wm_base);
+        p->wm_base = NULL;
+    }
+    if (p->shm) {
+        wl_shm_destroy(p->shm);
+        p->shm = NULL;
+    }
+    if (p->compositor) {
+        wl_compositor_destroy(p->compositor);
+        p->compositor = NULL;
+    }
+    if (p->registry) {
+        wl_registry_destroy(p->registry);
+        p->registry = NULL;
+    }
+    if (p->display) {
+        wl_display_flush(p->display);
+        wl_display_disconnect(p->display);
+        p->display = NULL;
+    }
+}
+
 int tr_panel_run(const tr_panel_config_t *cfg) {
     tr_wl_panel_t p;
     memset(&p, 0, sizeof(p));
@@ -357,20 +496,11 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
         return 1;
     }
 
-    p.display = wl_display_connect(NULL);
-    if (!p.display) {
-        fprintf(stderr, "Could not connect to Wayland display (is WAYLAND_DISPLAY set?).\n");
-        tr_panel_gfx_unload(&p.gfx);
-        return 1;
-    }
-
-    p.registry = wl_display_get_registry(p.display);
-    wl_registry_add_listener(p.registry, &tr_panel_registry_listener, &p);
-    wl_display_roundtrip(p.display);
-    wl_display_roundtrip(p.display); /* receive wl_output scale + wl_seat caps */
-
-    if (!p.compositor || !p.shm || !p.wm_base) {
-        fprintf(stderr, "Wayland compositor missing required globals (compositor/shm/xdg_wm_base).\n");
+    if (!tr_panel_wayland_connect(&p)) {
+        if (!p.display) {
+            tr_panel_gfx_unload(&p.gfx);
+            return 1;
+        }
         goto cleanup;
     }
 
@@ -422,21 +552,9 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
         p.cursor_surface = wl_compositor_create_surface(p.compositor);
     }
 
-    p.surface = wl_compositor_create_surface(p.compositor);
-    wl_surface_add_listener(p.surface, &tr_panel_surface_listener, &p);
-
-    p.xdg_surface = xdg_wm_base_get_xdg_surface(p.wm_base, p.surface);
-    xdg_surface_add_listener(p.xdg_surface, &tr_panel_xdg_surface_listener, &p);
-
-    p.xdg_toplevel = xdg_surface_get_toplevel(p.xdg_surface);
-    xdg_toplevel_add_listener(p.xdg_toplevel, &tr_panel_xdg_toplevel_listener, &p);
-    xdg_toplevel_set_title(p.xdg_toplevel, "TailRemote");
-    xdg_toplevel_set_app_id(p.xdg_toplevel, "tailremote");
-    xdg_toplevel_set_min_size(p.xdg_toplevel, TR_PANEL_MIN_W, TR_PANEL_MIN_H);
-    xdg_toplevel_set_max_size(p.xdg_toplevel, TR_PANEL_MAX_W, TR_PANEL_MAX_H);
-
-    wl_surface_commit(p.surface);
-    wl_display_flush(p.display);
+    if (!tr_panel_wayland_create_window(&p)) {
+        goto cleanup;
+    }
 
     g_panel_stop = 0;
     struct sigaction sa;
@@ -664,24 +782,7 @@ cleanup:
         p.probe_mu_init = false;
     }
     if (p.inotify_fd >= 0) close(p.inotify_fd);
-    shm_buf_destroy(&p.bufs[0]);
-    shm_buf_destroy(&p.bufs[1]);
-    if (p.xdg_toplevel) xdg_toplevel_destroy(p.xdg_toplevel);
-    if (p.xdg_surface) xdg_surface_destroy(p.xdg_surface);
-    if (p.surface) wl_surface_destroy(p.surface);
-    if (p.cursor_surface) wl_surface_destroy(p.cursor_surface);
-    if (p.cursor_theme && p.gfx.has_wlcursor) p.gfx.wl_cursor_theme_destroy(p.cursor_theme);
-    if (p.pointer) wl_pointer_destroy(p.pointer);
-    if (p.keyboard) wl_keyboard_destroy(p.keyboard);
-    if (p.seat) wl_seat_destroy(p.seat);
-    for (size_t i = 0; i < p.output_count; ++i) {
-        if (p.outputs[i].output) wl_output_destroy(p.outputs[i].output);
-    }
-    if (p.wm_base) xdg_wm_base_destroy(p.wm_base);
-    if (p.shm) wl_shm_destroy(p.shm);
-    if (p.compositor) wl_compositor_destroy(p.compositor);
-    if (p.registry) wl_registry_destroy(p.registry);
-    if (p.display) wl_display_disconnect(p.display);
+    tr_panel_wayland_disconnect(&p);
     tr_panel_gfx_unload(&p.gfx);
     return 0;
 }

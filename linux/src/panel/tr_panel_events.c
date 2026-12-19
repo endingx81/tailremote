@@ -1,4 +1,5 @@
 #include "tr_panel_internal.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <math.h>
@@ -82,6 +83,22 @@ static const struct xdg_wm_base_listener g_wm_base_listener = {
 static void on_xdg_surface_configure(void *data, struct xdg_surface *surface, uint32_t serial) {
     tr_wl_panel_t *p = (tr_wl_panel_t *)data;
     xdg_surface_ack_configure(surface, serial);
+    if (p->has_pending_decoration_mode) {
+        bool ssd = (p->pending_decoration_mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+        p->has_pending_decoration_mode = false;
+        if (p->state.server_decorations != ssd) {
+            p->state.server_decorations = ssd;
+            if (ssd) {
+                if (p->hovered.kind == TR_HIT_CLOSE_BTN || p->hovered.kind == TR_HIT_HEADER_DRAG) {
+                    p->hovered = (tr_hit_t){ TR_HIT_NONE, -1 };
+                }
+                if (p->pressed.kind == TR_HIT_CLOSE_BTN || p->pressed.kind == TR_HIT_HEADER_DRAG) {
+                    p->pressed = (tr_hit_t){ TR_HIT_NONE, -1 };
+                }
+            }
+            tr_panel_relayout(p);
+        }
+    }
     p->configured = true;
     p->dirty = true;
 }
@@ -115,6 +132,19 @@ static void on_xdg_toplevel_close(void *data, struct xdg_toplevel *toplevel) {
 const struct xdg_toplevel_listener tr_panel_xdg_toplevel_listener = {
     .configure = on_xdg_toplevel_configure,
     .close = on_xdg_toplevel_close,
+};
+
+static void on_toplevel_decoration_configure(void *data,
+                                             struct zxdg_toplevel_decoration_v1 *decoration,
+                                             uint32_t mode) {
+    (void)decoration;
+    tr_wl_panel_t *p = (tr_wl_panel_t *)data;
+    p->pending_decoration_mode = mode;
+    p->has_pending_decoration_mode = true;
+}
+
+const struct zxdg_toplevel_decoration_v1_listener tr_panel_decoration_listener = {
+    .configure = on_toplevel_decoration_configure,
 };
 
 static void on_output_geometry(void *data, struct wl_output *output, int32_t x, int32_t y,
@@ -439,6 +469,9 @@ static void on_registry_global(void *data, struct wl_registry *reg, uint32_t nam
     } else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
         p->wm_base = (struct xdg_wm_base *)wl_registry_bind(reg, name, &xdg_wm_base_interface, 1);
         xdg_wm_base_add_listener(p->wm_base, &g_wm_base_listener, p);
+    } else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0 && !p->decoration_mgr) {
+        p->decoration_mgr = (struct zxdg_decoration_manager_v1 *)wl_registry_bind(
+            reg, name, &zxdg_decoration_manager_v1_interface, 1);
     } else if (strcmp(iface, wl_seat_interface.name) == 0 && !p->seat) {
         uint32_t v = (version < 5) ? version : 5;
         p->seat = (struct wl_seat *)wl_registry_bind(reg, name, &wl_seat_interface, v);

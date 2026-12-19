@@ -220,7 +220,11 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
     l->tab_tailscale = (tr_rect_t){ seg_x + 2.0, seg_y + 2.0, 89.0, seg_h - 4.0 };
     l->tab_direct = (tr_rect_t){ seg_x + 93.0, seg_y + 2.0, 89.0, seg_h - 4.0 };
 
-    l->close_btn = (tr_rect_t){ (double)w - m - 26.0, 10.0, 26.0, 26.0 };
+    if (st && st->server_decorations) {
+        l->close_btn = (tr_rect_t){ 0.0, 0.0, 0.0, 0.0 };
+    } else {
+        l->close_btn = (tr_rect_t){ (double)w - m - 26.0, 10.0, 26.0, 26.0 };
+    }
 
     /* 2. Share Section */
     l->share_title_y = 54.0;
@@ -354,7 +358,7 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
                            double scroll_y, double x, double y) {
     tr_hit_t h = { TR_HIT_NONE, -1 };
 
-    if (rect_contains(l->close_btn, x, y)) {
+    if (!st->server_decorations && l->close_btn.w > 0.0 && rect_contains(l->close_btn, x, y)) {
         h.kind = TR_HIT_CLOSE_BTN;
         return h;
     }
@@ -366,7 +370,7 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
         h.kind = TR_HIT_TAB_DIRECT;
         return h;
     }
-    if (rect_contains(l->header, x, y)) {
+    if (!st->server_decorations && rect_contains(l->header, x, y)) {
         h.kind = TR_HIT_HEADER_DRAG;
         return h;
     }

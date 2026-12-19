@@ -122,7 +122,7 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
     }
 
     /* Header right: Close button */
-    {
+    if (!st->server_decorations && l->close_btn.w > 0.0) {
         bool close_hot = (hovered.kind == TR_HIT_CLOSE_BTN);
         bool close_prs = (pressed.kind == TR_HIT_CLOSE_BTN);
         if (close_hot || close_prs) {

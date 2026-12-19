@@ -51,6 +51,7 @@ tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/virtual-keyboard-
 tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml" "idle-inhibit-unstable-v1")
 tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-output/xdg-output-unstable-v1.xml" "xdg-output-unstable-v1")
 tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml" "xdg-shell")
+tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml" "xdg-decoration-unstable-v1")
 
 set(TR_SHARED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../shared")
 
@@ -358,6 +359,81 @@ if(BUILD_TESTING)
       m
     )
     add_test(NAME test_wl_input_output COMMAND test_wl_input_output)
+
+    set(_xdg_shell_srv_hdr "${CMAKE_CURRENT_BINARY_DIR}/xdg-shell-server-protocol.h")
+    add_custom_command(
+      OUTPUT "${_xdg_shell_srv_hdr}"
+      COMMAND ${WAYLAND_SCANNER} server-header
+        "${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml"
+        "${_xdg_shell_srv_hdr}"
+      DEPENDS "${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml"
+      COMMENT "Generating xdg-shell-server-protocol.h"
+    )
+    set(_xdg_deco_srv_hdr "${CMAKE_CURRENT_BINARY_DIR}/xdg-decoration-unstable-v1-server-protocol.h")
+    add_custom_command(
+      OUTPUT "${_xdg_deco_srv_hdr}"
+      COMMAND ${WAYLAND_SCANNER} server-header
+        "${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
+        "${_xdg_deco_srv_hdr}"
+      DEPENDS "${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
+      COMMENT "Generating xdg-decoration-unstable-v1-server-protocol.h"
+    )
+    add_executable(test_wl_panel_csd
+      tests/test_wl_panel_csd.c
+      src/panel/tr_panel_wayland.c
+      src/panel/tr_panel_events.c
+      src/panel/tr_panel_actions.c
+      src/panel/tr_panel_browser.c
+      src/panel/tr_panel_peer_actions.c
+      src/panel/tr_panel_peers.c
+      src/panel/tr_panel_runtime.c
+      src/panel/tr_panel_state.c
+      src/panel/tr_panel_layout.c
+      src/panel/tr_panel_draw.c
+      src/panel/tr_panel_render.c
+      src/capture/tr_capture_displays.c
+      src/host/tr_update.c
+      src/tr_omarchy.c
+      src/tr_settings.c
+      src/tr_tailscale.c
+      src/tr_json.c
+      src/tr_proc.c
+      src/util/tr_proc_spawn.c
+      src/util/tr_curl.c
+      src/util/tr_hypr.c
+      ${TR_WOL_SOURCES}
+      "${TR_SHARED_DIR}/MiniQr.c"
+      "${CMAKE_CURRENT_BINARY_DIR}/xdg-shell-protocol.c"
+      "${CMAKE_CURRENT_BINARY_DIR}/xdg-shell-client-protocol.h"
+      "${CMAKE_CURRENT_BINARY_DIR}/xdg-decoration-unstable-v1-protocol.c"
+      "${CMAKE_CURRENT_BINARY_DIR}/xdg-decoration-unstable-v1-client-protocol.h"
+      "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-protocol.c"
+      "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-client-protocol.h"
+      "${_xdg_shell_srv_hdr}"
+      "${_xdg_deco_srv_hdr}"
+    )
+    target_include_directories(test_wl_panel_csd PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/include"
+      "${CMAKE_CURRENT_SOURCE_DIR}/src"
+      "${TR_SHARED_DIR}"
+      "${CMAKE_CURRENT_BINARY_DIR}"
+    )
+    target_compile_definitions(test_wl_panel_csd PRIVATE
+      TAILREMOTE_VERSION="${TAILREMOTE_VERSION}"
+      _GNU_SOURCE
+    )
+    target_compile_options(test_wl_panel_csd PRIVATE
+      -Wall -Wextra -Werror
+      $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+    )
+    target_link_libraries(test_wl_panel_csd PRIVATE
+      PkgConfig::WAYLAND_CLIENT
+      PkgConfig::WAYLAND_SERVER
+      dl
+      pthread
+      m
+    )
+    add_test(NAME test_wl_panel_csd COMMAND test_wl_panel_csd)
   endif()
 
   add_executable(test_update_check

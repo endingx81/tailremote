@@ -56,6 +56,7 @@ typedef struct {
     int active_sessions;
     int display_count;
     bool launch_at_login;
+    bool server_decorations;
 
     /* Share tab & Direct Network (LAN / VPN) */
     tr_share_tab_t share_tab;

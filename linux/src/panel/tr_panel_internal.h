@@ -30,6 +30,7 @@ typedef struct {
     struct wl_compositor *compositor;
     struct wl_shm *shm;
     struct xdg_wm_base *wm_base;
+    struct zxdg_decoration_manager_v1 *decoration_mgr;
     struct wl_seat *seat;
     struct wl_pointer *pointer;
     struct wl_keyboard *keyboard;
@@ -37,6 +38,9 @@ typedef struct {
     struct wl_surface *surface;
     struct xdg_surface *xdg_surface;
     struct xdg_toplevel *xdg_toplevel;
+    struct zxdg_toplevel_decoration_v1 *toplevel_decoration;
+    uint32_t pending_decoration_mode;
+    bool has_pending_decoration_mode;
 
     struct wl_cursor_theme *cursor_theme;
     struct wl_surface *cursor_surface;
@@ -164,6 +168,11 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit);
 
 extern const struct xdg_surface_listener tr_panel_xdg_surface_listener;
 extern const struct xdg_toplevel_listener tr_panel_xdg_toplevel_listener;
+extern const struct zxdg_toplevel_decoration_v1_listener tr_panel_decoration_listener;
 extern const struct wl_surface_listener tr_panel_surface_listener;
 extern const struct wl_registry_listener tr_panel_registry_listener;
+bool tr_panel_wayland_connect(tr_wl_panel_t *p);
+bool tr_panel_wayland_create_window(tr_wl_panel_t *p);
+void tr_panel_wayland_destroy_window(tr_wl_panel_t *p);
+void tr_panel_wayland_disconnect(tr_wl_panel_t *p);
 void tr_panel_fuzz_step(tr_wl_panel_t *p, uint64_t *rng);
