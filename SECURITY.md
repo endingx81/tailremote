@@ -40,3 +40,9 @@ Please include:
 - Affected platform (macOS, Windows, Linux / Omarchy, or Web viewer) and TailRemote version
 
 I aim to acknowledge reports within 48 hours and coordinate a fix before public disclosure.
+
+## Security Acknowledgments
+
+Thanks to the following community members for responsibly reporting security improvements:
+
+- **v2.3.0**: @ATTILA-KRB, @BenjaminJornet, @gavinmcfall, @imateusdev, @Laertees, @Liam-G, @sancri430-dev, @stilwellj1983, @sudoBrandino
