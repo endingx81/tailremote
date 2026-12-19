@@ -20,16 +20,52 @@ struct tr_portal_session {
     struct tr_portal_session_base base;
     atomic_int refcount;
     pthread_mutex_t mu;
-    bool open;
+    pthread_mutex_t cb_mu;
+    atomic_bool open;
+    bool revoked;
+    bool closed_notified;
     char session_handle[256];
+    char mapping_id[128];
+    bool has_stream_pos;
+    int32_t stream_x;
+    int32_t stream_y;
     int pw_fd;
     uint32_t stream_node_id;
-    atomic_uint stream_w;
-    atomic_uint stream_h;
+    atomic_uint_fast64_t stream_size_packed;
+    tr_portal_closed_cb closed_cb;
+    void *closed_userdata;
+    int monitor_wake_fd;
+    pthread_t monitor_thread;
+    bool monitor_started;
+    bool monitor_joined;
+    atomic_bool monitor_stop;
 #ifdef TAILREMOTE_HAS_SDBUS
     sd_bus *bus;
+    sd_bus_slot *closed_slot;
 #endif
 };
+
+typedef struct tr_portal_output_info {
+    const char *name;
+    const char *xdg_name;
+    bool has_logical_pos;
+    int32_t logical_x;
+    int32_t logical_y;
+    bool has_logical_size;
+    int32_t logical_w;
+    int32_t logical_h;
+} tr_portal_output_info_t;
+
+int tr_portal_match_output(const tr_portal_output_info_t *outputs,
+                           int count,
+                           const char *mapping_id,
+                           bool has_pos,
+                           int32_t pos_x,
+                           int32_t pos_y);
+
+void tr_portal_monitor_start(tr_portal_session_t *ps);
+void tr_portal_monitor_stop(tr_portal_session_t *ps);
+void tr_portal_session_notify_closed(tr_portal_session_t *ps);
 
 #ifdef TAILREMOTE_HAS_SDBUS
 extern const tr_portal_input_ops_t tr_portal_sdbus_input_ops;

@@ -7,7 +7,7 @@
 #ifdef TAILREMOTE_HAS_SDBUS
 
 static int portal_send_notify_locked(tr_portal_session_t *ps, sd_bus_message *m) {
-    if (!ps || !ps->open || !ps->bus || !m) {
+    if (!ps || !atomic_load(&ps->open) || !ps->bus || !m) {
         if (m) sd_bus_message_unref(m);
         return -1;
     }
@@ -35,7 +35,7 @@ static void ops_stream_size(void *ctx, uint32_t *w, uint32_t *h) {
 static int ops_pointer_motion_abs(void *ctx, double x, double y) {
     tr_portal_session_t *ps = (tr_portal_session_t *)ctx;
     pthread_mutex_lock(&ps->mu);
-    if (!ps->open || !ps->bus) {
+    if (!atomic_load(&ps->open) || !ps->bus) {
         pthread_mutex_unlock(&ps->mu);
         return -1;
     }
@@ -59,7 +59,7 @@ static int ops_pointer_motion_abs(void *ctx, double x, double y) {
 static int ops_pointer_motion(void *ctx, double dx, double dy) {
     tr_portal_session_t *ps = (tr_portal_session_t *)ctx;
     pthread_mutex_lock(&ps->mu);
-    if (!ps->open || !ps->bus) {
+    if (!atomic_load(&ps->open) || !ps->bus) {
         pthread_mutex_unlock(&ps->mu);
         return -1;
     }
@@ -82,7 +82,7 @@ static int ops_pointer_motion(void *ctx, double dx, double dy) {
 static int ops_pointer_button(void *ctx, int32_t button_evdev, uint32_t state) {
     tr_portal_session_t *ps = (tr_portal_session_t *)ctx;
     pthread_mutex_lock(&ps->mu);
-    if (!ps->open || !ps->bus) {
+    if (!atomic_load(&ps->open) || !ps->bus) {
         pthread_mutex_unlock(&ps->mu);
         return -1;
     }
@@ -105,7 +105,7 @@ static int ops_pointer_button(void *ctx, int32_t button_evdev, uint32_t state) {
 static int ops_pointer_axis(void *ctx, double dx, double dy) {
     tr_portal_session_t *ps = (tr_portal_session_t *)ctx;
     pthread_mutex_lock(&ps->mu);
-    if (!ps->open || !ps->bus) {
+    if (!atomic_load(&ps->open) || !ps->bus) {
         pthread_mutex_unlock(&ps->mu);
         return -1;
     }
@@ -128,7 +128,7 @@ static int ops_pointer_axis(void *ctx, double dx, double dy) {
 static int ops_pointer_axis_discrete(void *ctx, uint32_t axis, int32_t steps) {
     tr_portal_session_t *ps = (tr_portal_session_t *)ctx;
     pthread_mutex_lock(&ps->mu);
-    if (!ps->open || !ps->bus) {
+    if (!atomic_load(&ps->open) || !ps->bus) {
         pthread_mutex_unlock(&ps->mu);
         return -1;
     }
@@ -151,7 +151,7 @@ static int ops_pointer_axis_discrete(void *ctx, uint32_t axis, int32_t steps) {
 static int ops_keyboard_keycode(void *ctx, int32_t keycode_evdev, uint32_t state) {
     tr_portal_session_t *ps = (tr_portal_session_t *)ctx;
     pthread_mutex_lock(&ps->mu);
-    if (!ps->open || !ps->bus) {
+    if (!atomic_load(&ps->open) || !ps->bus) {
         pthread_mutex_unlock(&ps->mu);
         return -1;
     }
@@ -174,7 +174,7 @@ static int ops_keyboard_keycode(void *ctx, int32_t keycode_evdev, uint32_t state
 static int ops_keyboard_keysym(void *ctx, int32_t keysym, uint32_t state) {
     tr_portal_session_t *ps = (tr_portal_session_t *)ctx;
     pthread_mutex_lock(&ps->mu);
-    if (!ps->open || !ps->bus) {
+    if (!atomic_load(&ps->open) || !ps->bus) {
         pthread_mutex_unlock(&ps->mu);
         return -1;
     }

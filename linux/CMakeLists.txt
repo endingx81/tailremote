@@ -144,6 +144,7 @@ set(TR_LINUX_SOURCES
   src/capture/tr_capture_wayland.c
   src/capture/tr_capture_wayland_dmabuf.c
   src/capture/tr_portal_session.c
+  src/capture/tr_portal_monitor.c
   src/capture/tr_portal_dbus_input.c
   src/capture/tr_capture_pipewire.c
   src/capture/tr_capture_pipewire_cursor.c
@@ -796,17 +797,21 @@ if(BUILD_TESTING)
   add_executable(test_portal_pipewire
     tests/test_portal_pipewire.c
     src/capture/tr_portal_session.c
+    src/capture/tr_portal_monitor.c
     src/capture/tr_portal_dbus_input.c
     src/capture/tr_capture_pipewire.c
-  src/capture/tr_capture_pipewire_cursor.c
+    src/capture/tr_capture_pipewire_cursor.c
     src/input/tr_input_portal.c
     src/input/tr_input_xkb.c
     src/tr_settings.c
     src/tr_json.c
+    "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-protocol.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-client-protocol.h"
   )
   target_include_directories(test_portal_pipewire PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_BINARY_DIR}"
   )
   target_compile_definitions(test_portal_pipewire PRIVATE _GNU_SOURCE)
   target_compile_options(test_portal_pipewire PRIVATE

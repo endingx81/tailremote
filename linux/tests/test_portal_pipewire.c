@@ -3,9 +3,11 @@
 #endif
 
 #include "capture/tr_capture_pipewire.h"
+#include "capture/tr_portal_internal.h"
 #include "capture/tr_portal_session.h"
 #include "input/tr_input_portal.h"
 
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -456,6 +458,31 @@ static void test_pipewire_dmabuf_modifier_selection(void) {
     TR_CHECK(tr_pw_select_dmabuf_modifier(NULL, 0u) == TR_DRM_FORMAT_MOD_INVALID);
 }
 
+static void test_portal_dup_pipewire_fd(void) {
+    int pipefds[2] = {-1, -1};
+    TR_CHECK(pipe(pipefds) == 0);
+
+    tr_portal_session_t ps;
+    memset(&ps, 0, sizeof(ps));
+    atomic_init(&ps.open, true);
+    ps.pw_fd = pipefds[0];
+    pthread_mutex_init(&ps.mu, NULL);
+    pthread_mutex_init(&ps.cb_mu, NULL);
+
+    int dup_fd = tr_portal_session_dup_pipewire_fd(&ps);
+    TR_CHECK(dup_fd >= 0 && dup_fd != pipefds[0]);
+    TR_CHECK((fcntl(dup_fd, F_GETFD) & FD_CLOEXEC) != 0);
+    close(dup_fd);
+
+    atomic_store(&ps.open, false);
+    TR_CHECK(tr_portal_session_dup_pipewire_fd(&ps) == -1);
+
+    close(pipefds[0]);
+    close(pipefds[1]);
+    pthread_mutex_destroy(&ps.cb_mu);
+    pthread_mutex_destroy(&ps.mu);
+}
+
 int main(void) {
     test_backend_selection();
     test_restore_token_persistence();
@@ -464,6 +491,7 @@ int main(void) {
     test_portal_input_and_release();
     test_portal_cursor_visibility_toggle();
     test_portal_cursor_hide_and_empty_sprite();
+    test_portal_dup_pipewire_fd();
     printf("test_portal_pipewire: OK\n");
     return 0;
 }

@@ -124,6 +124,7 @@ struct tr_capture_pw {
     struct pw_core *core;
     struct pw_stream *stream;
     struct spa_hook stream_listener;
+    struct spa_source *revoke_event;
 
     uint32_t width;
     uint32_t height;
@@ -401,9 +402,33 @@ static void update_cursor_meta(tr_capture_pw_t *pw, struct spa_buffer *buf) {
         &pw->cursor_x, &pw->cursor_y, &pw->has_cursor_pos);
 }
 
+static void on_pw_revoke_event(void *userdata, uint64_t count) {
+    (void)count;
+    tr_capture_pw_t *pw = (tr_capture_pw_t *)userdata;
+    if (!pw) {
+        return;
+    }
+    atomic_store(&pw->stopping, true);
+    if (pw->stream && pw_stream_get_state(pw->stream, NULL) != PW_STREAM_STATE_UNCONNECTED) {
+        pw_stream_disconnect(pw->stream);
+    }
+}
+
+static void on_portal_session_closed_cb(void *userdata) {
+    tr_capture_pw_t *pw = (tr_capture_pw_t *)userdata;
+    if (!pw) {
+        return;
+    }
+    atomic_store(&pw->stopping, true);
+    if (pw->loop && pw->revoke_event) {
+        pw_loop_signal_event(pw_thread_loop_get_loop(pw->loop), pw->revoke_event);
+    }
+}
+
 static void on_stream_process(void *userdata) {
     tr_capture_pw_t *pw = (tr_capture_pw_t *)userdata;
-    if (!pw || !pw->stream || atomic_load(&pw->stopping)) {
+    if (!pw || !pw->stream || atomic_load(&pw->stopping) ||
+        !tr_portal_session_is_open(pw->portal)) {
         return;
     }
 
@@ -520,12 +545,11 @@ tr_capture_pw_t *tr_capture_pw_create(tr_portal_session_t *portal,
     if (!portal || !on_frame) {
         return NULL;
     }
-    int src_fd = tr_portal_session_pw_fd(portal);
     uint32_t node_id = tr_portal_session_stream_node_id(portal);
-    if (src_fd < 0 || node_id == 0u) {
+    if (node_id == 0u) {
         return NULL;
     }
-    int dup_fd = fcntl(src_fd, F_DUPFD_CLOEXEC, 0);
+    int dup_fd = tr_portal_session_dup_pipewire_fd(portal);
     if (dup_fd < 0) {
         return NULL;
     }
@@ -555,6 +579,8 @@ tr_capture_pw_t *tr_capture_pw_create(tr_portal_session_t *portal,
     }
 
     pw_thread_loop_lock(pw->loop);
+    pw->revoke_event = pw_loop_add_event(
+        pw_thread_loop_get_loop(pw->loop), on_pw_revoke_event, pw);
     pw->ctx = pw_context_new(pw_thread_loop_get_loop(pw->loop), NULL, 0);
     if (!pw->ctx) {
         close(dup_fd);
@@ -596,9 +622,14 @@ tr_capture_pw_t *tr_capture_pw_create(tr_portal_session_t *portal,
     }
 
     pw_thread_loop_unlock(pw->loop);
+    tr_portal_session_set_closed_cb(pw->portal, on_portal_session_closed_cb, pw);
     return pw;
 
 fail_locked:
+    if (pw->revoke_event) {
+        pw_loop_destroy_source(pw_thread_loop_get_loop(pw->loop), pw->revoke_event);
+        pw->revoke_event = NULL;
+    }
     if (pw->stream) {
         pw_stream_destroy(pw->stream);
         pw->stream = NULL;
@@ -646,10 +677,19 @@ void tr_capture_pw_destroy(tr_capture_pw_t *pw) {
         return;
     }
     atomic_store(&pw->stopping, true);
+    if (pw->portal) {
+        tr_portal_session_set_closed_cb(pw->portal, NULL, NULL);
+    }
     if (pw->loop) {
         pw_thread_loop_lock(pw->loop);
+        if (pw->revoke_event) {
+            pw_loop_destroy_source(pw_thread_loop_get_loop(pw->loop), pw->revoke_event);
+            pw->revoke_event = NULL;
+        }
         if (pw->stream) {
-            pw_stream_disconnect(pw->stream);
+            if (pw_stream_get_state(pw->stream, NULL) != PW_STREAM_STATE_UNCONNECTED) {
+                pw_stream_disconnect(pw->stream);
+            }
             pw_stream_destroy(pw->stream);
             pw->stream = NULL;
         }
