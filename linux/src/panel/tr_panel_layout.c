@@ -107,7 +107,7 @@ static void format_theme_display_name(const char *raw, char *out, size_t cap) {
 void tr_panel_build_palette(const tr_omarchy_theme_t *theme, tr_palette_t *p) {
     memset(p, 0, sizeof(*p));
 
-    /* TailRemote refined dark fallback (#121316 bg, #1B1D22 surface, #F4F5F7 fg, #1D6CE0 accent, #22C55E emerald) */
+    /* CokacRemote refined dark fallback (#121316 bg, #1B1D22 surface, #F4F5F7 fg, #1D6CE0 accent, #22C55E emerald) */
     tr_rgba_t bg = tr_panel_rgba_make(0x12 / 255.0, 0x13 / 255.0, 0x16 / 255.0, 1.0);
     tr_rgba_t fg = tr_panel_rgba_make(0xF4 / 255.0, 0xF5 / 255.0, 0xF7 / 255.0, 1.0);
     tr_rgba_t accent = tr_panel_rgba_make(0x1D / 255.0, 0x6C / 255.0, 0xE0 / 255.0, 1.0);
@@ -219,6 +219,11 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
     l->seg_track = (tr_rect_t){ seg_x, seg_y, seg_w, seg_h };
     l->tab_tailscale = (tr_rect_t){ seg_x + 2.0, seg_y + 2.0, 89.0, seg_h - 4.0 };
     l->tab_direct = (tr_rect_t){ seg_x + 93.0, seg_y + 2.0, 89.0, seg_h - 4.0 };
+    if (!TR_PANEL_SHOW_SHARE_TABS) {
+        /* Empty off-screen rects: nothing to hit. seg_track keeps its geometry
+           because the status pill is sized against it; it is simply not drawn. */
+        l->tab_tailscale = l->tab_direct = (tr_rect_t){ -16.0, -16.0, 0.0, 0.0 };
+    }
 
     l->close_btn = (tr_rect_t){ (double)w - m - 26.0, 10.0, 26.0, 26.0 };
 
@@ -311,6 +316,13 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
         l->launch_login_hit.x,
         l->footer.y + ((double)TR_FOOTER_H - 15.0) * 0.5,
         15.0, 15.0
+    };
+    /* Sized to its label when rendered; sits left of the Launch at Login checkbox. */
+    double password_w = 96.0;
+    l->footer_password = (tr_rect_t){
+        l->launch_login_hit.x - 14.0 - password_w,
+        l->footer.y + ((double)TR_FOOTER_H - 24.0) * 0.5,
+        password_w, 24.0
     };
 }
 
@@ -415,6 +427,10 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
         h.kind = (st->update_available && st->update_latest[0])
                      ? TR_HIT_FOOTER_UPDATE
                      : TR_HIT_FOOTER_VERSION;
+        return h;
+    }
+    if (rect_contains(l->footer_password, x, y)) {
+        h.kind = TR_HIT_FOOTER_PASSWORD;
         return h;
     }
     if (rect_contains(l->launch_login_hit, x, y)) {

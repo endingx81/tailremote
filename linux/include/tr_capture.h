@@ -44,7 +44,7 @@ typedef struct tr_capture tr_capture_t;
 /* Enumerate Hyprland / Wayland outputs. Returns count written (<= max_out), or < 0 on error. */
 int tr_capture_list_displays(tr_display_t *out, int max_out);
 
-/* Create or resize a headless Hyprland output (e.g. "TAILREMOTE"). Returns 0 on success.
+/* Create or resize a headless Hyprland output (e.g. "COKACREMOTE"). Returns 0 on success.
  * If out_created is non-NULL, sets *out_created to true when this call created the output. */
 int tr_capture_ensure_headless(int width, int height, int fps, float scale,
                                char *out_name, size_t out_cap, bool *out_created);

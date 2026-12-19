@@ -34,7 +34,7 @@ std::wstring knownFolderPath(REFKNOWNFOLDERID id, HANDLE token = nullptr) {
         return {};
     std::wstring dir(p);
     CoTaskMemFree(p);
-    return fs::join(fs::join(dir, L"TailRemote"), L"settings.json");
+    return fs::join(fs::join(dir, L"CokacRemote"), L"settings.json");
 }
 
 // Resolves the logged-in user's LocalAppData settings path even when running as SYSTEM

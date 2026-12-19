@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tr_host.h"
+#include "PasswordAuth.h"
 #include "tr_capture_fit.h"
 #include "tr_vdisp_state.h"
 #include "tr_update.h"
@@ -46,6 +47,7 @@ typedef struct tr_session {
     char display_id[64];
     char host_ip[64];
     bool direct;
+    uint64_t auth_id;
     int fps;
     uint32_t max_bitrate_bps;
     bool show_cursor;
@@ -85,6 +87,8 @@ typedef struct tr_session {
 
 struct tr_host {
     tr_host_config_t cfg;
+    tr_auth *auth;
+    char password_path[PATH_MAX];
     char web_dir[PATH_MAX];
     char hostname[128];
     const char *device_type;
@@ -171,7 +175,7 @@ void tr_host_teardown_session_resources(tr_session_t *s);
 
 /* tr_host_offer.c */
 void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req,
-                          bool is_direct_req, uint64_t offer_direct_gen);
+                          bool is_direct_req, uint64_t offer_direct_gen, uint64_t auth_id);
 
 /* tr_host_sessions.c */
 bool tr_host_parse_valid_fps(const tr_jv_t *v, int *out);

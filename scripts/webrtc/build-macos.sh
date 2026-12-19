@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build a slim macOS WebRTC.xcframework (arm64) for TailRemote from official WebRTC M158 source.
+# Build a slim macOS WebRTC.xcframework (arm64) for CokacRemote from official WebRTC M158 source.
 # Strips unused software video codecs (AV1/VP8/VP9/OpenH264), Metal/OpenGL renderers,
 # camera capturers, and default codec factories while keeping VideoToolbox H.264/H.265,
 # Opus audio, ICE/DTLS/SRTP/SCTP DataChannel, and BWE intact.
@@ -13,7 +13,7 @@ set -euo pipefail
 WEBRTC_REVISION="${WEBRTC_REVISION:-fb1c41a93d92d4188f068f437d80ef2c4b50c3a9}"
 WEBRTC_MILESTONE="${WEBRTC_MILESTONE:-M158}"
 ARCH="${ARCH:-arm64}"
-WORK_DIR="${WEBRTC_WORK_DIR:-$HOME/.cache/tailremote-webrtc}"
+WORK_DIR="${WEBRTC_WORK_DIR:-$HOME/.cache/cokacremote-webrtc}"
 OUT_DIR="${WEBRTC_OUT_DIR:-$WORK_DIR/out}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -228,7 +228,7 @@ gn gen "$GEN_DIR" --args="${GN_ARGS[*]}"
 ninja -C "$GEN_DIR" mac_framework_objc
 
 # 5. Strip unused headers/modules? Keep Headers/Modules inside XCFramework for SwiftPM compilation;
-#    TailRemote's macos/build.sh already strips them from the final .app bundle.
+#    CokacRemote's macos/build.sh already strips them from the final .app bundle.
 FRAMEWORK="$GEN_DIR/WebRTC.framework"
 # Fix nested PrivacyInfo.xcprivacy layout bug if present
 if [[ -f "$FRAMEWORK/Versions/A/Versions/A/Resources/PrivacyInfo.xcprivacy" ]]; then

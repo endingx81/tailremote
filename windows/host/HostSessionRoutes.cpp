@@ -105,7 +105,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
     srv.Get("/api/control-state", control);
     srv.Post("/api/control-state", control);
     srv.Post("/api/offer", [&, isDirect, ownerOf](const Req& r, Res& res){
-        if (!isDirect && !test && local(r)) return replyError(res, "Open TailRemote from another tailnet device", 403);
+        if (!isDirect && !test && local(r)) return replyError(res, "Open CokacRemote from another tailnet device", 403);
         if (!test) wakeDisplay();
         auto offerDoc = parseBody(r.body);
         if (!offerDoc) return replyError(res, "Invalid JSON body", 400);
@@ -177,11 +177,14 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             if (survivingSessions() >= 8) {
                 rejectStatus = 429;
                 rejectMsg = "Host session limit reached";
+            } else if (!test && !isDirect && !tr_auth_live(state.auth.get(), r.authId)) {
+                rejectStatus = 401;
+                rejectMsg = "Authentication expired.";
             } else if (isDirect && (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token))) {
                 rejectStatus = 401;
                 rejectMsg = "Authentication required.";
             } else {
-                sessions.emplace(key, Active{owner, ip, clientId, isDirect, session});
+                sessions.emplace(key, Active{owner, ip, clientId, isDirect, session, r.authId});
                 idleSince.reset();
             }
         }

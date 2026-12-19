@@ -99,9 +99,9 @@ static bool is_desktop_peer_os(const char *os) {
 }
 
 void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req,
-                          bool is_direct_req, uint64_t offer_direct_gen) {
+                          bool is_direct_req, uint64_t offer_direct_gen, uint64_t auth_id) {
     if (!is_direct_req && !host->cfg.allow_local_offer && tr_host_is_local_request(host, req, is_direct_req)) {
-        tailhttp_send_error(conn, 403, "Open TailRemote from another tailnet device", NULL, false);
+        tailhttp_send_error(conn, 403, "Open CokacRemote from another tailnet device", NULL, false);
         return;
     }
     tr_jv_t *body = tr_json_parse(req->body ? req->body : "", req->body_len);
@@ -184,6 +184,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     pthread_mutex_lock(&host->vdisp_mu);
     pthread_mutex_lock(&host->mu);
     is_stopping = host->stopping;
+    if (auth_id && !tr_auth_live(host->auth, auth_id)) direct_revoked = true;
     if (is_direct_req &&
         ((!host->cfg.direct_mode && !host->direct_http) ||
          host->direct_auth_gen != offer_direct_gen)) {
@@ -221,7 +222,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     if (is_stopping || direct_revoked || !has_slot) {
         tr_json_free(body);
         if (direct_revoked) {
-            tailhttp_send_error(conn, 401, "Direct Network token revoked", NULL, false);
+            tailhttp_send_error(conn, 401, "Authentication expired.", NULL, true);
         } else {
             tailhttp_send_error(conn, is_stopping ? 503 : 429,
                                 is_stopping ? "Host shutting down" : "Host session limit reached",
@@ -321,6 +322,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     snprintf(s->display_id, sizeof(s->display_id), "%s", display_id);
     snprintf(s->host_ip, sizeof(s->host_ip), "%s", host_ips[0]);
     s->direct = is_direct_req;
+    s->auth_id = auth_id;
     s->fps = fps;
     s->max_bitrate_bps = max_bps;
     s->target_bitrate_bps = max_bps > 12000000u ? 12000000u : max_bps;
@@ -416,6 +418,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     pthread_mutex_lock(&host->mu);
     stopping_now = host->stopping;
     release_pending_offer_locked(host, offer_id, &offer_invalidated, &offer_replaced);
+    if (auth_id && !tr_auth_live(host->auth, auth_id)) direct_revoked = true;
     if (is_direct_req &&
         ((!host->cfg.direct_mode && !host->direct_http) ||
          host->direct_auth_gen != offer_direct_gen)) {
@@ -462,7 +465,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     if (!published) {
         tr_host_teardown_session_resources(s);
         if (direct_revoked) {
-            tailhttp_send_error(conn, 401, "Direct Network token revoked", NULL, false);
+            tailhttp_send_error(conn, 401, "Authentication expired.", NULL, true);
         } else if (offer_invalidated) {
             tailhttp_send_error(conn, 409, "The other desktop is controlling this one.",
                                 "reverse-control", false);

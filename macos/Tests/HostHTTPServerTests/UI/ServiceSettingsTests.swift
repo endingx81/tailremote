@@ -1,7 +1,7 @@
 import Foundation
 import ServiceManagement
 import XCTest
-@testable import TailRemote
+@testable import CokacRemote
 
 @MainActor
 final class ServiceSettingsTests: XCTestCase {

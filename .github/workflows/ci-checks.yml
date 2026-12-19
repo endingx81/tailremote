@@ -234,7 +234,7 @@ jobs:
 
       - name: Run macOS HostHTTPServerTests
         env:
-          TAILREMOTE_SKIP_WEBRTC: '1'
+          COKACREMOTE_SKIP_WEBRTC: '1'
         run: swift test --package-path macos --disable-automatic-resolution --filter HostHTTPServerTests
 
       - name: Run macOS release contract tests

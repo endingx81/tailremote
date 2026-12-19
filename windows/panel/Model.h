@@ -32,6 +32,7 @@ struct Snapshot {
     std::wstring name, networkError, url;
     int displays = 0, connections = 0;
     bool reachable = false, login = false, remoteUnlock = false, writeFailed = false;
+    bool passwordSet = false;
     bool directEnabled = false;
     int directPort = 7444;
     std::wstring directError;
@@ -47,7 +48,7 @@ struct Snapshot {
 inline uint16_t apiPort() {
     static const uint16_t cached = []() -> uint16_t {
         wchar_t buf[16]{};
-        DWORD n = GetEnvironmentVariableW(L"TAILREMOTE_PANEL_PORT", buf, ARRAYSIZE(buf));
+        DWORD n = GetEnvironmentVariableW(L"COKACREMOTE_PANEL_PORT", buf, ARRAYSIZE(buf));
         if (n > 0 && n < ARRAYSIZE(buf)) {
             wchar_t *end = nullptr;
             unsigned long v = wcstoul(buf, &end, 10);
@@ -80,7 +81,7 @@ inline bool serviceInstalled() {
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
     if (!scm)
         return false;
-    SC_HANDLE svc = OpenServiceW(scm, L"TailRemote", SERVICE_QUERY_STATUS);
+    SC_HANDLE svc = OpenServiceW(scm, L"CokacRemote", SERVICE_QUERY_STATUS);
     bool ok = false;
     if (svc) {
         SERVICE_STATUS_PROCESS ssp{};
@@ -147,6 +148,7 @@ inline Snapshot fetch(std::optional<bool> setting) {
     });
     s.login = status.boolean("launchAtLogin", false);
     s.remoteUnlock = status.boolean("remoteUnlock", s.remoteUnlock);
+    s.passwordSet = status.boolean("passwordSet", false);
     if (auto d = status["direct"]; d.isObject()) {
         s.directEnabled = d.boolean("enabled", false);
         s.directPort = d.i32("port", 7444);
@@ -174,6 +176,11 @@ inline Snapshot fetch(std::optional<bool> setting) {
 inline bool postSettings(const std::string &payload) {
     auto conn = tv::http::connectDirect(L"127.0.0.1", apiPort(), 2000, 2000, 2000, 4000);
     return conn && static_cast<bool>(request(conn, L"/api/settings", payload));
+}
+// Sends an Argon2id verifier (never the password itself) to the local host.
+inline bool postPassword(const std::string &record) {
+    auto conn = tv::http::connectDirect(L"127.0.0.1", apiPort(), 2000, 2000, 2000, 4000);
+    return conn && !record.empty() && static_cast<bool>(request(conn, L"/api/password", record));
 }
 inline std::optional<std::wstring> updateDirect(const std::string &payload) {
     auto conn = tv::http::connectDirect(L"127.0.0.1", apiPort(), 2000, 2000, 2000, 4000);
@@ -288,7 +295,7 @@ inline WakeCallResult wakePeer(const std::string &peerKey) {
     opts.maxBytes = 32768;
     auto resp = tv::http::requestDirect(L"127.0.0.1", apiPort(), opts, 2000, 2000, 3000, 12000);
     if (!resp.transportOk) {
-        res.error = "TailRemote host did not respond.";
+        res.error = "CokacRemote host did not respond.";
         return res;
     }
     auto doc = tv::JsonDoc::parse(resp.body);

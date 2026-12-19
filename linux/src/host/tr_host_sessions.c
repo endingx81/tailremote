@@ -363,7 +363,7 @@ static void compute_virtual_pixels(int logical_w, int logical_h, bool hidpi,
 
 static bool is_virtual_display_id(tr_host_t *host, const char *id) {
     if (!id || !id[0]) return false;
-    if (strcmp(id, "virtual") == 0 || strcmp(id, "TAILREMOTE") == 0) return true;
+    if (strcmp(id, "virtual") == 0 || strcmp(id, "COKACREMOTE") == 0) return true;
     pthread_mutex_lock(&host->mu);
     bool match_headless = host->vdisp.name[0] && strcmp(id, host->vdisp.name) == 0;
     pthread_mutex_unlock(&host->mu);
@@ -398,7 +398,7 @@ static void send_virtual_display_response(tailhttp_conn_t *conn, const char *out
     }
     tr_display_t synth;
     memset(&synth, 0, sizeof(synth));
-    snprintf(synth.id, sizeof(synth.id), "%s", out_name[0] ? out_name : "TAILREMOTE");
+    snprintf(synth.id, sizeof(synth.id), "%s", out_name[0] ? out_name : "COKACREMOTE");
     snprintf(synth.name, sizeof(synth.name), "%s", synth.id);
     synth.width = pw;
     synth.height = ph;

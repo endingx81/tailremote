@@ -66,14 +66,14 @@ bool isProcessElevated();
 InstallResult downloadAndInstallDriverSilent(int initialWidth, int initialHeight, bool createDisplay);
 
 // Downloads driver zip (GitHub -> CF R2 fallback), verifies SHA-256 & Authenticode,
-// and launches elevated `TailRemote.exe --install-vdd` via UAC.
+// and launches elevated `CokacRemote.exe --install-vdd` via UAC.
 InstallResult downloadAndInstallDriver(HWND parentHwnd,
                                        int initialWidth,
                                        int initialHeight,
                                        bool createDisplay,
                                        const std::function<void(const std::string&)>& onStage = nullptr);
 
-// Elevated entry point for `TailRemote.exe --install-vdd <stageDir> <initialCount> <width> <height>`.
+// Elevated entry point for `CokacRemote.exe --install-vdd <stageDir> <initialCount> <width> <height>`.
 int runInstallVdd(const std::vector<std::wstring>& args);
 
 } // namespace tv::vdd

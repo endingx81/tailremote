@@ -2,7 +2,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import XCTest
-@testable import TailRemote
+@testable import CokacRemote
 
 func digest(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -27,7 +27,7 @@ final class HostHTTPServerTests: XCTestCase {
     private let index = Data("<!doctype html><title>HTTP contract fixture</title>".utf8)
 
     override func setUp() async throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("TailRemote-contract-\(UUID())")
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("CokacRemote-contract-\(UUID())")
         uploads = root.appendingPathComponent("uploads")
         try FileManager.default.createDirectory(at: uploads, withIntermediateDirectories: true)
         let webRoot = root.appendingPathComponent("Web")
@@ -83,7 +83,7 @@ final class HostHTTPServerTests: XCTestCase {
         if !fields.keys.contains(where: { $0.lowercased() == "host" }) {
             fields["Host"] = "127.0.0.1:\(targetPort ?? port)"
         }
-        if !fields.keys.contains(where: { $0.lowercased() == "x-forwarded-for" || $0.lowercased() == "x-tailremote-local" }),
+        if !fields.keys.contains(where: { $0.lowercased() == "x-forwarded-for" || $0.lowercased() == "x-cokacremote-local" }),
            fields.first(where: { $0.key.lowercased() == "host" })?.value == "127.0.0.1:\(targetPort ?? port)" {
             fields[LocalKeyStore.headerName] = server.localKey
         }
@@ -93,6 +93,24 @@ final class HostHTTPServerTests: XCTestCase {
         try client.write("\(method) \(path) HTTP/1.1\r\n" + fields.map { "\($0.key): \($0.value)\r\n" }.joined() + "\r\n")
         try client.write(body)
         return try client.response(head: method == "HEAD")
+    }
+
+    /// Sets a remote password on `target` and signs in as tailnet peer 100.64.0.9.
+    private func remoteSignIn(_ target: HostHTTPServer, on targetPort: UInt16? = nil) async throws -> String {
+        let password = "contract test password"
+        try await target.setPassword(try XCTUnwrap(RemotePassword.verifier(for: password)))
+        let headers = [
+            "Host": "host.tailnet.test:7443", "X-Forwarded-For": "100.64.0.9",
+            "Origin": "https://host.tailnet.test:7443"
+        ]
+        let wrong = try request("/api/auth/password", method: "POST", headers: headers,
+                                body: Data("wrong password".utf8), on: targetPort)
+        XCTAssertEqual(wrong.status, 401)
+        XCTAssertEqual(wrong.json["code"] as? String, "password-invalid")
+        let login = try request("/api/auth/password", method: "POST", headers: headers,
+                                body: Data(password.utf8), on: targetPort)
+        XCTAssertEqual(login.status, 200)
+        return try XCTUnwrap(login.json["session"] as? String)
     }
 
     private func direct(_ newPort: UInt16) async throws {
@@ -359,14 +377,26 @@ final class HostHTTPServerTests: XCTestCase {
         XCTAssertEqual(try request(headers: ["Host": "unknown.test"]).status, 403)
         XCTAssertEqual(try request(headers: ["Host": "unknown.test", "X-Forwarded-For": "100.64.0.9"]).status, 403)
         XCTAssertEqual(try request(headers: ["Host": "host.tailnet.test:7443"]).status, 403)
-        let accepted = try request("/api/state", headers: ["host": "host.tailnet.test:7443", "x-forwarded-for": "100.64.0.9"])
+        XCTAssertEqual(try request("/api/state", headers: ["host": "host.tailnet.test:7443", "x-forwarded-for": "100.64.0.9"]).status, 401)
+        let session = try await remoteSignIn(server)
+        let accepted = try request("/api/state", headers: [
+            "host": "host.tailnet.test:7443", "x-forwarded-for": "100.64.0.9", "X-CokacRemote-Session": session
+        ])
         XCTAssertEqual(accepted.status, 200)
         XCTAssertEqual(accepted.json["clientIP"] as? String, "100.64.0.9")
         XCTAssertEqual(accepted.json["local"] as? Bool, false)
+        // A session is bound to the tailnet address that signed in.
+        XCTAssertEqual(try request("/api/state", headers: [
+            "host": "host.tailnet.test:7443", "x-forwarded-for": "100.64.0.10", "X-CokacRemote-Session": session
+        ]).status, 401)
+        XCTAssertEqual(try request("/api/offer", method: "POST", headers: [
+            "Host": "host.tailnet.test:7443", "X-Forwarded-For": "100.64.0.9",
+            "Origin": "https://host.tailnet.test:7443", "X-CokacRemote-Session": session
+        ]).status, 200)
         XCTAssertEqual(try request("/api/offer", method: "POST", headers: [
             "Host": "host.tailnet.test:7443", "X-Forwarded-For": "100.64.0.9",
             "Origin": "https://host.tailnet.test:7443"
-        ]).status, 200)
+        ]).status, 401)
         XCTAssertEqual(try request("/api/offer", method: "POST", headers: [
             "Host": "host.tailnet.test:7443", "X-Forwarded-For": "100.64.0.9"
         ]).status, 403)
@@ -434,9 +464,11 @@ final class HostHTTPServerTests: XCTestCase {
         let verifiedPort = try XCTUnwrap(verifiedBoundPort)
         await verifiedServer.setRemoteURL(URL(string: "https://host.tailnet.test:7443"))
 
+        let verifiedSession = try await remoteSignIn(verifiedServer, on: verifiedPort)
         let ok = try request("/api/state", headers: [
             "Host": "host.tailnet.test:7443",
-            "X-Forwarded-For": "100.64.0.9"
+            "X-Forwarded-For": "100.64.0.9",
+            "X-CokacRemote-Session": verifiedSession
         ], on: verifiedPort)
         XCTAssertEqual(ok.status, 200)
         XCTAssertEqual(ok.json["local"] as? Bool, false)
@@ -766,12 +798,12 @@ final class HostHTTPServerTests: XCTestCase {
     }
 
     func testDynamicAppleTouchIconRenderedFromIcns() async throws {
-        // Locate Packaging/TailRemote.icns relative to this test file.
+        // Locate Packaging/CokacRemote.icns relative to this test file.
         let icnsURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // HostHTTPServerTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // macos
-            .appendingPathComponent("Packaging/TailRemote.icns")
+            .appendingPathComponent("Packaging/CokacRemote.icns")
         XCTAssertTrue(FileManager.default.fileExists(atPath: icnsURL.path))
 
         let rendered = try XCTUnwrap(HostHTTPServer.renderAppleTouchIconPNG(from: icnsURL))

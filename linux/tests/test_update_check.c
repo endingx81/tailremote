@@ -152,7 +152,7 @@ static void test_command_formatting(void) {
         "https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst?download=1",
         cmd, sizeof(cmd)));
     CHECK(strstr(cmd, "sudo pacman -U 'https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst?download=1'") != NULL);
-    CHECK(strstr(cmd, "systemctl --user restart tailremote-host.service") != NULL);
+    CHECK(strstr(cmd, "systemctl --user restart cokacremote-host.service") != NULL);
 
     /* Single quote in pkg URL is rejected and falls back to canonical GitHub URL */
     CHECK(!tr_update_is_safe_url("https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/a'b.pkg.tar.zst"));
@@ -209,7 +209,7 @@ static void test_fetch_cancellation(void) {
 
     char url[128];
     snprintf(url, sizeof(url), "http://127.0.0.1:%u/latest.json", (unsigned)ntohs(addr.sin_port));
-    CHECK(setenv("TAILREMOTE_UPDATE_URL", url, 1) == 0);
+    CHECK(setenv("COKACREMOTE_UPDATE_URL", url, 1) == 0);
 
     atomic_bool stop = false;
     cancel_ctx_t ctx = { .stop_flag = &stop, .result = true };
@@ -223,7 +223,7 @@ static void test_fetch_cancellation(void) {
     CHECK(pthread_join(th, NULL) == 0);
     int64_t elapsed = now_ms() - t0;
 
-    unsetenv("TAILREMOTE_UPDATE_URL");
+    unsetenv("COKACREMOTE_UPDATE_URL");
     close(srv);
 
     CHECK(ctx.result == false);

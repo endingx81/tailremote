@@ -1,14 +1,14 @@
 import Darwin
 import Foundation
 import XCTest
-@testable import TailRemote
+@testable import CokacRemote
 
 final class TailscaleProxyPeerTests: XCTestCase {
     func testParseNetstatEstablishedLoopbackPIDMatchesAndRejectsNonEstablished() {
         let sample = """
         Active Internet connections (including servers)
         Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat          process:pid    state
-        tcp4       0      0  127.0.0.1.17581        127.0.0.1.62008        ESTABLISHED      1823038       677675  367618  171564       TailRemote:14408  00102
+        tcp4       0      0  127.0.0.1.17581        127.0.0.1.62008        ESTABLISHED      1823038       677675  367618  171564       CokacRemote:14408  00102
         tcp4       0      0  127.0.0.1.62008        127.0.0.1.17581        ESTABLISHED      1490082       877927  296640  146988 io.tailscale.ipn:892    00182
         tcp4       0      0  127.0.0.1.62009        127.0.0.1.17581        FIN_WAIT_2             0            0  131072  131072 io.tailscale.ipn:892    00182
         tcp4       0      0  127.0.0.1.62010        127.0.0.1.17581        TIME_WAIT              0            0  131072  131072 io.tailscale.ipn:892    00182

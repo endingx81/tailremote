@@ -2,8 +2,8 @@
 import Foundation
 import PackageDescription
 
-let skipWebRTC = ProcessInfo.processInfo.environment["TAILREMOTE_SKIP_WEBRTC"] == "1"
-let localWebRTCPath = ProcessInfo.processInfo.environment["TAILREMOTE_WEBRTC_LOCAL_PATH"]
+let skipWebRTC = ProcessInfo.processInfo.environment["COKACREMOTE_SKIP_WEBRTC"] == "1"
+let localWebRTCPath = ProcessInfo.processInfo.environment["COKACREMOTE_WEBRTC_LOCAL_PATH"]
 
 var packageDeps: [Package.Dependency] = []
 var packageTargets: [Target] = []
@@ -99,21 +99,25 @@ packageTargets.append(contentsOf: [
         ]
     ),
     .target(name: "VirtualDisplay", linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("Foundation")]),
-    .executableTarget(name: "TailRemote", dependencies: ["CTailRTC", "VirtualDisplay"]),
-    .testTarget(name: "HostHTTPServerTests", dependencies: ["TailRemote"])
+    .target(name: "CPasswordAuth", cSettings: [
+        .define("ARGON2_NO_THREADS"),
+        .unsafeFlags(["-I\(tailrtcRoot)/../shared/auth/argon2/include"])
+    ]),
+    .executableTarget(name: "CokacRemote", dependencies: ["CTailRTC", "VirtualDisplay", "CPasswordAuth"]),
+    .testTarget(name: "HostHTTPServerTests", dependencies: ["CokacRemote"])
 ])
 
 if let webrtcDep {
     packageTargets.append(contentsOf: [
         .target(name: "RTCAudioDeviceSupport", dependencies: [webrtcDep]),
-        .testTarget(name: "MediaTransportTests", dependencies: ["TailRemote", "RTCAudioDeviceSupport", webrtcDep])
+        .testTarget(name: "MediaTransportTests", dependencies: ["CokacRemote", "RTCAudioDeviceSupport", webrtcDep])
     ])
 }
 
 let package = Package(
-    name: "TailRemote",
+    name: "CokacRemote",
     platforms: [.macOS(.v13)],
-    products: [.executable(name: "TailRemote", targets: ["TailRemote"])],
+    products: [.executable(name: "CokacRemote", targets: ["CokacRemote"])],
     dependencies: packageDeps,
     targets: packageTargets
 )

@@ -214,6 +214,11 @@ static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const 
     uint16_t target_port = has_port ? parsed_port : prev_port;
     bool port_changed = has_port && (target_port != prev_port);
     bool next_enabled = direct_mode ? true : (has_enabled ? want_enabled : was_enabled);
+    if (next_enabled) {
+        pthread_mutex_unlock(&host->direct_ctrl_mu);
+        tailhttp_send_error(conn, 403, "Password authentication requires Tailscale HTTPS.", NULL, false);
+        return;
+    }
     bool need_start = !direct_mode && next_enabled && (!was_enabled || port_changed);
 
     tailhttp_server_t *new_srv = NULL;
@@ -370,8 +375,65 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
     if (strcmp(req->method, "POST") == 0 || strcmp(req->method, "DELETE") == 0 ||
         strcmp(req->method, "PUT") == 0 || strcmp(req->method, "PATCH") == 0) {
         const char *origin = tailhttp_header(req, "Origin");
-        if (!tailhttp_origin_matches(origin, expected_origin)) {
-            tailhttp_send_error(conn, 403, "Open this action from TailRemote.", NULL, false);
+        // Remote callers must name their origin; only local tools may omit it.
+        if ((!local && (!origin || !origin[0])) || !tailhttp_origin_matches(origin, expected_origin)) {
+            tailhttp_send_error(conn, 403, "Open this action from CokacRemote.", NULL, false);
+            return;
+        }
+    }
+
+    uint64_t auth_id = 0;
+    if (is_direct_req) {
+        tailhttp_send_error(conn, 403, "Tailscale HTTPS required.", NULL, false);
+        return;
+    }
+    if (!strcmp(req->path, "/api/password")) {
+        if (!local || strcmp(req->method, "POST")) {
+            tailhttp_send_error(conn, 403, "Local settings required.", NULL, false);
+            return;
+        }
+        char record[TR_AUTH_RECORD_CAP] = {0};
+        if (req->body && req->body_len < sizeof(record)) memcpy(record, req->body, req->body_len);
+        if (!tr_password_record_valid(record) || strlen(record) != req->body_len) {
+            tailhttp_send_error(conn, 400, "Invalid verifier.", NULL, false);
+            return;
+        }
+        pthread_mutex_lock(&host->mu);
+        bool saved = tr_settings_write_atomic_0600(host->password_path, record, strlen(record));
+        if (saved) tr_auth_replace(host->auth, record);
+        pthread_mutex_unlock(&host->mu);
+        if (!saved) {
+            tailhttp_send_error(conn, 500, "Password could not be saved.", NULL, false);
+            return;
+        }
+        tr_host_reap_stale_sessions(host);
+        tailhttp_send_json(conn, 200, "{}", 2, NULL);
+        return;
+    }
+    if (!local && !strncmp(req->path, "/api/", 5)) {
+        char peer[64], cookie[65] = {0};
+        tr_host_get_caller_ip(host, req, false, peer, sizeof(peer));
+        tailhttp_cookie(req, TR_AUTH_COOKIE, cookie, sizeof(cookie));
+        tr_auth_reply result;
+        int status = tr_auth_route(host->auth, peer, req->method, req->path,
+                                   tailhttp_header(req, TR_AUTH_HEADER), cookie,
+                                   req->body, req->body_len, &result);
+        if (status) {
+            char extra[320];
+            int used = snprintf(extra, sizeof(extra), "Cache-Control: no-store\r\n");
+            if (result.retry_after)
+                snprintf(extra + used, sizeof(extra) - (size_t)used, "Retry-After: %d\r\n", result.retry_after);
+            else if (*result.cookie)
+                snprintf(extra + used, sizeof(extra) - (size_t)used, "Set-Cookie: %s\r\n", result.cookie);
+            if (status == 200 && !strcmp(req->path, "/api/auth/logout")) tr_host_reap_stale_sessions(host);
+            tailhttp_send_json(conn, status, result.json, strlen(result.json), extra);
+            return;
+        }
+        auth_id = result.id;
+        // Only discovery routes and cookie-authorized downloads may proceed without a grant.
+        if (!auth_id && !tr_auth_open_route(req->method, req->path) &&
+            (strcmp(req->method, "GET") || strcmp(req->path, "/api/files/download"))) {
+            tailhttp_send_error(conn, 401, "Password required.", "password-required", true);
             return;
         }
     }
@@ -538,7 +600,7 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
     }
 
     if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/offer") == 0) {
-        tr_host_handle_offer(host, conn, req, is_direct_req, direct_auth_gen);
+        tr_host_handle_offer(host, conn, req, is_direct_req, direct_auth_gen, auth_id);
         return;
     }
 
@@ -580,7 +642,7 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
     /* SPA entry points & static web/ assets */
     if (strcmp(req->path, "/") == 0 || strcmp(req->path, "/index.html") == 0 ||
         strncmp(req->path, "/display/", 9) == 0) {
-        bool allow_inline = !is_direct_req || direct_cookie_auth;
+        bool allow_inline = local || direct_cookie_auth;
         const char *extra = clear_stale_cookie
             ? "Cache-Control: no-store\r\n" TR_CLEAR_AUTH_COOKIE_HDR
             : NULL;

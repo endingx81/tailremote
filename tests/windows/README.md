@@ -7,17 +7,17 @@ transfer directory, in-memory Direct settings, and auth-rate-limit state. Direct
 are also bound to loopback. Occupied-port reservations use Windows
 `SO_EXCLUSIVEADDRUSE` to forbid wildcard/specific-address sharing. The
 launcher stops cooperatively over stdin. Only its own process may be killed on a
-shutdown timeout. The installed TailRemote service is never controlled.
+shutdown timeout. The installed CokacRemote service is never controlled.
 
 From the repository root, in PowerShell:
 
 ```powershell
-cmake -S windows -B "$env:LOCALAPPDATA\TailRemoteBuild-tailrtc\build-x64" -A x64 -DTAILREMOTE_HTTP_TESTS=ON
-cmake --build "$env:LOCALAPPDATA\TailRemoteBuild-tailrtc\build-x64" --config Release --target TailRemote tailremote-http-test -j 4
+cmake -S windows -B "$env:LOCALAPPDATA\CokacRemoteBuild-tailrtc\build-x64" -A x64 -DCOKACREMOTE_HTTP_TESTS=ON
+cmake --build "$env:LOCALAPPDATA\CokacRemoteBuild-tailrtc\build-x64" --config Release --target CokacRemote cokacremote-http-test -j 4
 python tests/windows/test_http_contract.py
 ```
 
-An alternate launcher is supported with `--host C:\absolute\path\tailremote-http-test.exe`.
+An alternate launcher is supported with `--host C:\absolute\path\cokacremote-http-test.exe`.
 The tests require Python 3 and the existing Windows build dependencies; no pip
 packages, browser, clipboard changes, capture sessions, or production port are used.
 

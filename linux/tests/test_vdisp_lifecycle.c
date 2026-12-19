@@ -21,21 +21,21 @@ static void test_startup_display_survives_resize(void) {
     tr_vdisp_state_t st;
     memset(&st, 0, sizeof(st));
 
-    tr_vdisp_record_startup(&st, "TAILREMOTE");
-    CHECK(strcmp(st.name, "TAILREMOTE") == 0);
+    tr_vdisp_record_startup(&st, "COKACREMOTE");
+    CHECK(strcmp(st.name, "COKACREMOTE") == 0);
     CHECK(!st.dynamic);
 
     /* Resize before session attaches (created == false) */
-    tr_vdisp_record_api(&st, "TAILREMOTE", false, false, 1000, LEASE_MS);
-    CHECK(strcmp(st.name, "TAILREMOTE") == 0);
+    tr_vdisp_record_api(&st, "COKACREMOTE", false, false, 1000, LEASE_MS);
+    CHECK(strcmp(st.name, "COKACREMOTE") == 0);
     CHECK(!st.dynamic);
     CHECK(st.lease_until_ms == 0);
     CHECK(!tr_vdisp_update_idle(&st, false, 1000));
     CHECK(!tr_vdisp_idle_pending(&st));
 
     /* Attach session, resize during session, disconnect */
-    tr_vdisp_on_session_attached(&st, "TAILREMOTE");
-    tr_vdisp_record_api(&st, "TAILREMOTE", false, true, 2000, LEASE_MS);
+    tr_vdisp_on_session_attached(&st, "COKACREMOTE");
+    tr_vdisp_record_api(&st, "COKACREMOTE", false, true, 2000, LEASE_MS);
     CHECK(!st.dynamic);
 
     /* Survives past lease + idle expiry */
@@ -43,7 +43,7 @@ static void test_startup_display_survives_resize(void) {
     CHECK(!tr_vdisp_poll_cleanup(&st, false, 3000, IDLE_MS, rem, sizeof(rem)));
     CHECK(!tr_vdisp_poll_cleanup(&st, false, 40000, IDLE_MS, rem, sizeof(rem)));
     CHECK(rem[0] == '\0');
-    CHECK(strcmp(st.name, "TAILREMOTE") == 0);
+    CHECK(strcmp(st.name, "COKACREMOTE") == 0);
     CHECK(!st.dynamic);
 }
 
@@ -52,7 +52,7 @@ static void test_preexisting_external_output_not_reaped(void) {
     memset(&st, 0, sizeof(st));
 
     /* Output already existed before host started; API reuses it (created == false) */
-    tr_vdisp_record_api(&st, "TAILREMOTE", false, false, 1000, LEASE_MS);
+    tr_vdisp_record_api(&st, "COKACREMOTE", false, false, 1000, LEASE_MS);
     CHECK(st.name[0] == '\0');
     CHECK(!st.dynamic);
 
@@ -66,8 +66,8 @@ static void test_dynamic_display_lease_and_idle_cleanup(void) {
     memset(&st, 0, sizeof(st));
 
     /* Dynamic display created without session -> 30s lease armed */
-    tr_vdisp_record_api(&st, "TAILREMOTE", true, false, 1000, LEASE_MS);
-    CHECK(strcmp(st.name, "TAILREMOTE") == 0);
+    tr_vdisp_record_api(&st, "COKACREMOTE", true, false, 1000, LEASE_MS);
+    CHECK(strcmp(st.name, "COKACREMOTE") == 0);
     CHECK(st.dynamic);
     CHECK(st.lease_until_ms == 31000);
     CHECK(tr_vdisp_update_idle(&st, false, 1000));
@@ -87,7 +87,7 @@ static void test_dynamic_display_lease_and_idle_cleanup(void) {
 
     /* At 3s idle: cleaned up and state cleared */
     CHECK(tr_vdisp_poll_cleanup(&st, false, 34000, IDLE_MS, rem, sizeof(rem)));
-    CHECK(strcmp(rem, "TAILREMOTE") == 0);
+    CHECK(strcmp(rem, "COKACREMOTE") == 0);
     CHECK(st.name[0] == '\0');
     CHECK(!st.dynamic);
     CHECK(!tr_vdisp_idle_pending(&st));
@@ -97,12 +97,12 @@ static void test_dynamic_display_session_resize_does_not_rearm_lease(void) {
     tr_vdisp_state_t st;
     memset(&st, 0, sizeof(st));
 
-    tr_vdisp_record_api(&st, "TAILREMOTE", true, false, 1000, LEASE_MS);
-    tr_vdisp_on_session_attached(&st, "TAILREMOTE");
+    tr_vdisp_record_api(&st, "COKACREMOTE", true, false, 1000, LEASE_MS);
+    tr_vdisp_on_session_attached(&st, "COKACREMOTE");
     CHECK(st.lease_until_ms == 0);
 
     /* Resize while session is attached: must not re-arm 30s lease */
-    tr_vdisp_record_api(&st, "TAILREMOTE", false, true, 5000, LEASE_MS);
+    tr_vdisp_record_api(&st, "COKACREMOTE", false, true, 5000, LEASE_MS);
     CHECK(st.dynamic);
     CHECK(st.lease_until_ms == 0);
 
@@ -113,18 +113,18 @@ static void test_dynamic_display_session_resize_does_not_rearm_lease(void) {
     char rem[64] = {0};
     CHECK(!tr_vdisp_poll_cleanup(&st, false, 8999, IDLE_MS, rem, sizeof(rem)));
     CHECK(tr_vdisp_poll_cleanup(&st, false, 9000, IDLE_MS, rem, sizeof(rem)));
-    CHECK(strcmp(rem, "TAILREMOTE") == 0);
+    CHECK(strcmp(rem, "COKACREMOTE") == 0);
 }
 
 static void test_dynamic_display_idle_resize_refreshes_lease(void) {
     tr_vdisp_state_t st;
     memset(&st, 0, sizeof(st));
 
-    tr_vdisp_record_api(&st, "TAILREMOTE", true, false, 1000, LEASE_MS);
+    tr_vdisp_record_api(&st, "COKACREMOTE", true, false, 1000, LEASE_MS);
     CHECK(st.lease_until_ms == 31000);
 
     /* Resize while idle refreshes lease */
-    tr_vdisp_record_api(&st, "TAILREMOTE", false, false, 20000, LEASE_MS);
+    tr_vdisp_record_api(&st, "COKACREMOTE", false, false, 20000, LEASE_MS);
     CHECK(st.lease_until_ms == 50000);
     CHECK(st.idle_since_ms == 0);
 
@@ -136,14 +136,14 @@ static void test_delete_startup_then_recreate_dynamic(void) {
     tr_vdisp_state_t st;
     memset(&st, 0, sizeof(st));
 
-    tr_vdisp_record_startup(&st, "TAILREMOTE");
-    tr_vdisp_clear_if_matches(&st, "TAILREMOTE");
+    tr_vdisp_record_startup(&st, "COKACREMOTE");
+    tr_vdisp_clear_if_matches(&st, "COKACREMOTE");
     CHECK(st.name[0] == '\0');
     CHECK(!st.dynamic);
 
-    tr_vdisp_record_api(&st, "TAILREMOTE", true, false, 1000, LEASE_MS);
+    tr_vdisp_record_api(&st, "COKACREMOTE", true, false, 1000, LEASE_MS);
     CHECK(st.dynamic);
-    CHECK(strcmp(st.name, "TAILREMOTE") == 0);
+    CHECK(strcmp(st.name, "COKACREMOTE") == 0);
     CHECK(st.lease_until_ms == 31000);
 }
 
@@ -171,7 +171,7 @@ static void write_mock_hyprctl(const char *bin_dir, const char *log_path, const 
             "    exit 1\n"
             "  fi\n"
             "  if [ \"%s\" = \"existing\" ] || [ \"%s\" = \"existing_mode_fail\" ] || [ -f \"$STATE_FILE\" ]; then\n"
-            "    printf '[{\"id\":1,\"name\":\"TAILREMOTE\",\"width\":1280,\"height\":720,\"refreshRate\":60,\"scale\":1.0,\"x\":0,\"y\":0,\"focused\":true}]'\n"
+            "    printf '[{\"id\":1,\"name\":\"COKACREMOTE\",\"width\":1280,\"height\":720,\"refreshRate\":60,\"scale\":1.0,\"x\":0,\"y\":0,\"focused\":true}]'\n"
             "  else\n"
             "    printf '[]'\n"
             "  fi\n"
@@ -214,24 +214,24 @@ static void test_ensure_headless_with_mock_hyprctl(void) {
     char out_name[64];
     bool created = false;
 
-    /* 1. Missing TAILREMOTE -> created == true */
+    /* 1. Missing COKACREMOTE -> created == true */
     unlink(log_path);
     unlink(state_path);
     write_mock_hyprctl(tmpdir, log_path, "missing");
     memset(out_name, 0, sizeof(out_name));
     CHECK(tr_capture_ensure_headless(1280, 720, 60, 1.0f, out_name, sizeof(out_name), &created) == 0);
-    CHECK(strcmp(out_name, "TAILREMOTE") == 0);
+    CHECK(strcmp(out_name, "COKACREMOTE") == 0);
     CHECK(created == true);
-    CHECK(file_contains(log_path, "output create headless TAILREMOTE"));
+    CHECK(file_contains(log_path, "output create headless COKACREMOTE"));
 
-    /* 2. Existing TAILREMOTE -> created == false, no output create */
+    /* 2. Existing COKACREMOTE -> created == false, no output create */
     unlink(log_path);
     unlink(state_path);
     write_mock_hyprctl(tmpdir, log_path, "existing");
     created = true;
     memset(out_name, 0, sizeof(out_name));
     CHECK(tr_capture_ensure_headless(1280, 720, 60, 1.0f, out_name, sizeof(out_name), &created) == 0);
-    CHECK(strcmp(out_name, "TAILREMOTE") == 0);
+    CHECK(strcmp(out_name, "COKACREMOTE") == 0);
     CHECK(created == false);
     CHECK(!file_contains(log_path, "output create"));
 
@@ -251,8 +251,8 @@ static void test_ensure_headless_with_mock_hyprctl(void) {
     created = true;
     CHECK(tr_capture_ensure_headless(1280, 720, 60, 1.0f, out_name, sizeof(out_name), &created) == -1);
     CHECK(created == false);
-    CHECK(file_contains(log_path, "output create headless TAILREMOTE"));
-    CHECK(file_contains(log_path, "output remove TAILREMOTE"));
+    CHECK(file_contains(log_path, "output create headless COKACREMOTE"));
+    CHECK(file_contains(log_path, "output remove COKACREMOTE"));
 
     /* 4b. Mode failure on existing output -> -1 and NO output remove */
     unlink(log_path);

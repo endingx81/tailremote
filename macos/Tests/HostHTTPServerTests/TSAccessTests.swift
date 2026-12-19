@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import TailRemote
+@testable import CokacRemote
 
 final class TSAccessTests: XCTestCase {
     private var tempDir: URL!
@@ -73,7 +73,7 @@ final class TSAccessTests: XCTestCase {
             platform: "macOS 15.4.0 (arm64)",
             version: "1.2.3"
         )
-        XCTAssertTrue(zhPrompt.hasPrefix("参考 https://tailremote.com/SKILL.md 排查以下问题："))
+        XCTAssertTrue(zhPrompt.hasPrefix("参考 https://github.com/kstost/cokactail/blob/main/SKILL.md 排查以下问题："))
         XCTAssertTrue(zhPrompt.contains("平台: macOS 15.4.0 (arm64)"))
         XCTAssertTrue(zhPrompt.contains("版本: 1.2.3"))
         XCTAssertTrue(zhPrompt.contains("token=<redacted>&foo=bar"))
@@ -89,7 +89,7 @@ final class TSAccessTests: XCTestCase {
             platform: "macOS 15.4.0 (arm64)",
             version: "1.2.3"
         )
-        XCTAssertTrue(enPrompt.hasPrefix("Troubleshoot this issue using https://tailremote.com/SKILL.md:"))
+        XCTAssertTrue(enPrompt.hasPrefix("Troubleshoot this issue using https://github.com/kstost/cokactail/blob/main/SKILL.md:"))
         XCTAssertTrue(enPrompt.contains("Platform: macOS 15.4.0 (arm64)"))
         XCTAssertTrue(enPrompt.contains("Version: 1.2.3"))
         XCTAssertTrue(enPrompt.contains("Error: exit code 127"))
@@ -778,7 +778,7 @@ final class TSAccessTests: XCTestCase {
             XCTAssertThrowsError(try TSAccess.evaluateServeConfig(cfg, authority: "new-mac.tail12345.ts.net:7443")) { error in
                 XCTAssertEqual(
                     error.localizedDescription,
-                    "Tailscale port 7443 is public. TailRemote requires a private Serve route."
+                    "Tailscale port 7443 is public. CokacRemote requires a private Serve route."
                 )
             }
         }

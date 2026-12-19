@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=CokacRemote
+Comment=Zero-client remote desktop over Tailscale
+Exec=/usr/bin/cokacremote panel
+Icon=cokacremote
+Terminal=false
+Categories=Network;RemoteAccess;

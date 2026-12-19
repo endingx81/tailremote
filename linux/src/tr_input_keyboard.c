@@ -288,7 +288,7 @@ int tr_input_upload_xkb_keymap(struct tr_input *in) {
         ? (in->xkb.keymap_len + 1u)
         : sizeof(k_us_evdev_keymap); /* includes trailing NUL */
 
-    int fd = memfd_create("tailremote-xkb-keymap", MFD_CLOEXEC);
+    int fd = memfd_create("cokacremote-xkb-keymap", MFD_CLOEXEC);
     if (fd < 0) {
         return -1;
     }

@@ -1,4 +1,6 @@
 #include "tr_capture.h"
+#include "PasswordAuth.h"
+#include "panel/tr_panel_state.h"
 #include "tr_encoder.h"
 #include "host/tr_host.h"
 #include "tr_json.h"
@@ -23,8 +25,8 @@
 #include <time.h>
 #include <unistd.h>
 
-#ifndef TAILREMOTE_VERSION
-#define TAILREMOTE_VERSION "2.0.0"
+#ifndef COKACREMOTE_VERSION
+#define COKACREMOTE_VERSION "2.0.0"
 #endif
 
 static volatile sig_atomic_t g_stop = 0;
@@ -47,8 +49,8 @@ static void resolve_default_web_dir(char *out, size_t cap) {
     const char *candidates[] = {
         "web",
         "../web",
-        "/usr/share/tailremote/web",
-        "/usr/local/share/tailremote/web",
+        "/usr/share/cokacremote/web",
+        "/usr/local/share/cokacremote/web",
     };
     for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); ++i) {
         if (dir_has_index(candidates[i])) {
@@ -61,14 +63,15 @@ static void resolve_default_web_dir(char *out, size_t cap) {
 
 static void print_help(void) {
     printf(
-        "TailRemote %s (Linux / Omarchy native host)\n\n"
+        "CokacRemote %s (Linux / Omarchy native host)\n\n"
         "Usage:\n"
-        "  tailremote                  Open the native Wayland Hub UI (or 'up' when headless)\n"
-        "  tailremote panel [options]  Open the native Wayland / Omarchy Hub UI\n"
-        "  tailremote up [options]     Start the TailRemote host server\n"
-        "  tailremote status           Show Tailscale, display, encoder, and Omarchy status\n"
-        "  tailremote --version, -v    Print version\n"
-        "  tailremote --help, -h       Show this help\n\n"
+        "  cokacremote                  Open the native Wayland Hub UI (or 'up' when headless)\n"
+        "  cokacremote panel [options]  Open the native Wayland / Omarchy Hub UI\n"
+        "  cokacremote up [options]     Start the CokacRemote host server\n"
+        "  cokacremote password         Set or change the remote password on this host\n"
+        "  cokacremote status           Show Tailscale, display, encoder, and Omarchy status\n"
+        "  cokacremote --version, -v    Print version\n"
+        "  cokacremote --help, -h       Show this help\n\n"
         "Options for 'panel':\n"
         "  --port <N>                  Local host HTTP port to query (default: 7442)\n"
         "  --theme <colors.toml>       Override Omarchy theme palette file\n"
@@ -79,11 +82,9 @@ static void print_help(void) {
         "  --https-port <N>            Tailscale Serve HTTPS port (default: 7443)\n"
         "  --web-dir <DIR>             Path to web/ static assets\n"
         "  --headless                  Create a headless Hyprland output if no display exists\n"
-        "  --direct                    Direct Network mode (0.0.0.0 + session token auth)\n"
-        "  --token <TOKEN>             Custom token for --direct mode\n"
         "  --no-serve                  Do not run 'tailscale serve --bg'\n"
         "  --allow-local               Allow WebRTC offers from 127.0.0.1 (testing)\n",
-        TAILREMOTE_VERSION);
+        COKACREMOTE_VERSION);
 }
 
 typedef enum {
@@ -216,7 +217,7 @@ static bool has_executable_in_path(const char *name) {
 }
 
 static const char *probe_pipewire_state(void) {
-#ifndef TAILREMOTE_HAS_PIPEWIRE
+#ifndef COKACREMOTE_HAS_PIPEWIRE
     return "disabled";
 #else
     const char *remote = getenv("PIPEWIRE_REMOTE");
@@ -288,7 +289,7 @@ static void print_local_diagnostics(void) {
     bool has_wl_clip = has_executable_in_path("wl-copy") && has_executable_in_path("wl-paste");
     printf("Subsystems: pipewire=%s, wl-clipboard=%s\n",
            pw_state, has_wl_clip ? "ok" : "missing");
-    printf("Logs:       journalctl --user -u tailremote-host.service -n 50 --no-pager\n");
+    printf("Logs:       journalctl --user -u cokacremote-host.service -n 50 --no-pager\n");
 }
 
 static void append_meta(char *buf, size_t cap, size_t *len, const char *part) {
@@ -329,11 +330,11 @@ static int cmd_status(int argc, char **argv) {
     status_query_err_t qerr = STATUS_Q_OK;
     tr_jv_t *root = query_local_status(port, &qerr);
 
-    printf("TailRemote %s (%s)\n", TAILREMOTE_VERSION, detect_platform_tag(root));
+    printf("CokacRemote %s (%s)\n", COKACREMOTE_VERSION, detect_platform_tag(root));
 
     if (!root) {
         if (qerr == STATUS_Q_NOT_RUNNING) {
-            printf("Status:     Not running (start with: systemctl --user start tailremote-host.service)\n");
+            printf("Status:     Not running (start with: systemctl --user start cokacremote-host.service)\n");
         } else if (qerr == STATUS_Q_TIMEOUT) {
             printf("Status:     Unresponsive (timed out querying 127.0.0.1:%u/api/status)\n", (unsigned)port);
         } else {
@@ -523,7 +524,8 @@ static int cmd_up(int argc, char **argv) {
         } else if (strcmp(argv[i], "--headless") == 0) {
             cfg.headless = true;
         } else if (strcmp(argv[i], "--direct") == 0) {
-            cfg.direct_mode = true;
+            fprintf(stderr, "Direct HTTP is disabled. Use Tailscale HTTPS.\n");
+            return 1;
         } else if (strcmp(argv[i], "--token") == 0 && i + 1 < argc) {
             cfg.direct_token = argv[++i];
         } else if (strcmp(argv[i], "--no-serve") == 0) {
@@ -548,7 +550,7 @@ static int cmd_up(int argc, char **argv) {
 
     tr_host_t *host = tr_host_create(&cfg);
     if (!host) {
-        fprintf(stderr, "Failed to initialize TailRemote host\n");
+        fprintf(stderr, "Failed to initialize CokacRemote host\n");
         return 1;
     }
     if (tr_host_start(host) != 0) {
@@ -557,7 +559,7 @@ static int cmd_up(int argc, char **argv) {
         return 1;
     }
 
-    printf("TailRemote %s running\n", TAILREMOTE_VERSION);
+    printf("CokacRemote %s running\n", COKACREMOTE_VERSION);
     printf("  Local HTTP: http://%s:%u\n",
            cfg.direct_mode ? "0.0.0.0" : "127.0.0.1",
            (unsigned)tr_host_http_port(host));
@@ -573,7 +575,7 @@ static int cmd_up(int argc, char **argv) {
         nanosleep(&ts, NULL);
     }
 
-    printf("\nShutting down TailRemote...\n");
+    printf("\nShutting down CokacRemote...\n");
     tr_host_destroy(host);
     return 0;
 }
@@ -655,11 +657,27 @@ int main(int argc, char **argv) {
         return cmd_up(0, NULL);
     }
     if (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0) {
-        printf("tailremote %s (%s)\n", TAILREMOTE_VERSION, detect_platform_tag(NULL));
+        printf("cokacremote %s (%s)\n", COKACREMOTE_VERSION, detect_platform_tag(NULL));
         return 0;
     }
     if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {
         print_help();
+        return 0;
+    }
+    if (!strcmp(argv[1], "password")) {
+        int port = 7442;
+        if (argc == 4 && !strcmp(argv[2], "--port")) port = atoi(argv[3]);
+        else if (argc != 2) return 1;
+        if (port <= 0 || port > 65535) return 1;
+        char record[TR_AUTH_RECORD_CAP], response[4096];
+        int status = 0;
+        if (!tr_password_prompt(record)) return 1;
+        if (!tr_panel_local_http_request((uint16_t)port, "POST", "/api/password", record, 5000,
+                                         response, sizeof(response), NULL, NULL, &status) || status != 200) {
+            fprintf(stderr, "Cannot set password. Check that the local host is running.\n");
+            return 1;
+        }
+        puts("Password saved. Existing remote sessions closed.");
         return 0;
     }
     if (strcmp(argv[1], "status") == 0) {

@@ -71,8 +71,8 @@ async function withEnv({ languages = ['en-US'], storage, fetchImpl, baseUrl = 'h
   const origDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const origWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const origFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
-  const origBase = globalThis.__TAILREMOTE_I18N_BASE__;
-  const origTimeout = globalThis.__TAILREMOTE_I18N_TIMEOUT_MS__;
+  const origBase = globalThis.__COKACREMOTE_I18N_BASE__;
+  const origTimeout = globalThis.__COKACREMOTE_I18N_TIMEOUT_MS__;
 
   const dom = createFakeDom();
   const winListeners = new Map();
@@ -107,8 +107,8 @@ async function withEnv({ languages = ['en-US'], storage, fetchImpl, baseUrl = 'h
     configurable: true,
     value: fetchImpl,
   });
-  globalThis.__TAILREMOTE_I18N_BASE__ = baseUrl;
-  globalThis.__TAILREMOTE_I18N_TIMEOUT_MS__ = timeoutMs;
+  globalThis.__COKACREMOTE_I18N_BASE__ = baseUrl;
+  globalThis.__COKACREMOTE_I18N_TIMEOUT_MS__ = timeoutMs;
 
   try {
     const mod = await import(`${I18N_MODULE_URL}?case=${++caseSeq}`);
@@ -123,10 +123,10 @@ async function withEnv({ languages = ['en-US'], storage, fetchImpl, baseUrl = 'h
     restore('document', origDocument);
     restore('window', origWindow);
     restore('fetch', origFetch);
-    if (origBase === undefined) delete globalThis.__TAILREMOTE_I18N_BASE__;
-    else globalThis.__TAILREMOTE_I18N_BASE__ = origBase;
-    if (origTimeout === undefined) delete globalThis.__TAILREMOTE_I18N_TIMEOUT_MS__;
-    else globalThis.__TAILREMOTE_I18N_TIMEOUT_MS__ = origTimeout;
+    if (origBase === undefined) delete globalThis.__COKACREMOTE_I18N_BASE__;
+    else globalThis.__COKACREMOTE_I18N_BASE__ = origBase;
+    if (origTimeout === undefined) delete globalThis.__COKACREMOTE_I18N_TIMEOUT_MS__;
+    else globalThis.__COKACREMOTE_I18N_TIMEOUT_MS__ = origTimeout;
   }
 }
 
@@ -156,7 +156,7 @@ test('non-English cache hit applies synchronously with zero fetch', async () => 
   const storage = createMemoryStorage();
   const baseMod = await import(`${I18N_MODULE_URL}?case=${++caseSeq}`);
   storage.setItem(
-    `tailremote.i18n.ja.${baseMod.I18N_VERSION}`,
+    `cokacremote.i18n.ja.${baseMod.I18N_VERSION}`,
     JSON.stringify({ 'conn.connect': '接続', 'stage.aria': 'リモートデスクトップ' }),
   );
 
@@ -220,7 +220,7 @@ test('non-English cache miss renders English immediately, fetches pack, caches, 
       assert.equal(dom.elStage.attrs['aria-label'], '远程桌面');
       assert.deepEqual(changes, ['zh-Hans']);
 
-      const cached = JSON.parse(storage.getItem(`tailremote.i18n.zh-Hans.${mod.I18N_VERSION}`));
+      const cached = JSON.parse(storage.getItem(`cokacremote.i18n.zh-Hans.${mod.I18N_VERSION}`));
       assert.equal(cached['conn.connect'], '连接');
     },
   );
@@ -229,8 +229,8 @@ test('non-English cache miss renders English immediately, fetches pack, caches, 
 test('stale-hash cache is ignored and evicted on fresh fetch while keeping other locales', async () => {
   const baseMod = await import(`${I18N_MODULE_URL}?case=${++caseSeq}`);
   const storage = createMemoryStorage({
-    'tailremote.i18n.ja.000000000000': JSON.stringify({ 'conn.connect': '古い' }),
-    [`tailremote.i18n.ko.${baseMod.I18N_VERSION}`]: JSON.stringify({ 'conn.connect': '연결' }),
+    'cokacremote.i18n.ja.000000000000': JSON.stringify({ 'conn.connect': '古い' }),
+    [`cokacremote.i18n.ko.${baseMod.I18N_VERSION}`]: JSON.stringify({ 'conn.connect': '연결' }),
   });
 
   await withEnv(
@@ -247,9 +247,9 @@ test('stale-hash cache is ignored and evicted on fresh fetch while keeping other
       assert.equal(dom.elConnect.textContent, 'Connect');
       assert.equal(await pending, true);
       assert.equal(dom.elConnect.textContent, '新しい接続');
-      assert.equal(storage.getItem('tailremote.i18n.ja.000000000000'), null);
-      assert.ok(storage.getItem(`tailremote.i18n.ja.${mod.I18N_VERSION}`));
-      assert.ok(storage.getItem(`tailremote.i18n.ko.${mod.I18N_VERSION}`));
+      assert.equal(storage.getItem('cokacremote.i18n.ja.000000000000'), null);
+      assert.ok(storage.getItem(`cokacremote.i18n.ja.${mod.I18N_VERSION}`));
+      assert.ok(storage.getItem(`cokacremote.i18n.ko.${mod.I18N_VERSION}`));
     },
   );
 });

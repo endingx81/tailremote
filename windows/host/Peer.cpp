@@ -84,7 +84,7 @@ std::vector<TailnetPeer> availableDesktops(
         if (!connect) return std::nullopt;
         const auto started = std::chrono::steady_clock::now();
         auto response = requestOnConnection(connect, name, L"/api/device", false);
-        if (response.isObject() && response.root().str("service") == "tailremote") {
+        if (response.isObject() && response.root().str("service") == "cokacremote") {
             double elapsedMs = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - started).count();
             bool viewing = response.root().boolean("viewing", false);
@@ -92,7 +92,7 @@ std::vector<TailnetPeer> availableDesktops(
             if (elapsedMs > 100.0 && !streaming) {
                 const auto warmStarted = std::chrono::steady_clock::now();
                 auto warm = requestOnConnection(connect, name, L"/api/device", false);
-                if (warm.isObject() && warm.root().str("service") == "tailremote") {
+                if (warm.isObject() && warm.root().str("service") == "cokacremote") {
                     elapsedMs = std::chrono::duration<double, std::milli>(
                         std::chrono::steady_clock::now() - warmStarted).count();
                     viewing = warm.root().boolean("viewing", viewing);

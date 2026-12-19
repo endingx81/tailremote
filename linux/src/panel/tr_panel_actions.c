@@ -185,8 +185,8 @@ static void action_ai_fix(tr_wl_panel_t *p) {
                                                       : "not connected";
     char prompt[1024];
     snprintf(prompt, sizeof(prompt),
-             "Help me troubleshoot TailRemote on %s (host: %s). "
-             "Status: Tailscale=%s; tailremote host=%s%s%s. "
+             "Help me troubleshoot CokacRemote on %s (host: %s). "
+             "Status: Tailscale=%s; cokacremote host=%s%s%s. "
              "Please help get Tailscale (tailscale up / serve), hardware video encoding "
              "(NVENC / VA-API), and Hyprland screen capture working cleanly.",
              platform_label,
@@ -255,9 +255,30 @@ void tr_panel_relayout(tr_wl_panel_t *p) {
     p->dirty = true;
 }
 
+/* The panel has no text entry beyond digits, so the password is typed into the
+   CLI's no-echo prompt in a terminal window. */
+static void action_set_password(tr_wl_panel_t *p) {
+    if (!p->state.host_running || p->state.host_port == 0) {
+        tr_panel_show_toast(p, "Start CokacRemote host to set the remote password", 2400);
+        return;
+    }
+    char exe[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n <= 0) n = snprintf(exe, sizeof(exe), "cokacremote");
+    exe[n] = '\0';
+    char cmd[PATH_MAX + 64];
+    int cn = snprintf(cmd, sizeof(cmd), "'%s' password --port %u", exe, (unsigned)p->state.host_port);
+    if (strchr(exe, '\'') || cn <= 0 || (size_t)cn >= sizeof(cmd) ||
+        !tr_update_launch_terminal_command(cmd, true)) {
+        tr_panel_show_toast(p, "Run 'cokacremote password' in a terminal", 3200);
+        return;
+    }
+    tr_panel_show_toast(p, "Opening terminal to set the remote password...", 2400);
+}
+
 static void action_toggle_direct(tr_wl_panel_t *p) {
     if (!p->state.host_running || p->state.host_port == 0) {
-        tr_panel_show_toast(p, "Start TailRemote host to enable Direct Network", 2200);
+        tr_panel_show_toast(p, "Start CokacRemote host to enable Direct Network", 2200);
         return;
     }
     p->state.port_editing = false;
@@ -310,7 +331,7 @@ void tr_panel_action_commit_port_edit(tr_wl_panel_t *p) {
         return;
     }
     if (!p->state.host_running || p->state.host_port == 0) {
-        tr_panel_show_toast(p, "TailRemote host is not running", 2000);
+        tr_panel_show_toast(p, "CokacRemote host is not running", 2000);
         return;
     }
     char payload[48];
@@ -337,7 +358,7 @@ static void action_cycle_direct_addr(tr_wl_panel_t *p) {
 
 static void action_rotate_direct_token(tr_wl_panel_t *p) {
     if (!p->state.host_running || p->state.host_port == 0) {
-        tr_panel_show_toast(p, "TailRemote host is not running", 2000);
+        tr_panel_show_toast(p, "CokacRemote host is not running", 2000);
         return;
     }
     char err[128] = {0};
@@ -520,13 +541,16 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
         break;
     case TR_HIT_FOOTER_VERSION: {
         char msg[96];
-        snprintf(msg, sizeof(msg), "TailRemote v%s — Up to date",
-                 p->state.version[0] ? p->state.version : TAILREMOTE_VERSION);
+        snprintf(msg, sizeof(msg), "CokacRemote v%s — Up to date",
+                 p->state.version[0] ? p->state.version : COKACREMOTE_VERSION);
         tr_panel_show_toast(p, msg, 1800);
         break;
     }
     case TR_HIT_LAUNCH_LOGIN:
         action_toggle_launch_at_login(p);
+        break;
+    case TR_HIT_FOOTER_PASSWORD:
+        action_set_password(p);
         break;
     case TR_HIT_PEER_NAME:
         action_peer_copy_url(p, hit.peer_index);

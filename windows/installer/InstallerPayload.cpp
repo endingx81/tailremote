@@ -56,7 +56,7 @@ bool extractProtectedPayloadFromSetupExe(const std::wstring &setupExePath,
     SIZE_T actualSize = tarData.size();
 
     DWORD createErr = 0;
-    std::wstring stageDir = fs::createProtectedStagingDir(L"TailRemote-elev", true, &createErr);
+    std::wstring stageDir = fs::createProtectedStagingDir(L"CokacRemote-elev", true, &createErr);
     if (stageDir.empty()) {
         if (winErrOut) *winErrOut = createErr;
         errOut = L"Could not prepare the install folder.";

@@ -18,14 +18,14 @@
 
 namespace tv {
 namespace {
-constexpr wchar_t kServiceName[] = L"TailRemote";
-constexpr wchar_t kServiceDisplay[] = L"TailRemote Remote Unlock Service";
-constexpr wchar_t kServiceDesc[] = L"Allows TailRemote to stream and unlock the Windows lock screen and UAC prompts.";
+constexpr wchar_t kServiceName[] = L"CokacRemote";
+constexpr wchar_t kServiceDisplay[] = L"CokacRemote Remote Unlock Service";
+constexpr wchar_t kServiceDesc[] = L"Allows CokacRemote to stream and unlock the Windows lock screen and UAC prompts.";
 constexpr wchar_t kServiceDeps[] = L"Tcpip\0";
 static_assert(sizeof(kServiceDeps) == 7 * sizeof(wchar_t));
-constexpr wchar_t kStopEventName[] = L"Global\\TailRemote.ServiceStop";
-constexpr wchar_t kSasEventName[] = L"Global\\TailRemote.SendSAS";
-constexpr wchar_t kServiceDiagKey[] = L"SOFTWARE\\TailRemote\\ServiceDiag";
+constexpr wchar_t kStopEventName[] = L"Global\\CokacRemote.ServiceStop";
+constexpr wchar_t kSasEventName[] = L"Global\\CokacRemote.SendSAS";
+constexpr wchar_t kServiceDiagKey[] = L"SOFTWARE\\CokacRemote\\ServiceDiag";
 
 struct ScHandle {
     SC_HANDLE h = nullptr;
@@ -101,7 +101,7 @@ HANDLE launchHostInSession(DWORD sessionId) {
         return nullptr;
 
     std::wstring dir = executableDirectory();
-    std::wstring cmd = L"\"" + fs::join(dir, L"TailRemote.exe") + L"\" --host";
+    std::wstring cmd = L"\"" + fs::join(dir, L"CokacRemote.exe") + L"\" --host";
     wchar_t desktop[] = L"winsta0\\default";
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -118,10 +118,10 @@ HANDLE launchHostInSession(DWORD sessionId) {
 void logChildExit(DWORD pid, DWORD sessionId, bool hasExitCode, DWORD exitCode, DWORD queryErr) {
     wchar_t buf[256]{};
     if (hasExitCode) {
-        swprintf_s(buf, L"TailRemote host child (pid=%lu, session=%lu) exited unexpectedly with code 0x%08lX (%lu)",
+        swprintf_s(buf, L"CokacRemote host child (pid=%lu, session=%lu) exited unexpectedly with code 0x%08lX (%lu)",
                    pid, sessionId, exitCode, exitCode);
     } else {
-        swprintf_s(buf, L"TailRemote host child (pid=%lu, session=%lu) exited unexpectedly (GetExitCodeProcess failed: %lu)",
+        swprintf_s(buf, L"CokacRemote host child (pid=%lu, session=%lu) exited unexpectedly (GetExitCodeProcess failed: %lu)",
                    pid, sessionId, queryErr);
     }
     std::wstring dbg = std::wstring(buf) + L"\n";
@@ -221,7 +221,7 @@ VOID WINAPI serviceMain(DWORD, LPWSTR*) {
     }
 
     reportStatus(SERVICE_RUNNING);
-    ensureFirewallRules(fs::join(executableDirectory(), L"TailRemote.exe"));
+    ensureFirewallRules(fs::join(executableDirectory(), L"CokacRemote.exe"));
     WinHandle sasEvt{ensureSoftwareSasPolicy() ? createSystemOnlyEvent(kSasEventName) : nullptr};
 
     HANDLE child = nullptr;
@@ -284,7 +284,7 @@ VOID WINAPI serviceMain(DWORD, LPWSTR*) {
 }
 
 void stopUserHost() {
-    if (HWND existing = FindWindowW(L"TailRemoteHost", nullptr)) {
+    if (HWND existing = FindWindowW(L"CokacRemoteHost", nullptr)) {
         PostMessageW(existing, WM_CLOSE, 0, 0);
         for (int i = 0; i < 30 && IsWindow(existing); ++i) Sleep(100);
     }
@@ -451,7 +451,7 @@ bool serviceManaged() {
 
 int installService() {
     const std::wstring exeDir = executableDirectory();
-    const std::wstring exePath = fs::join(exeDir, L"TailRemote.exe");
+    const std::wstring exePath = fs::join(exeDir, L"CokacRemote.exe");
     if (!fs::isTrustedServiceExecutable(exePath)) {
         std::fprintf(stderr, "Refusing to install service from an unprotected path.\n");
         return static_cast<int>(packSetupError(SetupStage::ServiceConfig, ERROR_ACCESS_DENIED));
@@ -579,7 +579,7 @@ int startService() {
 }
 
 int requestStartService() {
-    auto exe = fs::join(executableDirectory(), L"TailRemote.exe");
+    auto exe = fs::join(executableDirectory(), L"CokacRemote.exe");
     if (!fs::exists(exe)) return 1;
     ScopedStaCom com;
     SHELLEXECUTEINFOW sei{sizeof(sei)};
@@ -620,12 +620,12 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
         if (GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST) {
             return {ServiceStartStatus::NotManaged, ""};
         }
-        return {ServiceStartStatus::Failed, "Could not query the TailRemote service."};
+        return {ServiceStartStatus::Failed, "Could not query the CokacRemote service."};
     }
 
     SERVICE_STATUS_PROCESS ssp{};
     if (!queryServiceStatus(svc, ssp)) {
-        return {ServiceStartStatus::Failed, "Could not query the TailRemote service status."};
+        return {ServiceStartStatus::Failed, "Could not query the CokacRemote service status."};
     }
     if (ssp.dwCurrentState == SERVICE_RUNNING) {
         return {ServiceStartStatus::AlreadyRunning, ""};
@@ -634,7 +634,7 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
         return {ServiceStartStatus::NotManaged, ""};
     }
 
-    WinHandle startGuard{CreateMutexW(nullptr, FALSE, L"Local\\TailRemote.ServiceStart")};
+    WinHandle startGuard{CreateMutexW(nullptr, FALSE, L"Local\\CokacRemote.ServiceStart")};
     ScopedMutexLock startLock;
     if (startGuard && !startLock.acquire(startGuard, 25000, cancel)) {
         if (isCancelled(cancel)) return {ServiceStartStatus::Cancelled, ""};
@@ -642,7 +642,7 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
     }
 
     if (!queryServiceStatus(svc, ssp)) {
-        return {ServiceStartStatus::Failed, "Could not query the TailRemote service status."};
+        return {ServiceStartStatus::Failed, "Could not query the CokacRemote service status."};
     }
     if (ssp.dwCurrentState == SERVICE_RUNNING) {
         return {ServiceStartStatus::AlreadyRunning, ""};
@@ -654,7 +654,7 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
         }
         if (isCancelled(cancel)) return {ServiceStartStatus::Cancelled, ""};
         if (lastState != SERVICE_STOPPED) {
-            return {ServiceStartStatus::Failed, "Timed out waiting for the TailRemote service to start."};
+            return {ServiceStartStatus::Failed, "Timed out waiting for the CokacRemote service to start."};
         }
         ssp.dwCurrentState = SERVICE_STOPPED;
     }
@@ -665,7 +665,7 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
         DWORD state = ssp.dwCurrentState;
         if (!waitWhileServiceState(svc, SERVICE_STOP_PENDING, 5000, cancel, state)) {
             if (isCancelled(cancel)) return {ServiceStartStatus::Cancelled, ""};
-            return {ServiceStartStatus::Failed, "Timed out waiting for the TailRemote service to stop."};
+            return {ServiceStartStatus::Failed, "Timed out waiting for the CokacRemote service to stop."};
         }
         if (state == SERVICE_RUNNING) {
             return {ServiceStartStatus::AlreadyRunning, ""};
@@ -679,26 +679,26 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
             if (err == ERROR_ACCESS_DENIED) {
                 needElevation = true;
             } else if (err != ERROR_SERVICE_ALREADY_RUNNING) {
-                return {ServiceStartStatus::Failed, "Could not start the TailRemote service."};
+                return {ServiceStartStatus::Failed, "Could not start the CokacRemote service."};
             }
         }
     }
 
     if (needElevation) {
         if (!allowElevation) {
-            return {ServiceStartStatus::Failed, "Administrator privileges are required to start the TailRemote service."};
+            return {ServiceStartStatus::Failed, "Administrator privileges are required to start the CokacRemote service."};
         }
         auto dir = executableDirectory();
-        auto exe = fs::join(dir, L"TailRemote.exe");
+        auto exe = fs::join(dir, L"CokacRemote.exe");
         if (!fs::exists(exe)) {
-            return {ServiceStartStatus::Failed, "Could not locate TailRemote.exe."};
+            return {ServiceStartStatus::Failed, "Could not locate CokacRemote.exe."};
         }
         std::wstring cmd = L"\"" + exe + L"\" --request-start-service";
         STARTUPINFOW si{sizeof(si)};
         PROCESS_INFORMATION pi{};
         if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
                             CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi)) {
-            return {ServiceStartStatus::Failed, "Could not start the TailRemote service (administrator privileges required)."};
+            return {ServiceStartStatus::Failed, "Could not start the CokacRemote service (administrator privileges required)."};
         }
         CloseHandle(pi.hThread);
         WinHandle proc{pi.hProcess};
@@ -706,28 +706,28 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
             const DWORD wait = WaitForSingleObject(proc, 100);
             if (wait == WAIT_OBJECT_0) break;
             if (wait != WAIT_TIMEOUT) {
-                return {ServiceStartStatus::Failed, "Could not start the TailRemote service."};
+                return {ServiceStartStatus::Failed, "Could not start the CokacRemote service."};
             }
             if (isCancelled(cancel)) return {ServiceStartStatus::Cancelled, ""};
         }
         DWORD exitCode = 1;
         if (!GetExitCodeProcess(proc, &exitCode)) {
-            return {ServiceStartStatus::Failed, "Could not start the TailRemote service."};
+            return {ServiceStartStatus::Failed, "Could not start the CokacRemote service."};
         }
         if (exitCode == 2) {
-            return {ServiceStartStatus::Cancelled, "Administrator approval was cancelled while starting the TailRemote service."};
+            return {ServiceStartStatus::Cancelled, "Administrator approval was cancelled while starting the CokacRemote service."};
         }
         if (exitCode == 3) {
-            return {ServiceStartStatus::Failed, "Timed out waiting for the TailRemote service to start."};
+            return {ServiceStartStatus::Failed, "Timed out waiting for the CokacRemote service to start."};
         }
         if (exitCode != 0) {
-            return {ServiceStartStatus::Failed, "Could not start the TailRemote service (administrator privileges required)."};
+            return {ServiceStartStatus::Failed, "Could not start the CokacRemote service (administrator privileges required)."};
         }
     }
 
     if (!waitForServiceRunning(svc, 10000, cancel)) {
         if (isCancelled(cancel)) return {ServiceStartStatus::Cancelled, ""};
-        return {ServiceStartStatus::Failed, "Timed out waiting for the TailRemote service to start."};
+        return {ServiceStartStatus::Failed, "Timed out waiting for the CokacRemote service to start."};
     }
     return {ServiceStartStatus::Started, ""};
 }

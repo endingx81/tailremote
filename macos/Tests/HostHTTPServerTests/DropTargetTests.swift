@@ -1,12 +1,12 @@
 import Foundation
 import XCTest
-@testable import TailRemote
+@testable import CokacRemote
 
 final class DropTargetTests: XCTestCase {
     @MainActor
     func testValidateFolderDestinationRequiresLiveProbeAndRejectsUnprobedHomeTraversalAndSymlinks() throws {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("tailremote-drop-test-\(UUID().uuidString)", isDirectory: true)
+        let root = fm.temporaryDirectory.appendingPathComponent("cokacremote-drop-test-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: root) }
 
         let projectsDir = root.appendingPathComponent("Projects", isDirectory: true)
@@ -62,7 +62,7 @@ final class DropTargetTests: XCTestCase {
     @MainActor
     func testCreateUploadFileToProbedFolderWritesIntoExactDirectory() throws {
         let fm = FileManager.default
-        let targetDir = fm.temporaryDirectory.appendingPathComponent("tailremote-folder-upload-\(UUID().uuidString)", isDirectory: true)
+        let targetDir = fm.temporaryDirectory.appendingPathComponent("cokacremote-folder-upload-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: targetDir) }
         try fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
 
@@ -231,7 +231,7 @@ final class DropTargetTests: XCTestCase {
 
     func testParseLocalDirectoryURLHandlesPercentEncodingUnicodeSchemesAndPermissions() throws {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("tailremote-ax-url-\(UUID().uuidString)", isDirectory: true)
+        let root = fm.temporaryDirectory.appendingPathComponent("cokacremote-ax-url-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: root) }
 
         let cjkDir = root.appendingPathComponent("Drop Test 测试目录 日本語", isDirectory: true)

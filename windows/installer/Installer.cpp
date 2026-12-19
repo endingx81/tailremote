@@ -26,7 +26,7 @@ using Microsoft::WRL::ComPtr;
 namespace i18n = tv::i18n;
 using namespace installer;
 
-constexpr wchar_t kClassName[] = L"TailRemote.SetupWindow";
+constexpr wchar_t kClassName[] = L"CokacRemote.SetupWindow";
 constexpr UINT kInstallDoneMsg = WM_APP + 1;
 
 enum ControlId {
@@ -270,18 +270,21 @@ void drawBrandIcon(float x, float y, float w, float h) {
         gRT->DrawBitmap(gBrandBmp.Get(), D2D1::RectF(x, y, x + w, y + h), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         return;
     }
-    fillGradientButton(x, y, w, h, pxf(10.0f), RGB(60, 132, 246), RGB(44, 114, 238));
-    float cx = x + w * 0.5f, cy = y + h * 0.5f;
+    fillGradientButton(x, y, w, h, pxf(10.0f), RGB(13, 66, 68), RGB(24, 154, 104));
+    // The app icon's symbol on its 1024-unit grid: two overlapping screens and a link.
+    const float u = w / 1024.0f;
     auto br = makeBrush(cAccentText);
     auto st = roundStroke();
-    float sw = std::max(1.6f, pxf(1.9f));
-    gRT->DrawRoundedRectangle(
-        D2D1::RoundedRect(D2D1::RectF(cx - pxf(9.0f), cy - pxf(7.2f), cx + pxf(9.0f), cy + pxf(4.5f)),
-                          pxf(2.0f), pxf(2.0f)),
-        br.Get(), sw, st.Get());
-    gRT->DrawLine(D2D1::Point2F(cx, cy + pxf(4.8f)), D2D1::Point2F(cx, cy + pxf(8.2f)), br.Get(), sw, st.Get());
-    gRT->DrawLine(D2D1::Point2F(cx - pxf(5.0f), cy + pxf(8.2f)), D2D1::Point2F(cx + pxf(5.0f), cy + pxf(8.2f)),
-                  br.Get(), sw, st.Get());
+    float sw = std::max(1.3f, 56.0f * u);
+    auto screen = [&](float l, float t, float r, float b) {
+        gRT->DrawRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(x + l * u, y + t * u, x + r * u, y + b * u), 60.0f * u, 60.0f * u),
+            br.Get(), sw, st.Get());
+    };
+    screen(179.0f, 231.0f, 634.0f, 586.0f);
+    screen(388.0f, 436.0f, 844.0f, 792.0f);
+    gRT->DrawLine(D2D1::Point2F(x + 432.0f * u, y + 432.0f * u), D2D1::Point2F(x + 592.0f * u, y + 592.0f * u),
+                     br.Get(), sw, st.Get());
 }
 
 void drawCheckbox(float x, float y, float size, bool checked, bool hot) {
@@ -367,11 +370,11 @@ void pickInstallFolder() {
             if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path) {
                 std::wstring chosen(path);
                 CoTaskMemFree(path);
-                if (_wcsicmp(tv::fs::filename(chosen).c_str(), L"TailRemote") != 0)
-                    chosen = tv::fs::join(chosen, L"TailRemote");
+                if (_wcsicmp(tv::fs::filename(chosen).c_str(), L"CokacRemote") != 0)
+                    chosen = tv::fs::join(chosen, L"CokacRemote");
                 std::wstring err;
                 if (!isSafeInstallDir(chosen, err)) {
-                    MessageBoxW(gWnd, err.c_str(), L"TailRemote Setup", MB_OK | MB_ICONWARNING);
+                    MessageBoxW(gWnd, err.c_str(), L"CokacRemote Setup", MB_OK | MB_ICONWARNING);
                     return;
                 }
                 gInstallDir = chosen;
@@ -390,9 +393,9 @@ bool isUserHostRunning() {
         }
         return GetLastError() == ERROR_ACCESS_DENIED;
     };
-    if (checkMutex(L"Local\\TailRemote.Host") || checkMutex(L"Local\\TailRemote.Tray"))
+    if (checkMutex(L"Local\\CokacRemote.Host") || checkMutex(L"Local\\CokacRemote.Tray"))
         return true;
-    return FindWindowW(L"TailRemoteHost", nullptr) != nullptr;
+    return FindWindowW(L"CokacRemoteHost", nullptr) != nullptr;
 }
 
 void startWork() {
@@ -448,7 +451,7 @@ void paintWindow() {
 
         // Header: 44x44 brand icon + Title + version + subtitle
         drawBrandIcon(pxf(28.0f), pxf(28.0f), pxf(44.0f), pxf(44.0f));
-        std::wstring heading = gMode == Mode::Install ? L"TailRemote" : T(i18n::Key::InstUninstallTitle);
+        std::wstring heading = gMode == Mode::Install ? L"CokacRemote" : T(i18n::Key::InstUninstallTitle);
         drawText(heading, gFmtTitle.Get(), pxf(86.0f), pxf(27.0f), float(cw) - pxf(144.0f), pxf(24.0f), cInk);
         std::wstring sub = gMode == Mode::Install
             ? (T(i18n::Key::InstSubtitle) + L"  ·  v" + gVersion)
@@ -611,7 +614,7 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         if (ok) {
             gState = State::Done;
             if (gMode == Mode::Install && gWasUserHostRunning && !gAutoRelaunched) {
-                auto app = tv::fs::join(gInstallDir, L"TailRemote.exe");
+                auto app = tv::fs::join(gInstallDir, L"CokacRemote.exe");
                 if (tv::fs::exists(app)) {
                     gAutoRelaunched = true;
                     ShellExecuteW(nullptr, L"open", app.c_str(), L"--tray", gInstallDir.c_str(), SW_SHOWNORMAL);
@@ -648,13 +651,13 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
             return 0;
         }
         if (id == IdPrivacy) {
-            ShellExecuteW(w, L"open", L"https://tailremote.com/privacy", nullptr, nullptr, SW_SHOWNORMAL);
+            ShellExecuteW(w, L"open", L"https://github.com/kstost/cokactail/blob/main/SECURITY.md", nullptr, nullptr, SW_SHOWNORMAL);
             return 0;
         }
         if (id == IdAction) {
             if (gState == State::Done) {
                 if (gMode == Mode::Install) {
-                    auto app = tv::fs::join(gInstallDir, L"TailRemote.exe");
+                    auto app = tv::fs::join(gInstallDir, L"CokacRemote.exe");
                     if (tv::fs::exists(app))
                         ShellExecuteW(nullptr, L"open", app.c_str(), nullptr, gInstallDir.c_str(), SW_SHOWNORMAL);
                 }
@@ -711,7 +714,7 @@ int installer::runInstaller(HINSTANCE instance, int show) {
     int x = work.left + (work.right - work.left - w) / 2;
     int y = work.top + (work.bottom - work.top - h) / 2;
 
-    HWND hwnd = CreateWindowExW(0, kClassName, L"TailRemote Setup", WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN,
+    HWND hwnd = CreateWindowExW(0, kClassName, L"CokacRemote Setup", WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN,
                                 x, y, w, h, nullptr, nullptr, instance, nullptr);
     if (!hwnd) { CoUninitialize(); return 1; }
     ShowWindow(hwnd, show);

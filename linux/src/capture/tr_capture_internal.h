@@ -144,7 +144,7 @@ struct tr_capture {
 };
 
 static inline bool is_headless_display_id(const char *display_id) {
-    return display_id && strcmp(display_id, "TAILREMOTE") == 0;
+    return display_id && strcmp(display_id, "COKACREMOTE") == 0;
 }
 
 void tr_capture_wake_dpms(void);

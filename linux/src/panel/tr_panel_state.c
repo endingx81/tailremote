@@ -88,12 +88,12 @@ void tr_panel_update_direct_url_and_qr(tr_panel_state_t *st) {
 static bool autostart_desktop_path(char *out, size_t cap) {
     const char *xdg = getenv("XDG_CONFIG_HOME");
     if (xdg && xdg[0]) {
-        int n = snprintf(out, cap, "%s/autostart/tailremote.desktop", xdg);
+        int n = snprintf(out, cap, "%s/autostart/cokacremote.desktop", xdg);
         return n > 0 && (size_t)n < cap;
     }
     const char *home = getenv("HOME");
     if (!home || !home[0]) return false;
-    int n = snprintf(out, cap, "%s/.config/autostart/tailremote.desktop", home);
+    int n = snprintf(out, cap, "%s/.config/autostart/cokacremote.desktop", home);
     return n > 0 && (size_t)n < cap;
 }
 
@@ -122,8 +122,8 @@ bool tr_panel_autostart_set_enabled(bool enable) {
     fprintf(fp,
             "[Desktop Entry]\n"
             "Type=Application\n"
-            "Name=TailRemote\n"
-            "Exec=tailremote up\n"
+            "Name=CokacRemote\n"
+            "Exec=cokacremote up\n"
             "X-GNOME-Autostart-enabled=true\n");
     fclose(fp);
     return true;
@@ -275,6 +275,7 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
     snprintf(st->network_error, sizeof(st->network_error), "%s", nerr ? nerr : "");
 
     st->active_sessions = (int)tr_jv_i64(tr_jv_get(root, "connections"), 0);
+    st->password_set = tr_jv_bool(tr_jv_get(root, "passwordSet"), false);
     st->incoming_ip_count = 0;
     const tr_jv_t *sessions = tr_jv_get(root, "sessions");
     if (tr_jv_is_arr(sessions)) {
@@ -402,7 +403,7 @@ static void populate_mock_peers(tr_panel_state_t *st) {
 void tr_panel_init_state_defaults(tr_panel_state_t *st) {
     if (!st) return;
     if (!st->version[0]) {
-        snprintf(st->version, sizeof(st->version), "%s", TAILREMOTE_VERSION);
+        snprintf(st->version, sizeof(st->version), "%s", COKACREMOTE_VERSION);
     }
     if (st->direct_port == 0) {
         st->direct_port = 7444;
@@ -419,7 +420,7 @@ void tr_panel_init_state_defaults(tr_panel_state_t *st) {
 
 void tr_panel_refresh_live_state(tr_panel_state_t *st, uint16_t host_port, bool fuzz_mode) {
     if (!st->version[0]) {
-        snprintf(st->version, sizeof(st->version), "%s", TAILREMOTE_VERSION);
+        snprintf(st->version, sizeof(st->version), "%s", COKACREMOTE_VERSION);
     }
     if (st->direct_port == 0) {
         st->direct_port = 7444;
@@ -480,6 +481,7 @@ void tr_panel_merge_live_state(tr_panel_state_t *dst, const tr_panel_state_t *sr
     dst->host_running = src->host_running;
     dst->display_count = src->display_count;
     dst->launch_at_login = src->launch_at_login;
+    dst->password_set = src->password_set;
 
     if (src->host_running) {
         dst->host_port = src->host_port;
@@ -521,13 +523,14 @@ void tr_panel_populate_preview_state(tr_panel_state_t *st) {
     memset(st, 0, sizeof(*st));
     snprintf(st->hostname, sizeof(st->hostname), "omarchy-workstation");
     snprintf(st->url, sizeof(st->url), "https://omarchy-workstation.tail9a2f.ts.net:7443");
-    snprintf(st->version, sizeof(st->version), "%s", TAILREMOTE_VERSION);
+    snprintf(st->version, sizeof(st->version), "%s", COKACREMOTE_VERSION);
     st->host_running = true;
     st->active_sessions = 0;
     st->display_count = 1;
     st->launch_at_login = true;
+    st->password_set = true;
 
-    const char *preview_upd = getenv("TAILREMOTE_PREVIEW_UPDATE");
+    const char *preview_upd = getenv("COKACREMOTE_PREVIEW_UPDATE");
     if (preview_upd && preview_upd[0]) {
         st->update_available = true;
         snprintf(st->update_latest, sizeof(st->update_latest), "%s", preview_upd);

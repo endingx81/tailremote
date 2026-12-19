@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 import XCTest
-@testable import TailRemote
+@testable import CokacRemote
 
 final class PrivilegedInputDaemonTests: XCTestCase {
     func testIsAuthorizedPeerUID() {

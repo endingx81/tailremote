@@ -2,7 +2,7 @@ import AppKit
 import CommonCrypto
 import Foundation
 import XCTest
-@testable import TailRemote
+@testable import CokacRemote
 
 extension AppUpdater {
     @discardableResult
@@ -104,13 +104,13 @@ final class UpdaterMenuTests: XCTestCase {
         }
         initialWindowIDs = Set(NSApp.windows.map { ObjectIdentifier($0) })
         fixtureRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("TailRemote-UpdaterTests-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("CokacRemote-UpdaterTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: fixtureRoot, withIntermediateDirectories: true)
         let defaultApp = try createAppBundle(
-            at: fixtureRoot.appendingPathComponent("Applications/TailRemote.app", isDirectory: true),
+            at: fixtureRoot.appendingPathComponent("Applications/CokacRemote.app", isDirectory: true),
             version: "2.0.0"
         )
-        defaultExecutableURL = defaultApp.appendingPathComponent("Contents/MacOS/TailRemote")
+        defaultExecutableURL = defaultApp.appendingPathComponent("Contents/MacOS/CokacRemote")
         let execURL = defaultExecutableURL!
         updater = AppUpdater(
             makeSessionConfiguration: {
@@ -150,7 +150,7 @@ final class UpdaterMenuTests: XCTestCase {
         version: String? = "2.0.0",
         bundleID: String = InstalledAppBundle.expectedBundleIdentifier,
         packageType: String = InstalledAppBundle.expectedPackageType,
-        executableName: String = "TailRemote",
+        executableName: String = "CokacRemote",
         actualExecutableName: String? = nil,
         adHocSign: Bool = false
     ) throws -> URL {
@@ -233,7 +233,7 @@ final class UpdaterMenuTests: XCTestCase {
             "platforms": [
                 "macos": [
                     "version": version,
-                    "url": "https://updates.tailremote.com/downloads/TailRemote-\(version).zip",
+                    "url": "https://updates.tailremote.com/downloads/CokacRemote-\(version).zip",
                     "sha256": String(repeating: "a", count: 64),
                 ],
             ],

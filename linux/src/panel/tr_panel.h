@@ -17,7 +17,7 @@ typedef struct {
 } tr_panel_config_t;
 
 /*
- * Open the native Wayland TailRemote Hub window with live Omarchy theme sync.
+ * Open the native Wayland CokacRemote Hub window with live Omarchy theme sync.
  * Returns 0 on clean close, non-zero on error (e.g., no Wayland display or missing libcairo).
  */
 int tr_panel_run(const tr_panel_config_t *cfg);

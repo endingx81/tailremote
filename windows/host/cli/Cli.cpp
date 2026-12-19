@@ -1,4 +1,5 @@
 #include "Cli.h"
+#include "PasswordAuth.h"
 #include "CliInternal.h"
 #include "DirectNetwork.h"
 #include "HttpClient.h"
@@ -79,25 +80,25 @@ HttpResult localApi(const wchar_t* method, const wchar_t* path, const std::strin
 
 void printHelp() {
     std::fputs(
-        "TailRemote - Remote desktop over Tailscale\n"
+        "CokacRemote - Remote desktop over Tailscale\n"
         "\n"
         "Usage:\n"
-        "  tailremote                         Open the TailRemote desktop window\n"
-        "  tailremote start [--headless]      Launch host in background and wait until ready\n"
-        "  tailremote stop                    Stop the running TailRemote host\n"
-        "  tailremote status                  Show host status, URL, displays, and online peers\n"
-        "  tailremote url                     Print this device's HTTPS remote desktop URL\n"
-        "  tailremote update                  Check for updates and install if available\n"
-        "  tailremote direct on [--port N]    Enable Direct Network (LAN / VPN) listener\n"
-        "  tailremote direct off              Disable Direct Network listener\n"
-        "  tailremote direct rotate-token     Generate a new Direct Network passcode\n"
-        "  tailremote display add [--width W] [--height H] [--hidpi]\n"
+        "  cokacremote                         Open the CokacRemote desktop window\n"
+        "  cokacremote start [--headless]      Launch host in background and wait until ready\n"
+        "  cokacremote stop                    Stop the running CokacRemote host\n"
+        "  cokacremote status                  Show host status, URL, displays, and online peers\n"
+        "  cokacremote url                     Print this device's HTTPS remote desktop URL\n"
+        "  cokacremote update                  Check for updates and install if available\n"
+        "  cokacremote password                Set or change the remote password\n"
+        "  cokacremote direct off              Disable Direct Network listener\n"
+        "  cokacremote direct rotate-token     Generate a new Direct Network passcode\n"
+        "  cokacremote display add [--width W] [--height H] [--hidpi]\n"
         "                                     Create or resize the virtual display\n"
-        "  tailremote display remove          Remove the virtual display\n"
-        "  tailremote wake <peer|mac>         Send Wake-on-LAN packet to an offline peer or MAC\n"
-        "  tailremote --help                  Show this help message\n"
+        "  cokacremote display remove          Remove the virtual display\n"
+        "  cokacremote wake <peer|mac>         Send Wake-on-LAN packet to an offline peer or MAC\n"
+        "  cokacremote --help                  Show this help message\n"
         "\n"
-        "Troubleshooting & agent guide: https://tailremote.com/SKILL.md\n",
+        "Troubleshooting & agent guide: https://github.com/kstost/cokactail/blob/main/SKILL.md\n",
         stdout);
     std::fflush(stdout);
 }
@@ -105,7 +106,7 @@ void printHelp() {
 int runUrl() {
     auto status = fetchStatus();
     if (!status) {
-        return fail("TailRemote is not running. Run `tailremote start` first.");
+        return fail("CokacRemote is not running. Run `cokacremote start` first.");
     }
     auto url = status->root().str("url");
     if (url.empty()) {
@@ -121,11 +122,11 @@ int runUpdate() {
     auto checkRes = localApi(L"POST", L"/api/update/check", R"({"manual":true})", 15000);
     if (checkRes.status == 0) {
         if (isHostNotRunningError(checkRes.winHttpError)) {
-            return fail("TailRemote is not running. Run `tailremote start` first.");
+            return fail("CokacRemote is not running. Run `cokacremote start` first.");
         }
         return fail(checkRes.winHttpError == ERROR_WINHTTP_TIMEOUT
-                        ? "Timed out waiting for TailRemote host to check for updates."
-                        : ("Could not communicate with TailRemote host (WinHTTP error " +
+                        ? "Timed out waiting for CokacRemote host to check for updates."
+                        : ("Could not communicate with CokacRemote host (WinHTTP error " +
                            std::to_string(checkRes.winHttpError) + ")."));
     }
     auto checkDoc = JsonDoc::parse(checkRes.body);
@@ -156,11 +157,11 @@ int runUpdate() {
     auto installRes = localApi(L"POST", L"/api/update/install", {}, 15000);
     if (installRes.status == 0) {
         if (isHostNotRunningError(installRes.winHttpError)) {
-            return fail("TailRemote is not running. Run `tailremote start` first.");
+            return fail("CokacRemote is not running. Run `cokacremote start` first.");
         }
         return fail(installRes.winHttpError == ERROR_WINHTTP_TIMEOUT
-                        ? "Timed out waiting for TailRemote host to start update."
-                        : ("Could not communicate with TailRemote host (WinHTTP error " +
+                        ? "Timed out waiting for CokacRemote host to start update."
+                        : ("Could not communicate with CokacRemote host (WinHTTP error " +
                            std::to_string(installRes.winHttpError) + ")."));
     }
     auto installDoc = JsonDoc::parse(installRes.body);
@@ -192,7 +193,7 @@ std::optional<int> intFlag(const std::string& name, const std::vector<std::strin
 
 int runDirect(const std::vector<std::string>& args) {
     if (args.size() < 3) {
-        return fail("Usage: tailremote direct on [--port N] | off | rotate-token");
+        return fail("Usage: cokacremote direct on [--port N] | off | rotate-token");
     }
     const std::string& action = args[2];
     auto payloadDoc = MutJsonDoc::object();
@@ -220,8 +221,8 @@ int runDirect(const std::vector<std::string>& args) {
     if (res.status == 0) {
         if (!isHostNotRunningError(res.winHttpError)) {
             return fail(res.winHttpError == ERROR_WINHTTP_TIMEOUT
-                            ? "Timed out waiting for TailRemote host to update Direct Network settings."
-                            : ("Could not communicate with TailRemote host (WinHTTP error " +
+                            ? "Timed out waiting for CokacRemote host to update Direct Network settings."
+                            : ("Could not communicate with CokacRemote host (WinHTTP error " +
                                std::to_string(res.winHttpError) + ")."));
         }
         DirectConfig cfg = loadDirectConfig();
@@ -240,7 +241,7 @@ int runDirect(const std::vector<std::string>& args) {
         if (!saveDirectConfig(cfg, &saveErr)) {
             return fail(saveErr.empty() ? "Could not save Direct Network settings." : saveErr);
         }
-        std::fprintf(stdout, "Direct:   %s (port %d; starts on next `tailremote start`)\n",
+        std::fprintf(stdout, "Direct:   %s (port %d; starts on next `cokacremote start`)\n",
                      cfg.enabled ? "enabled" : "disabled", cfg.port);
         if (cfg.enabled && !cfg.token.empty()) {
             auto ifaces = listDirectInterfaces();
@@ -276,13 +277,13 @@ int runDirect(const std::vector<std::string>& args) {
 
 int runDisplay(const std::vector<std::string>& args) {
     if (args.size() < 3) {
-        return fail("Usage: tailremote display <add|remove> [--width W] [--height H] [--hidpi]");
+        return fail("Usage: cokacremote display <add|remove> [--width W] [--height H] [--hidpi]");
     }
     const auto& action = args[2];
     if (action == "remove") {
         auto res = localApi(L"DELETE", L"/api/displays/virtual", {}, 15000);
         if (res.status == 0) {
-            return fail("TailRemote is not running. Run `tailremote start` first.");
+            return fail("CokacRemote is not running. Run `cokacremote start` first.");
         }
         auto parsed = JsonDoc::parse(res.body);
         if (res.status != 200) {
@@ -317,7 +318,7 @@ int runDisplay(const std::vector<std::string>& args) {
     payloadDoc.root().set("width", width).set("height", height).set("hiDPI", hiDPI);
     auto res = localApi(L"POST", L"/api/displays", payloadDoc.dump(), 15000);
     if (res.status == 0) {
-        return fail("TailRemote is not running. Run `tailremote start` first.");
+        return fail("CokacRemote is not running. Run `cokacremote start` first.");
     }
     auto parsed = JsonDoc::parse(res.body);
     if (res.status != 200 || !parsed.isObject()) {
@@ -340,7 +341,7 @@ int runWake(const std::vector<std::string>& args) {
             if (i + 1 >= args.size()) return fail("Missing IPv4 address after --broadcast.");
             broadcastOverride = args[++i];
         } else if (arg == "--help" || arg == "-h") {
-            std::fputs("Usage: tailremote wake <peer|mac> [--broadcast <ip>]\n", stdout);
+            std::fputs("Usage: cokacremote wake <peer|mac> [--broadcast <ip>]\n", stdout);
             std::fflush(stdout);
             return 0;
         } else if (!arg.empty() && arg[0] == '-') {
@@ -352,7 +353,7 @@ int runWake(const std::vector<std::string>& args) {
         }
     }
     if (target.empty()) {
-        return fail("Usage: tailremote wake <peer|mac> [--broadcast <ip>]");
+        return fail("Usage: cokacremote wake <peer|mac> [--broadcast <ip>]");
     }
     if (!broadcastOverride.empty() && !wol::isValidBroadcastIPv4(broadcastOverride)) {
         return fail("Invalid broadcast IPv4 address: " + broadcastOverride);
@@ -372,7 +373,7 @@ int runWake(const std::vector<std::string>& args) {
             return 0;
         }
         return fail("No cached MAC address found for '" + target +
-                    "'. Run `tailremote status` while the peer is online first, or pass a MAC address (XX:XX:XX:XX:XX:XX).");
+                    "'. Run `cokacremote status` while the peer is online first, or pass a MAC address (XX:XX:XX:XX:XX:XX).");
     }
 
     std::vector<TailnetPeer> onlinePeers;
@@ -434,7 +435,7 @@ bool isCliCommand(const std::vector<std::string>& args) {
     if (args.size() < 2) return false;
     const auto& cmd = args[1];
     return cmd == "start" || cmd == "stop" || cmd == "url" || cmd == "status" ||
-           cmd == "update" || cmd == "direct" || cmd == "display" || cmd == "wake" ||
+           cmd == "update" || cmd == "password" || cmd == "direct" || cmd == "display" || cmd == "wake" ||
            cmd == "help" || cmd == "--help" || cmd == "-h";
 }
 
@@ -455,6 +456,14 @@ int runCli(const std::vector<std::string>& args, bool attachConsole) {
     if (cmd == "url") return runUrl();
     if (cmd == "status") return cli::runStatus();
     if (cmd == "update") return runUpdate();
+    if (cmd == "password") {
+        char record[TR_AUTH_RECORD_CAP]{};
+        if (args.size() != 2 || !tr_password_prompt(record)) return 1;
+        if (localApi(L"POST", L"/api/password", record).status != 200)
+            return fail("Cannot set password. Check that the local host is running.");
+        std::puts("Password saved. Existing remote sessions closed.");
+        return 0;
+    }
     if (cmd == "direct") return runDirect(args);
     if (cmd == "display") return runDisplay(args);
     if (cmd == "wake") return runWake(args);

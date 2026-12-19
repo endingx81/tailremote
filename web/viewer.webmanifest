@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "TailRemote",
-  "short_name": "TailRemote",
+  "name": "CokacRemote",
+  "short_name": "CokacRemote",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

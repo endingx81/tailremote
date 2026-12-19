@@ -84,10 +84,12 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
                            &f_pill, pill_fg);
 
     /* Centered Segmented Tab Control: Tailscale | LAN / VPN */
-    tr_panel_fill_stroke_rounded_rect(g, cr, l->seg_track.x, l->seg_track.y,
-                                      l->seg_track.w, l->seg_track.h, 8.0,
-                                      pal->seg_track, pal->border, 1.0);
-    for (int t = 0; t < 2; ++t) {
+    if (TR_PANEL_SHOW_SHARE_TABS) {
+        tr_panel_fill_stroke_rounded_rect(g, cr, l->seg_track.x, l->seg_track.y,
+                                          l->seg_track.w, l->seg_track.h, 8.0,
+                                          pal->seg_track, pal->border, 1.0);
+    }
+    for (int t = 0; TR_PANEL_SHOW_SHARE_TABS && t < 2; ++t) {
         bool is_ts = (t == 0);
         bool selected = (is_ts ? (st->share_tab == TR_TAB_TAILSCALE)
                                : (st->share_tab == TR_TAB_DIRECT));
@@ -302,7 +304,7 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
         tr_text_style_t f_empty = f_hint;
         f_empty.align = TR_PANGO_ALIGN_CENTER;
         tr_panel_draw_text_box(g, cr,
-                               st->peers_scanning ? "Scanning devices..." : "No TailRemote devices found",
+                               st->peers_scanning ? "Scanning devices..." : "No CokacRemote devices found",
                                l->peers_card.x + 16.0, l->peers_card.y + l->peers_card.h * 0.5 - 12.0,
                                l->peers_card.w - 32.0, 24.0, &f_empty, pal->fg_muted);
     } else {
@@ -463,13 +465,32 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
                                login_tw + 2.0, l->footer.h,
                                &f_footer, login_hot ? pal->fg : pal->fg_secondary);
 
+        /* Remote password link. Warning colour until a password exists, because
+           remote access is refused without one. Opens a terminal prompt. */
+        const char *pw_label = st->password_set ? "Password" : "Set Password";
+        bool pw_hot = (hovered.kind == TR_HIT_FOOTER_PASSWORD);
+        bool pw_prs = (pressed.kind == TR_HIT_FOOTER_PASSWORD);
+        double pw_tw = 0.0, pw_th = 0.0;
+        tr_panel_measure_text(g, cr, pw_label, &f_footer, 160.0, &pw_tw, &pw_th);
+        l->footer_password.w = pw_tw + 16.0;
+        l->footer_password.x = floor(l->launch_login_box.x - 14.0 - l->footer_password.w);
+        if (pw_hot || pw_prs) {
+            tr_panel_fill_stroke_rounded_rect(g, cr, l->footer_password.x, l->footer_password.y,
+                                              l->footer_password.w, l->footer_password.h, 6.0,
+                                              pw_prs ? pal->press : pal->hover,
+                                              tr_panel_rgba_make(0, 0, 0, 0), 0.0);
+        }
+        tr_panel_draw_text_box(g, cr, pw_label, l->footer_password.x + 8.0, l->footer.y,
+                               pw_tw + 2.0, l->footer.h, &f_footer,
+                               !st->password_set ? pal->warning : pw_hot ? pal->fg : pal->fg_secondary);
+
         if (st->update_available && st->update_latest[0]) {
             bool upd_hot = (hovered.kind == TR_HIT_FOOTER_UPDATE);
             bool upd_prs = (pressed.kind == TR_HIT_FOOTER_UPDATE);
             char ulabel[80];
             snprintf(ulabel, sizeof(ulabel), "Update · v%s", st->update_latest);
             double utw = 0.0, uth = 0.0;
-            double max_uw = l->launch_login_box.x - (double)TR_OUTER_MARGIN - 12.0;
+            double max_uw = l->footer_password.x - (double)TR_OUTER_MARGIN - 12.0;
             if (max_uw < 80.0) max_uw = 80.0;
             tr_panel_measure_text(g, cr, ulabel, &f_pill, max_uw - 28.0, &utw, &uth);
             double up_w = utw + 28.0;
@@ -499,7 +520,7 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
                                                   tr_panel_rgba_make(0, 0, 0, 0), 0.0);
             }
             char ver_str[72];
-            snprintf(ver_str, sizeof(ver_str), "v%s", st->version[0] ? st->version : TAILREMOTE_VERSION);
+            snprintf(ver_str, sizeof(ver_str), "v%s", st->version[0] ? st->version : COKACREMOTE_VERSION);
             tr_panel_draw_text_box(g, cr, ver_str, (double)TR_OUTER_MARGIN, l->footer_version.y,
                                    l->footer_version.w, l->footer_version.h,
                                    &f_ver, ver_hot ? pal->fg_secondary : pal->fg_muted);

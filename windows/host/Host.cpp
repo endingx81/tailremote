@@ -63,7 +63,10 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         }
     } localKeyCleanup{persistLocalKey, state.localKey, localKeyOverride};
     state.web = std::move(web);
+    state.auth.reset(tr_auth_create(test ? "" : settings::read()["remotePassword"].str().c_str()));
+    if (!state.auth) return false;
     state.directCfg = test ? DirectConfig{} : loadDirectConfig();
+    state.directCfg.enabled = false; // Plain HTTP cannot carry the remote password.
     if (!test && state.directCfg.enabled && state.directCfg.token.empty()) {
         state.directCfg.token = generateDirectToken();
         if (!state.directCfg.token.empty()) saveDirectConfig(state.directCfg);
@@ -399,6 +402,21 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         outDoc.root().set("ok", true);
         reply(res, outDoc);
     });
+    server.Post("/api/password", [&](const Req& r, Res& res){
+        if (!state.local(r) || test) return replyError(res, "Local settings required", 403);
+        if (!tr_password_record_valid(r.body.c_str()) || r.body.find('\0') != std::string::npos)
+            return replyError(res, "Invalid verifier", 400);
+        std::vector<std::shared_ptr<Session>> closed;
+        {
+            std::lock_guard lock(mutex);
+            if (!settings::update([&](MutJsonVal root){ root.set("remotePassword", r.body); }))
+                return replyError(res, "Could not save password", 500);
+            tr_auth_replace(state.auth.get(), r.body.c_str());
+            for (auto& [id, active] : sessions) closed.push_back(std::move(active.session));
+            sessions.clear();
+        }
+        replyEmpty(res);
+    });
     server.Post("/api/direct", [&](const Req& r, Res& res){
         if (!state.local(r) || (test && !options)) return replyError(res, "Local access required.", 403);
         auto bodyDoc = parseBody(r.body);
@@ -416,6 +434,8 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             DirectConfig next = prev;
             if (body["enabled"].isBool())
                 next.enabled = body.boolean("enabled");
+            if (next.enabled && !test)
+                return replyError(res, "Password authentication requires Tailscale HTTPS.", 403);
             if (auto pv = body["port"]; !pv.isNull()) {
                 if (!pv.isInt())
                     return replyError(res, "Direct port must be between 1024 and 65535 (excluding 7443 and 17581).", 400);
@@ -455,7 +475,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     if (state.port == 0) state.port = server.bind_to_any_port("127.0.0.1");
     else if (!server.bind_to_port("127.0.0.1", state.port)) state.port = -1;
     if (state.port <= 0) {
-        if (errOut) *errOut = "TailRemote port is already in use";
+        if (errOut) *errOut = "CokacRemote port is already in use";
         return false;
     }
     state.localHost = "127.0.0.1:" + std::to_string(state.port);
@@ -482,7 +502,8 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                         recordSessionDiagLocked(state, active.session->diagnostics());
                     }
                     for (auto it = sessions.begin(); it != sessions.end(); ) {
-                        if (it->second.session->expired()) {
+                        if ((it->second.authId && !tr_auth_live(state.auth.get(), it->second.authId)) ||
+                            it->second.session->expired()) {
                             expired.push_back(std::move(it->second.session));
                             it = sessions.erase(it);
                         } else {

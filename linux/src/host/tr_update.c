@@ -298,7 +298,7 @@ bool tr_update_format_command(const char *latest_version, const char *pkg_url,
     }
 
     int n = snprintf(out, cap,
-                     "sudo pacman -U '%s' && systemctl --user restart tailremote-host.service",
+                     "sudo pacman -U '%s' && systemctl --user restart cokacremote-host.service",
                      url_buf);
     return n > 0 && (size_t)n < cap;
 }
@@ -346,9 +346,15 @@ bool tr_update_launch_terminal(const char *latest_version, const char *pkg_url) 
     if (!tr_update_format_command(latest_version, pkg_url, cmd, sizeof(cmd))) {
         return false;
     }
-    char script[640];
+    return tr_update_launch_terminal_command(cmd, false);
+}
+
+bool tr_update_launch_terminal_command(const char *cmd, bool always_hold) {
+    if (!cmd || !cmd[0]) return false;
+    char script[1024];
     int sn = snprintf(script, sizeof(script),
-                      "%s || { echo ''; read -rp 'Press Enter to close...'; }",
+                      always_hold ? "%s; echo ''; read -rp 'Press Enter to close...'"
+                                  : "%s || { echo ''; read -rp 'Press Enter to close...'; }",
                       cmd);
     if (sn <= 0 || (size_t)sn >= sizeof(script)) return false;
 
@@ -382,14 +388,14 @@ bool tr_update_fetch(const char *current_version, const atomic_bool *stop_flag,
     if (!out || !current_version || !current_version[0]) return false;
     if (stop_flag && atomic_load(stop_flag)) return false;
 
-    const char *url = getenv("TAILREMOTE_UPDATE_URL");
+    const char *url = getenv("COKACREMOTE_UPDATE_URL");
     if (!url || !url[0]) {
         url = TR_UPDATE_DEFAULT_URL;
     }
     if (!tr_update_is_safe_url(url)) return false;
 
     char ua[96];
-    snprintf(ua, sizeof(ua), "TailRemote-Updater/%s", current_version);
+    snprintf(ua, sizeof(ua), "CokacRemote-Updater/%s", current_version);
 
     const char *argv[] = {
         "curl",

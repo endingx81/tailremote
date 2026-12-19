@@ -318,6 +318,16 @@ body.view-mode {
 .connectionActions:not(:has(> :not([hidden]))) {
   display: none;
 }
+.sourceLink {
+  font-size: 11.5px;
+  color: rgba(244, 244, 245, 0.45);
+  text-decoration: none;
+}
+.sourceLink:hover,
+.sourceLink:focus-visible {
+  color: rgba(244, 244, 245, 0.8);
+  text-decoration: underline;
+}
 #connection :is(#reconnect, #switchDirection) {
   background: #2563eb;
   border-color: #3b82f6;

@@ -201,6 +201,9 @@ typedef struct {
     double h;
 } tr_rect_t;
 
+/* The Tailscale / LAN-VPN tab bar. Hidden while Direct Network is disabled. */
+#define TR_PANEL_SHOW_SHARE_TABS 0
+
 typedef enum {
     TR_HIT_NONE = 0,
     TR_HIT_HEADER_DRAG,
@@ -219,6 +222,7 @@ typedef enum {
     TR_HIT_FOOTER_VERSION,
     TR_HIT_FOOTER_UPDATE,
     TR_HIT_LAUNCH_LOGIN,
+    TR_HIT_FOOTER_PASSWORD,
     TR_HIT_PEER_ACTION, /* peer_index >= 0 */
     TR_HIT_PEER_NAME,   /* peer_index >= 0 */
     TR_HIT_PEER_ROW,    /* peer_index >= 0 */
@@ -257,6 +261,7 @@ typedef struct {
     tr_rect_t footer;
     tr_rect_t footer_version;
     tr_rect_t launch_login_hit;
+    tr_rect_t footer_password;
     tr_rect_t launch_login_box;
 } tr_layout_t;
 

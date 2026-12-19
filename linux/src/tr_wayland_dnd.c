@@ -78,7 +78,7 @@ static bool query_hypr_monitor(const char *display_id, hypr_mon_geom_t *out) {
 static struct wl_buffer *create_transparent_shm_buffer(struct wl_shm *shm, int w, int h) {
     int stride = w * 4;
     int size = stride * h;
-    int fd = memfd_create("tailremote-dnd", MFD_CLOEXEC);
+    int fd = memfd_create("cokacremote-dnd", MFD_CLOEXEC);
     if (fd < 0) return NULL;
     if (ftruncate(fd, size) != 0) {
         close(fd);
@@ -301,7 +301,7 @@ tr_wl_dnd_result_t tr_wayland_dnd_drop(double norm_x, double norm_y,
 
     ctx->layer_surface = zwlr_layer_shell_v1_get_layer_surface(
         ctx->layer_shell, ctx->surface, target_output,
-        ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "tailremote-dnd");
+        ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "cokacremote-dnd");
     if (!ctx->layer_surface) {
         goto done;
     }

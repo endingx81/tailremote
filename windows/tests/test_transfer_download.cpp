@@ -41,7 +41,7 @@ bool writeAllFile(const std::wstring& path, const std::string& content) {
 void testOpenDownloadValidAndResponseStream() {
     std::wstring dir = makeTempDir(L"valid");
     std::wstring filePath = tv::fs::join(dir, L"文件 café.png");
-    const std::string payload = "tailremote-download-payload-0123456789";
+    const std::string payload = "cokacremote-download-payload-0123456789";
     CHECK(writeAllFile(filePath, payload));
 
     tv::Transfer transfer(dir);

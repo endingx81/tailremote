@@ -1,6 +1,6 @@
 import AppKit
 import XCTest
-@testable import TailRemote
+@testable import CokacRemote
 
 final class StatusBadgeAppearanceTests: XCTestCase {
     private struct RGBA {

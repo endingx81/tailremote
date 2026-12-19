@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import TailRemote
+@testable import CokacRemote
 
 final class ViewerBrowserTests: XCTestCase {
     private let testURL = URL(string: "https://peer.tailnet.ts.net:7443")!

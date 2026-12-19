@@ -321,7 +321,7 @@ static void test_cidr_and_relay_and_cache(void) {
     /* Persistent WoL cache + query resolution + 0600 permissions */
     char cache_tmp[128];
     snprintf(cache_tmp, sizeof(cache_tmp), "/tmp/tr_test_wol_cache_%ld.json", (long)getpid());
-    setenv("TAILREMOTE_WOL_CACHE_PATH", cache_tmp, 1);
+    setenv("COKACREMOTE_WOL_CACHE_PATH", cache_tmp, 1);
 
     tr_wol_cached_peer_t item;
     memset(&item, 0, sizeof(item));
@@ -372,7 +372,7 @@ static void test_cidr_and_relay_and_cache(void) {
     char cache_lock[160];
     snprintf(cache_lock, sizeof(cache_lock), "%s.lock", cache_tmp);
     unlink(cache_lock);
-    unsetenv("TAILREMOTE_WOL_CACHE_PATH");
+    unsetenv("COKACREMOTE_WOL_CACHE_PATH");
 }
 
 static void check_port_json(const char *json_num, uint16_t host_port, bool expect_ok, uint16_t expect_port) {
@@ -394,7 +394,7 @@ static void test_settings_persistence(void) {
     snprintf(settings_dir, sizeof(settings_dir), "/tmp/tr_test_settings_%ld", (long)getpid());
     snprintf(settings_tmp, sizeof(settings_tmp), "%s/settings.json", settings_dir);
     snprintf(settings_lock, sizeof(settings_lock), "%s.lock", settings_tmp);
-    setenv("TAILREMOTE_SETTINGS_PATH", settings_tmp, 1);
+    setenv("COKACREMOTE_SETTINGS_PATH", settings_tmp, 1);
 
     CHECK(tr_settings_is_valid_direct_port(7444, 7442));
     CHECK(tr_settings_is_valid_direct_port(8444, 7442));
@@ -464,7 +464,7 @@ static void test_settings_persistence(void) {
     unlink(settings_tmp);
     unlink(settings_lock);
     rmdir(settings_dir);
-    unsetenv("TAILREMOTE_SETTINGS_PATH");
+    unsetenv("COKACREMOTE_SETTINGS_PATH");
 }
 
 int main(void) {

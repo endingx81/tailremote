@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TailRemoteLinux LANGUAGES C)
+project(CokacRemoteLinux LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -152,22 +152,24 @@ set(TR_LINUX_SOURCES
   ${TR_WL_GENERATED_HDRS}
 )
 
-add_executable(tailremote ${TR_LINUX_SOURCES})
-target_include_directories(tailremote PRIVATE
+add_executable(cokacremote ${TR_LINUX_SOURCES})
+add_subdirectory(../shared/auth password_auth)
+target_link_libraries(cokacremote PRIVATE password_auth)
+target_include_directories(cokacremote PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${TR_SHARED_DIR}"
   "${CMAKE_CURRENT_BINARY_DIR}"
 )
-if(NOT DEFINED TAILREMOTE_VERSION)
-  set(TAILREMOTE_VERSION "2.0.0")
+if(NOT DEFINED COKACREMOTE_VERSION)
+  set(COKACREMOTE_VERSION "2.0.0")
 endif()
-target_compile_definitions(tailremote PRIVATE
-  TAILREMOTE_VERSION="${TAILREMOTE_VERSION}"
-  TAILREMOTE_HAS_VAAPI=1
+target_compile_definitions(cokacremote PRIVATE
+  COKACREMOTE_VERSION="${COKACREMOTE_VERSION}"
+  COKACREMOTE_HAS_VAAPI=1
   _GNU_SOURCE
 )
-target_compile_options(tailremote PRIVATE
+target_compile_options(cokacremote PRIVATE
   -Wall -Wextra -Werror
   $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
   $<$<CONFIG:Release>:-Os -ffunction-sections -fdata-sections -fvisibility=hidden -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer -fno-ident -fmerge-all-constants>
@@ -175,11 +177,11 @@ target_compile_options(tailremote PRIVATE
 )
 set_source_files_properties(${TR_WL_GENERATED_SRCS} PROPERTIES COMPILE_OPTIONS "-Wno-unused-parameter")
 
-target_link_options(tailremote PRIVATE
+target_link_options(cokacremote PRIVATE
   $<$<CONFIG:Release>:-Wl,--gc-sections -Wl,--as-needed -Wl,--build-id=none>
   $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
 )
-target_link_libraries(tailremote PRIVATE
+target_link_libraries(cokacremote PRIVATE
   tailrtc
   tailopus
   tailhttp
@@ -189,12 +191,16 @@ target_link_libraries(tailremote PRIVATE
   m
 )
 if(PIPEWIRE_FOUND)
-  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
-  target_link_libraries(tailremote PRIVATE PkgConfig::PIPEWIRE)
+  target_compile_definitions(cokacremote PRIVATE COKACREMOTE_HAS_PIPEWIRE=1)
+  target_link_libraries(cokacremote PRIVATE PkgConfig::PIPEWIRE)
 endif()
 
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(test_password_auth ../tests/password_auth.c)
+  target_link_libraries(test_password_auth PRIVATE password_auth)
+  add_test(NAME test_password_auth COMMAND test_password_auth)
+
   add_executable(test_transfer_pacer tests/test_transfer_pacer.c)
   add_test(NAME test_transfer_pacer COMMAND test_transfer_pacer)
 

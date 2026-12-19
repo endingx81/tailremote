@@ -9,7 +9,7 @@ std::vector<int> visibleInteractiveIds() {
     std::vector<int> ids{TabTailscale, TabDirect, WinMinBtn, WinCloseBtn, Copy, TsOpenConsole,
                          TsCopyAiBtn, DirPortPill, DirToggle, DirCopyAiBtn, DirAddrCombo, DirCopyBtn, DirResetBtn};
     for (int id = FirstPeer; id < int(controls.size()); ++id) ids.push_back(id);
-    ids.insert(ids.end(), {FooterVersion, RemoteUnlock, Login});
+    ids.insert(ids.end(), {FooterVersion, FooterPassword, RemoteUnlock, Login});
     std::erase_if(ids, [](int id) { return id < 0 || id >= int(controls.size()) || !controls[id].visible; });
     return ids;
 }
@@ -41,6 +41,7 @@ std::wstring automationIdFor(int id) {
     case DirPortPill:   return L"DirPortPill";
     case DirAddrCombo:  return L"DirAddrCombo";
     case FooterVersion: return L"FooterVersion";
+    case FooterPassword: return L"FooterPassword";
     case RemoteUnlock:  return L"RemoteUnlock";
     case Login:         return L"Login";
     case WinMinBtn:     return L"WinMinBtn";
@@ -163,7 +164,7 @@ public:
             setBstrVariant(pRetVal, T(tv::i18n::Key::AppTitle));
             break;
         case UIA_AutomationIdPropertyId:
-            setBstrVariant(pRetVal, L"TailRemotePanel");
+            setBstrVariant(pRetVal, L"CokacRemotePanel");
             break;
         case UIA_IsKeyboardFocusablePropertyId:
             pRetVal->vt = VT_BOOL;

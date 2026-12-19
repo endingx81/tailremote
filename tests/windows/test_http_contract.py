@@ -16,7 +16,7 @@ import time
 import unittest
 from urllib.parse import quote
 
-EXE = Path(os.environ['LOCALAPPDATA']) / 'TailRemoteBuild-tailrtc/build-x64/Release/tailremote-http-test.exe'
+EXE = Path(os.environ['LOCALAPPDATA']) / 'CokacRemoteBuild-tailrtc/build-x64/Release/cokacremote-http-test.exe'
 if '--host' in sys.argv:
     i = sys.argv.index('--host')
     EXE = Path(sys.argv[i + 1]); del sys.argv[i:i + 2]
@@ -73,7 +73,7 @@ def unused_port():
 
 class HTTPContract(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix='tailremote-http-')
+        self.tmp = tempfile.TemporaryDirectory(prefix='cokacremote-http-')
         self.root = Path(self.tmp.name); self.web = self.root / 'Web'; self.web.mkdir()
         self.files = self.root / 'files'; self.files.mkdir()
         self.index = b'<!doctype html><title>HTTP contract fixture</title>'
@@ -121,7 +121,7 @@ class HTTPContract(unittest.TestCase):
         p = port or self.port
         h = {'Host': f'127.0.0.1:{p}'}
         if include_local_key and p == self.port:
-            h['X-TailRemote-Local'] = self.local_key
+            h['X-CokacRemote-Local'] = self.local_key
         h.update(headers or {})
         lower = {k.lower() for k in h}
         if 'content-length' not in lower and 'transfer-encoding' not in lower: h['Content-Length'] = str(len(body))
@@ -413,7 +413,7 @@ class HTTPContract(unittest.TestCase):
     def test_twenty_concurrent_mixed_requests(self):
         def run(i):
             if i%3==0: self.assertEqual(self.request('/style.css')[2],b'fixture:style.css')
-            elif i%3==1: self.assertEqual(json.loads(self.request('/api/device')[2])['service'],'tailremote')
+            elif i%3==1: self.assertEqual(json.loads(self.request('/api/device')[2])['service'],'cokacremote')
             else:
                 b=payload(128*1024+i); self.upload(f'concurrent-{i}.bin',b); self.assertEqual((self.files/f'concurrent-{i}.bin').read_bytes(),b)
         with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool: list(pool.map(run,range(20)))
@@ -428,7 +428,7 @@ class HTTPContract(unittest.TestCase):
         ]:
             body = b'{}' if method == 'POST' else b''
             self.assertEqual(self.request(path, method, extra, body, include_local_key=False)[0], 403)
-            self.assertEqual(self.request(path, method, dict(extra, **{'X-TailRemote-Local': wrong}), body, include_local_key=False)[0], 403)
+            self.assertEqual(self.request(path, method, dict(extra, **{'X-CokacRemote-Local': wrong}), body, include_local_key=False)[0], 403)
         self.assertEqual(self.request('/api/status')[0], 200)
         self.assertEqual(self.request('/api/direct', 'POST', {}, b'{}')[0], 403)
         self.assertEqual(self.post('/api/direct', b'{}')[0], 200)

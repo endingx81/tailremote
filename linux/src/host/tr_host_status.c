@@ -50,6 +50,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_str(&jb, "deviceType", host->device_type ? host->device_type : "desktop");
     tr_jb_kv_str(&jb, "language", "en");
     tr_jb_kv_str(&jb, "url", host->url);
+    tr_jb_kv_bool(&jb, "passwordSet", tr_auth_has_password(host->auth));
     tr_jb_kv_bool(&jb, "screenRecording", disp_count > 0);
     tr_jb_kv_bool(&jb, "accessibility", true);
 
@@ -114,7 +115,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     }
 
     tr_jb_kv_obj_begin(&jb, "update");
-    tr_jb_kv_str(&jb, "current", TAILREMOTE_VERSION);
+    tr_jb_kv_str(&jb, "current", COKACREMOTE_VERSION);
     if (host->update.available && host->update.latest[0]) {
         tr_jb_kv_str(&jb, "latest", host->update.latest);
         tr_jb_kv_str(&jb, "state", "available");
@@ -365,7 +366,7 @@ void tr_host_handle_device(tr_host_t *host, tailhttp_conn_t *conn,
     tr_jb_t jb;
     tr_jb_init(&jb, 256);
     tr_jb_obj_begin(&jb);
-    tr_jb_kv_str(&jb, "service", "tailremote");
+    tr_jb_kv_str(&jb, "service", "cokacremote");
     tr_jb_kv_str(&jb, "name", hostname);
     tr_jb_kv_str(&jb, "deviceType", host->device_type ? host->device_type : "desktop");
     tr_jb_kv_str(&jb, "language", "en");

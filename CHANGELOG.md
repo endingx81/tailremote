@@ -1,7 +1,20 @@
 # Changelog
 
-All notable changes to TailRemote are documented in this file.
+All notable changes are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
+
+## CokacRemote (fork of TailRemote v2.3.1, modified from 2026-12-19)
+
+Everything below this section is the upstream TailRemote changelog, kept for history.
+
+### Changes in this fork
+- **Remote password required on all hosts**: macOS, Windows, and Linux hosts refuse remote screen, input, clipboard, and file access until the viewer enters a host password. Set it from the footer of the hub window on each host, or with `cokacremote password`. Verifiers are stored as Argon2id; sessions are bound to the caller's tailnet address, expire when idle, and are revoked on logout or password change. See [SECURITY.md](SECURITY.md).
+- **Direct Network (LAN / VPN) mode disabled**: plain HTTP cannot carry the password safely, so the hub no longer shows the LAN / VPN tab and `direct on` / Linux `--direct` are refused.
+- **No auto-update**: the hosts no longer contact an update server.
+- **Locale packs served by the host** instead of a CDN.
+- **Linux**: remote state-changing API requests must carry an `Origin` header, matching macOS and Windows.
+- **Only macOS is verified.** The Windows and Linux hosts carry these changes but have not been checked by the maintainer; see the README.
+- **Renamed to CokacRemote** (command `cokacremote`, identifier `com.cokacdir.cokacremote`), with links pointing at this repository and a source-code link on the connection screen. Settings from a TailRemote install are not carried over.
 
 ## v2.3.1 (2026-12-19)
 

@@ -180,7 +180,7 @@ void tr_panel_draw_text_box(const tr_gfx_t *g, cairo_t *cr, const char *text,
 }
 
 /* ============================================================================
- * Signature TailRemote Vector Icons & QR Code Renderer
+ * Signature CokacRemote Vector Icons & QR Code Renderer
  * ============================================================================ */
 
 void tr_panel_draw_icon_close(const tr_gfx_t *g, cairo_t *cr,
@@ -404,7 +404,7 @@ void tr_panel_draw_toggle_switch(const tr_gfx_t *g, cairo_t *cr,
     g->fill(cr);
 }
 
-/* One-corner rounded rect path for TailRemote's architectural QR finder patterns */
+/* One-corner rounded rect path for CokacRemote's architectural QR finder patterns */
 static void path_one_corner_rect(const tr_gfx_t *g, cairo_t *cr,
                                  double x, double y, double w, double h,
                                  int corner, double radius) {

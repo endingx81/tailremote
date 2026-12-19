@@ -1,3 +1,4 @@
+import { sessionHeaders } from './api.js';
 import { t } from './i18n.js';
 import { installClipboard } from './transfer-clipboard.js';
 import { createTransferQueue } from './transfer-queue.js';
@@ -381,6 +382,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     if (displayId) params.set('display', displayId);
     try {
       const res = await fetch('/api/drop-target?' + params.toString(), {
+        headers: sessionHeaders(), redirect: 'error',
         cache: 'no-store',
         signal: controller.signal,
       });
@@ -525,6 +527,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     if (displayId) params.set('display', displayId);
     try {
       const res = await fetch('/api/drop-target?' + params.toString(), {
+        headers: sessionHeaders(), redirect: 'error',
         cache: 'no-store',
         signal: controller.signal,
       });

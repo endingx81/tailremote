@@ -37,7 +37,7 @@ static void test_local_key_persistence_and_guards(void) {
     snprintf(cfg_dir, sizeof(cfg_dir), "%s/cfg", dir);
     char settings_path[PATH_MAX];
     snprintf(settings_path, sizeof(settings_path), "%s/settings.json", cfg_dir);
-    assert(setenv("TAILREMOTE_SETTINGS_PATH", settings_path, 1) == 0);
+    assert(setenv("COKACREMOTE_SETTINGS_PATH", settings_path, 1) == 0);
 
     char key_path[PATH_MAX];
     assert(tr_settings_local_key_path(key_path, sizeof(key_path)));
@@ -106,7 +106,7 @@ static void test_local_key_persistence_and_guards(void) {
     (void)unlink(outside);
     (void)rmdir(cfg_dir);
     (void)rmdir(dir);
-    unsetenv("TAILREMOTE_SETTINGS_PATH");
+    unsetenv("COKACREMOTE_SETTINGS_PATH");
 }
 
 int main(void) {

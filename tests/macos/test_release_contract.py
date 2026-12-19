@@ -10,7 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 RELEASE_SH = REPO_ROOT / "macos" / "release.sh"
 RELEASE_YML = REPO_ROOT / ".github" / "workflows" / "release.yml"
 TEAM_ID = "ABCDE12345"
-DEV_ID = f"Developer ID Application: TailRemote Test ({TEAM_ID})"
+DEV_ID = f"Developer ID Application: CokacRemote Test ({TEAM_ID})"
 
 
 def _write_exe(path: Path, content: str) -> None:
@@ -46,7 +46,7 @@ def _extract_step_run(yml: str, step_name: str) -> str:
 
 class MacOSReleaseContractTest(unittest.TestCase):
     def _run_release(self, env_overrides: dict[str, str | None], stub_env: dict[str, str] | None = None):
-        with tempfile.TemporaryDirectory(prefix="tailremote-release-test-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="cokacremote-release-test-") as tmp:
             root = Path(tmp)
             macos_dir = root / "macos"
             pkg_dir = macos_dir / "Packaging"
@@ -73,9 +73,9 @@ class MacOSReleaseContractTest(unittest.TestCase):
                 #!/bin/bash
                 set -euo pipefail
                 echo "build.sh SIGN_IDENTITY=${{SIGN_IDENTITY:-}} HARDENED_RUNTIME=${{HARDENED_RUNTIME:-}}" >> "{log_file}"
-                app="$PWD/.build/TailRemote.app"
+                app="$PWD/.build/CokacRemote.app"
                 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Web"
-                printf 'binary' > "$app/Contents/MacOS/TailRemote"
+                printf 'binary' > "$app/Contents/MacOS/CokacRemote"
                 printf '<html></html>' > "$app/Contents/Resources/Web/index.html"
                 """,
             )
@@ -180,7 +180,7 @@ class MacOSReleaseContractTest(unittest.TestCase):
             env = {
                 "PATH": f"{stub_bin}:/usr/bin:/bin:/usr/sbin:/sbin",
                 "ARCH": "arm64",
-                "NOTARY_PROFILE": "tailremote-ci",
+                "NOTARY_PROFILE": "cokacremote-ci",
                 "APPLE_TEAM_ID": TEAM_ID,
                 "STUB_IDENTITIES": f'  1) 0123456789ABCDEF "{DEV_ID}"\n     1 valid identities found',
                 "STUB_CODESIGN_META": default_meta,

@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 #define TR_DIRECT_DEFAULT_PORT 7444
-#define TR_LOCAL_KEY_HEADER "X-TailRemote-Local"
+#define TR_LOCAL_KEY_HEADER "X-CokacRemote-Local"
 #define TR_LOCAL_KEY_BYTES 32
 #define TR_LOCAL_KEY_HEX_LEN (TR_LOCAL_KEY_BYTES * 2)
 

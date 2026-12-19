@@ -1,7 +1,7 @@
 import Foundation
 import IOKit.pwr_mgt
 import XCTest
-@testable import TailRemote
+@testable import CokacRemote
 
 @MainActor
 final class PlatformPowerTests: XCTestCase {

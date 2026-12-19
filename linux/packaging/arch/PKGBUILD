@@ -1,9 +1,9 @@
-pkgname=tailremote
+pkgname=cokacremote
 pkgver=2.0.0
 pkgrel=1
 pkgdesc="Pure-C11 remote desktop host for Hyprland, Omarchy & Wayland over Tailscale"
 arch=('x86_64' 'aarch64')
-url="https://github.com/LewisOrton/tailremote"
+url="https://github.com/kstost/cokactail"
 license=('AGPL-3.0-only')
 depends=('wayland' 'libpipewire' 'wl-clipboard' 'curl' 'openssl')
 makedepends=('cmake' 'ninja' 'gcc' 'pkgconf' 'wayland-protocols' 'python' 'nodejs')
@@ -13,11 +13,11 @@ optdepends=(
     'waybar: Omarchy status bar module'
     'tailscale: Tailnet HTTPS access'
 )
-install=tailremote.install
+install=cokacremote.install
 options=('!debug')
 
 build() {
-    local root="${TAILREMOTE_SRC_DIR:-${startdir}/../../..}"
+    local root="${COKACREMOTE_SRC_DIR:-${startdir}/../../..}"
     CFLAGS="${CFLAGS//-fexceptions/}"
     CFLAGS="${CFLAGS//-fno-omit-frame-pointer/}"
     CXXFLAGS="${CXXFLAGS//-fexceptions/}"
@@ -25,7 +25,7 @@ build() {
     export CFLAGS CXXFLAGS
     cmake -S "${root}/linux" -B "${srcdir}/build" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
-        -DTAILREMOTE_VERSION="${pkgver}"
+        -DCOKACREMOTE_VERSION="${pkgver}"
     cmake --build "${srcdir}/build"
 }
 
@@ -34,26 +34,28 @@ check() {
 }
 
 package() {
-    local root="${TAILREMOTE_SRC_DIR:-${startdir}/../../..}"
-    install -Dm755 "${srcdir}/build/tailremote" "${pkgdir}/usr/bin/tailremote"
+    local root="${COKACREMOTE_SRC_DIR:-${startdir}/../../..}"
+    install -Dm755 "${srcdir}/build/cokacremote" "${pkgdir}/usr/bin/cokacremote"
     strip --strip-all -R .comment -R .note.gnu.gold-version -R .note.ABI-tag \
-        "${pkgdir}/usr/bin/tailremote"
-    install -Dm644 "${root}/linux/packaging/tailremote-host.service" \
-        "${pkgdir}/usr/lib/systemd/user/tailremote-host.service"
-    install -Dm755 "${root}/linux/packaging/waybar-tailremote.sh" \
-        "${pkgdir}/usr/share/tailremote/waybar-tailremote.sh"
-    install -Dm644 "${root}/linux/packaging/tailremote.desktop" \
-        "${pkgdir}/usr/share/applications/tailremote.desktop"
-    install -dm755 "${pkgdir}/usr/share/tailremote/web"
-    cp -a "${root}/web/." "${pkgdir}/usr/share/tailremote/web/"
-    python3 "${root}/scripts/minify-web.py" "${pkgdir}/usr/share/tailremote/web"
+        "${pkgdir}/usr/bin/cokacremote"
+    install -Dm644 "${root}/linux/packaging/cokacremote-host.service" \
+        "${pkgdir}/usr/lib/systemd/user/cokacremote-host.service"
+    install -Dm755 "${root}/linux/packaging/waybar-cokacremote.sh" \
+        "${pkgdir}/usr/share/cokacremote/waybar-cokacremote.sh"
+    install -Dm644 "${root}/linux/packaging/cokacremote.desktop" \
+        "${pkgdir}/usr/share/applications/cokacremote.desktop"
+    install -dm755 "${pkgdir}/usr/share/cokacremote/web"
+    cp -a "${root}/web/." "${pkgdir}/usr/share/cokacremote/web/"
+    python3 "${root}/scripts/minify-web.py" "${pkgdir}/usr/share/cokacremote/web"
     install -dm755 "${pkgdir}/usr/share/icons/hicolor/scalable/apps"
-    ln -s /usr/share/tailremote/web/icon.svg \
-        "${pkgdir}/usr/share/icons/hicolor/scalable/apps/tailremote.svg"
+    ln -s /usr/share/cokacremote/web/icon.svg \
+        "${pkgdir}/usr/share/icons/hicolor/scalable/apps/cokacremote.svg"
     install -dm755 "${pkgdir}/usr/share/icons/hicolor/180x180/apps"
-    ln -s /usr/share/tailremote/web/icon-180.png \
-        "${pkgdir}/usr/share/icons/hicolor/180x180/apps/tailremote.png"
+    ln -s /usr/share/cokacremote/web/icon-180.png \
+        "${pkgdir}/usr/share/icons/hicolor/180x180/apps/cokacremote.png"
     install -dm755 "${pkgdir}/usr/share/licenses/${pkgname}"
-    ln -sf /usr/share/licenses/spdx/AGPL-3.0-only.txt \
-        "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+    install -Dm644 "${root}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+    install -Dm644 "${root}/NOTICE.md" "${pkgdir}/usr/share/licenses/${pkgname}/NOTICE.md"
+    install -Dm644 "${root}/THIRD_PARTY_LICENSES.md" \
+        "${pkgdir}/usr/share/licenses/${pkgname}/THIRD_PARTY_LICENSES.md"
 }

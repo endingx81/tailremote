@@ -7,7 +7,8 @@
 
 namespace tv::updater {
 
-inline constexpr const wchar_t* kManifestUrl = L"https://updates.tailremote.com/latest.json";
+// This fork publishes no update feed; the value is deliberately not fetchable.
+inline constexpr const wchar_t* kManifestUrl = L"disabled:self-built-no-updates";
 
 struct UpdateInfo {
     std::string version;
@@ -136,7 +137,7 @@ ApplyResult downloadAndApplyUpdate(const UpdateInfo& info,
                                    const std::function<void(ApplyStage)>& onStage = nullptr,
                                    const std::function<void(double)>& onProgress = nullptr);
 
-// Entry point for `TailRemote.exe --apply-update <sourceDir> <targetDir> <relaunchPanel> <panelPid>`.
+// Entry point for `CokacRemote.exe --apply-update <sourceDir> <targetDir> <relaunchPanel> <panelPid>`.
 int runApplyUpdate(const std::vector<std::wstring>& args);
 
 } // namespace tv::updater

@@ -1,5 +1,5 @@
 import XCTest
-@testable import TailRemote
+@testable import CokacRemote
 
 final class PlatformDisplaysTests: XCTestCase {
     @MainActor
@@ -76,7 +76,7 @@ final class PlatformDisplaysTests: XCTestCase {
 
     @MainActor
     private func makeTempDisplays() throws -> (PlatformDisplays, FakeVirtualDisplay, URL, URL) {
-        let dir = FileManager.default.temporaryDirectory.appending(path: "tailremote-displays-test-\(UUID().uuidString)")
+        let dir = FileManager.default.temporaryDirectory.appending(path: "cokacremote-displays-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let settingsURL = dir.appending(path: "settings.json")
         let displays = PlatformDisplays(settingsURL: settingsURL)

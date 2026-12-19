@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import TailRemote
+@testable import CokacRemote
 
 final class HostHTTPServerServeAvailabilityTests: XCTestCase {
     private var root: URL!
@@ -14,7 +14,7 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
 
     override func setUp() async throws {
         root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("TailRemote-serve-avail-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("CokacRemote-serve-avail-\(UUID().uuidString)", isDirectory: true)
         let webRoot = root.appendingPathComponent("Web", isDirectory: true)
         try FileManager.default.createDirectory(at: webRoot, withIntermediateDirectories: true)
         try Data("<!doctype html><title>Serve Test</title>".utf8)
@@ -72,7 +72,7 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
             fields["Host"] = "127.0.0.1:\(port)"
         }
         if !fields.keys.contains(where: { $0.lowercased() == "x-forwarded-for" }) &&
-            !fields.keys.contains(where: { $0.lowercased() == "x-tailremote-local" }) &&
+            !fields.keys.contains(where: { $0.lowercased() == "x-cokacremote-local" }) &&
             fields.first(where: { $0.key.lowercased() == "host" })?.value == "127.0.0.1:\(port)" {
             fields[LocalKeyStore.headerName] = server.localKey
         }
@@ -97,13 +97,32 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
         return headers
     }
 
+    /// Sets a remote password and signs in as the Serve test peer.
+    private func signIn() async throws -> [String: String] {
+        let password = "serve availability password"
+        try await server.setPassword(try XCTUnwrap(RemotePassword.verifier(for: password)))
+        let login = try send("/api/auth/password", method: "POST",
+                             headers: serveHeaders(origin: serveOrigin), body: Data(password.utf8))
+        XCTAssertEqual(login.status, 200)
+        return ["X-CokacRemote-Session": try XCTUnwrap(login.json["session"] as? String)]
+    }
+
     func testReadyTransientUnavailableAndRecoveryLifecycle() async throws {
         await server.setRemoteURL(serveURL)
 
+        // Remote API calls are refused until a password is set and entered.
+        let unset = try send("/api/status", headers: serveHeaders())
+        XCTAssertEqual(unset.status, 401)
+        XCTAssertEqual(unset.json["code"] as? String, "password-unset")
+        let session = try await signIn()
+        let anonymous = try send("/api/status", headers: serveHeaders())
+        XCTAssertEqual(anonymous.status, 401)
+        XCTAssertEqual(anonymous.json["code"] as? String, "password-required")
+
         XCTAssertEqual(try send("/", headers: serveHeaders()).status, 200)
-        XCTAssertEqual(try send("/api/status", headers: serveHeaders()).status, 200)
+        XCTAssertEqual(try send("/api/status", headers: serveHeaders(extra: session)).status, 200)
         XCTAssertEqual(
-            try send("/api/offer", method: "POST", headers: serveHeaders(origin: serveOrigin), body: Data("{}".utf8)).status,
+            try send("/api/offer", method: "POST", headers: serveHeaders(origin: serveOrigin, extra: session), body: Data("{}".utf8)).status,
             200
         )
 
@@ -114,7 +133,7 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
             ("/api/status", "GET", nil as String?, Data()),
             ("/api/offer", "POST", serveOrigin as String?, Data("{}".utf8))
         ] {
-            let resp = try send(path, method: method, headers: serveHeaders(origin: origin), body: body)
+            let resp = try send(path, method: method, headers: serveHeaders(origin: origin, extra: session), body: body)
             XCTAssertEqual(resp.status, 503, "Expected 503 for \(method) \(path)")
             XCTAssertEqual(resp.headers["retry-after"], "5")
             XCTAssertEqual(resp.json["error"] as? String, "Tailscale is reconnecting...")
@@ -123,11 +142,18 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
         await server.setRemoteURL(serveURL)
 
         XCTAssertEqual(try send("/", headers: serveHeaders()).status, 200)
-        XCTAssertEqual(try send("/api/status", headers: serveHeaders()).status, 200)
+        XCTAssertEqual(try send("/api/status", headers: serveHeaders(extra: session)).status, 200)
         XCTAssertEqual(
-            try send("/api/offer", method: "POST", headers: serveHeaders(origin: serveOrigin), body: Data("{}".utf8)).status,
+            try send("/api/offer", method: "POST", headers: serveHeaders(origin: serveOrigin, extra: session), body: Data("{}".utf8)).status,
             200
         )
+
+        // Logging out revokes the session immediately.
+        XCTAssertEqual(
+            try send("/api/auth/logout", method: "POST", headers: serveHeaders(origin: serveOrigin, extra: session)).status,
+            200
+        )
+        XCTAssertEqual(try send("/api/status", headers: serveHeaders(extra: session)).status, 401)
     }
 
     func testSecurityGuardsStillRejectWith403WhileUnavailable() async throws {
@@ -152,7 +178,7 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
         for path in ["/api/offer", "/api/files/upload"] {
             let missingOrigin = try send(path, method: "POST", headers: serveHeaders(), body: Data("{}".utf8))
             XCTAssertEqual(missingOrigin.status, 403, "Missing Origin on \(path)")
-            XCTAssertEqual(missingOrigin.json["error"] as? String, "Open this action from TailRemote.")
+            XCTAssertEqual(missingOrigin.json["error"] as? String, "Open this action from CokacRemote.")
 
             let badOrigin = try send(
                 path,
@@ -161,7 +187,7 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
                 body: Data("{}".utf8)
             )
             XCTAssertEqual(badOrigin.status, 403, "Mismatched Origin on \(path)")
-            XCTAssertEqual(badOrigin.json["error"] as? String, "Open this action from TailRemote.")
+            XCTAssertEqual(badOrigin.json["error"] as? String, "Open this action from CokacRemote.")
         }
 
         // Local loopback remains 200.

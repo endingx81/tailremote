@@ -60,7 +60,7 @@ public:
                      int connectTimeoutMs = 1500,
                      int sendTimeoutMs = 2000,
                      int recvTimeoutMs = 2000,
-                     const wchar_t* userAgent = L"TailRemote");
+                     const wchar_t* userAgent = L"CokacRemote");
     Session(Session&& other) noexcept;
     Session& operator=(Session&& other) noexcept;
     Session(const Session&) = delete;
@@ -80,7 +80,7 @@ Connection connectDirect(const wchar_t* host,
                          int connectTimeoutMs = 2000,
                          int sendTimeoutMs = 2000,
                          int recvTimeoutMs = 4000,
-                         const wchar_t* userAgent = L"TailRemote");
+                         const wchar_t* userAgent = L"CokacRemote");
 
 ClientResponse requestDirect(const wchar_t* host,
                        uint16_t port,
@@ -89,12 +89,12 @@ ClientResponse requestDirect(const wchar_t* host,
                        int connectTimeoutMs = 2000,
                        int sendTimeoutMs = 2000,
                        int recvTimeoutMs = 4000,
-                       const wchar_t* userAgent = L"TailRemote");
+                       const wchar_t* userAgent = L"CokacRemote");
 
 bool getString(const std::wstring& url,
                std::string& body,
                std::string& error,
-               const wchar_t* userAgent = L"TailRemote/1.0",
+               const wchar_t* userAgent = L"CokacRemote/1.0",
                const wchar_t* extraHeaders = L"Accept: application/json\r\nCache-Control: no-cache\r\n",
                size_t maxBytes = 2 * 1024 * 1024,
                int connectTimeoutMs = 10000,
@@ -103,7 +103,7 @@ bool getString(const std::wstring& url,
 bool downloadFile(const std::wstring& url,
                   const std::wstring& dest,
                   std::string& error,
-                  const wchar_t* userAgent = L"TailRemote/1.0",
+                  const wchar_t* userAgent = L"CokacRemote/1.0",
                   uint64_t maxBytes = 256ULL * 1024ULL * 1024ULL,
                   int connectTimeoutMs = 10000,
                   int recvTimeoutMs = 30000,

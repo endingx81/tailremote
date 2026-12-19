@@ -40,9 +40,10 @@ struct QrCode {
 using namespace panel;
 using Microsoft::WRL::ComPtr;
 
-constexpr wchar_t mainClass[] = L"TailRemote.NativePanel";
-constexpr wchar_t portClass[] = L"TailRemote.PortPopover";
-constexpr wchar_t vddClass[] = L"TailRemote.VddDialog";
+constexpr wchar_t mainClass[] = L"CokacRemote.NativePanel";
+constexpr wchar_t portClass[] = L"CokacRemote.PortPopover";
+constexpr wchar_t vddClass[] = L"CokacRemote.VddDialog";
+constexpr wchar_t passwordClass[] = L"CokacRemote.PasswordPopover";
 
 
 constexpr UINT fetched = WM_APP + 1, discovered = WM_APP + 2, serviceDone = WM_APP + 3, directDone = WM_APP + 4,
@@ -50,7 +51,7 @@ constexpr UINT fetched = WM_APP + 1, discovered = WM_APP + 2, serviceDone = WM_A
                directToggleStepDone = WM_APP + 8, vddStageMsg = WM_APP + 9, vddInstallDone = WM_APP + 10,
                triggerManualUpdateCheck = WM_APP + 20,
                triggerSilentUpdateCheck = WM_APP + 21, uiaActivateMsg = WM_APP + 22,
-               wakeDone = WM_APP + 23;
+               wakeDone = WM_APP + 23, passwordDone = WM_APP + 24;
 
 enum ID {
     QR = 10,
@@ -71,13 +72,17 @@ enum ID {
     TsOpenConsole = 31,
     TsCopyAiBtn = 32,
     DirCopyAiBtn = 33,
+    FooterPassword = 34,
     StatusLabel, SectionLabel, HostLabel, HintLabel, DirectTitle, DirectSubtitle, NoInterface,
     PeersTitle, EmptyLabel, FirstPeer
 };
 enum PortPopID { PortEdit = 151, PortApply = 152 };
 enum VddID { VddInstall = 301, VddCancel = 302 };
+enum PasswordPopID { PasswordNew = 161, PasswordConfirm = 162, PasswordApply = 163 };
 
 enum class ShareTab { Tailscale, Direct };
+// The Tailscale / LAN-VPN tab bar. Hidden while Direct Network is disabled.
+constexpr bool kShowShareTabs = false;
 
 constexpr int kRowH = 56;
 constexpr int kHeaderH = 48;
@@ -117,6 +122,11 @@ struct DialogState {
     std::wstring portHintText;
     bool portHintError = false;
     bool portApplying = false;
+
+    HWND passwordWindow = nullptr, passwordNew = nullptr, passwordConfirm = nullptr, passwordApplyBtn = nullptr;
+    HFONT passwordFont = nullptr;
+    std::wstring passwordHintText;
+    bool passwordHintError = false, passwordApplying = false;
 
     std::optional<tv::updater::UpdateInfo> activeUpdateInfo;
     std::string activeUpdateCurrentVer;
@@ -189,6 +199,10 @@ UINT showPopupMenu(HWND owner, int screenX, int screenY, const std::vector<Popup
 LRESULT CALLBACK portProc(HWND w, UINT msg, WPARAM a, LPARAM b);
 void openPortPopover();
 void applyPortFromPopover();
+LRESULT CALLBACK passwordProc(HWND w, UINT msg, WPARAM a, LPARAM b);
+void openPasswordPopover();
+void applyPasswordFromPopover();
+std::wstring passwordText(const wchar_t *english, const wchar_t *korean);
 LRESULT CALLBACK vddProc(HWND w, UINT msg, WPARAM a, LPARAM b);
 void openVddDialog();
 void startUpdateCheck(bool manual);

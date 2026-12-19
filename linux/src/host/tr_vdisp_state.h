@@ -25,7 +25,7 @@ static inline void tr_vdisp_clear_if_matches(tr_vdisp_state_t *st, const char *i
     if (!st || !st->name[0] || !id) return;
     if (strcmp(st->name, id) == 0 ||
         strcmp(id, "virtual") == 0 ||
-        strcmp(id, "TAILREMOTE") == 0) {
+        strcmp(id, "COKACREMOTE") == 0) {
         tr_vdisp_clear(st);
     }
 }

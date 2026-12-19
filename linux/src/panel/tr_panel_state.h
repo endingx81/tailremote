@@ -6,8 +6,8 @@
 #include "tr_tailscale.h"
 #include "wol/tr_wol.h"
 
-#ifndef TAILREMOTE_VERSION
-#define TAILREMOTE_VERSION "2.0.0"
+#ifndef COKACREMOTE_VERSION
+#define COKACREMOTE_VERSION "2.0.0"
 #endif
 
 typedef enum {
@@ -56,6 +56,7 @@ typedef struct {
     int active_sessions;
     int display_count;
     bool launch_at_login;
+    bool password_set; /* host reports a remote password exists */
 
     /* Share tab & Direct Network (LAN / VPN) */
     tr_share_tab_t share_tab;

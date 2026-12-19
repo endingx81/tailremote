@@ -8,7 +8,7 @@
 #include <string.h>
 #include <time.h>
 
-#ifdef TAILREMOTE_HAS_PIPEWIRE
+#ifdef COKACREMOTE_HAS_PIPEWIRE
 #include <pthread.h>
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
@@ -32,13 +32,13 @@ struct tr_audio {
     int64_t next_pts_us;
     bool running;
 
-#ifdef TAILREMOTE_HAS_PIPEWIRE
+#ifdef COKACREMOTE_HAS_PIPEWIRE
     struct pw_thread_loop *loop;
     struct pw_stream *stream;
 #endif
 };
 
-#ifdef TAILREMOTE_HAS_PIPEWIRE
+#ifdef COKACREMOTE_HAS_PIPEWIRE
 
 static pthread_once_t g_pw_init_once = PTHREAD_ONCE_INIT;
 
@@ -132,7 +132,7 @@ static const struct pw_stream_events k_stream_events = {
     .process = on_stream_process,
 };
 
-#endif /* TAILREMOTE_HAS_PIPEWIRE */
+#endif /* COKACREMOTE_HAS_PIPEWIRE */
 
 tr_audio_t *tr_audio_create(tr_audio_pkt_cb on_opus_pkt, void *userdata) {
     struct tr_audio *audio = (struct tr_audio *)calloc(1, sizeof(*audio));
@@ -159,13 +159,13 @@ int tr_audio_start(tr_audio_t *audio) {
         return 0;
     }
 
-#ifdef TAILREMOTE_HAS_PIPEWIRE
+#ifdef COKACREMOTE_HAS_PIPEWIRE
     pthread_once(&g_pw_init_once, init_pipewire_once);
 
     audio->accum_frames = 0;
     audio->next_pts_us = 0;
 
-    audio->loop = pw_thread_loop_new("tailremote-audio", NULL);
+    audio->loop = pw_thread_loop_new("cokacremote-audio", NULL);
     if (!audio->loop) {
         /* Gracefully no-op when PipeWire is unavailable (e.g. headless cloud VM). */
         return 0;
@@ -183,7 +183,7 @@ int tr_audio_start(tr_audio_t *audio) {
 
     audio->stream = pw_stream_new_simple(
         pw_thread_loop_get_loop(audio->loop),
-        "tailremote-loopback",
+        "cokacremote-loopback",
         props,
         &k_stream_events,
         audio);
@@ -253,7 +253,7 @@ void tr_audio_stop(tr_audio_t *audio) {
         return;
     }
 
-#ifdef TAILREMOTE_HAS_PIPEWIRE
+#ifdef COKACREMOTE_HAS_PIPEWIRE
     if (audio->loop) {
         pw_thread_loop_lock(audio->loop);
         if (audio->stream) {

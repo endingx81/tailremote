@@ -8,7 +8,9 @@
 extern "C" {
 #endif
 
-#define TR_UPDATE_DEFAULT_URL "https://updates.tailremote.com/latest.json"
+/* This fork publishes no update feed. A non-https value never passes tr_update_is_safe_url(),
+   so the host never fetches or offers upstream packages. */
+#define TR_UPDATE_DEFAULT_URL "disabled:self-built-no-updates"
 
 typedef struct {
     bool available;
@@ -44,8 +46,11 @@ bool tr_update_build_terminal_argv(const char *term, const char *cmd, const char
 
 /* Launch a native terminal running the upgrade command. Returns false if no terminal is available. */
 bool tr_update_launch_terminal(const char *latest_version, const char *pkg_url);
+/* Runs a shell command in the first available terminal emulator. With always_hold the
+   terminal waits for Enter even after success, so the result stays readable. */
+bool tr_update_launch_terminal_command(const char *cmd, bool always_hold);
 
-/* Fetch and parse the update manifest (respecting TAILREMOTE_UPDATE_URL and optional stop_flag). */
+/* Fetch and parse the update manifest (respecting COKACREMOTE_UPDATE_URL and optional stop_flag). */
 bool tr_update_fetch(const char *current_version, const atomic_bool *stop_flag,
                      tr_update_info_t *out);
 

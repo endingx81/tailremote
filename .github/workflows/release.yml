@@ -124,7 +124,7 @@ jobs:
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-          KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD || 'tailremote-ci-temp' }}
+          KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD || 'cokacremote-ci-temp' }}
         run: |
           if [[ -z "$MACOS_CERT_P12" || -z "$MACOS_CERT_PASSWORD" ]]; then
             echo "::error::Missing required macOS signing secrets (MACOS_CERT_P12 / MACOS_CERT_PASSWORD)."
@@ -152,11 +152,11 @@ jobs:
             echo "::error::Missing required Apple notarization secrets (APPLE_ID / APPLE_TEAM_ID / APPLE_APP_PASSWORD)."
             exit 1
           fi
-          xcrun notarytool store-credentials tailremote-ci \
+          xcrun notarytool store-credentials cokacremote-ci \
             --apple-id "$APPLE_ID" \
             --team-id "$APPLE_TEAM_ID" \
             --password "$APPLE_APP_PASSWORD"
-          echo "NOTARY_PROFILE=tailremote-ci" >> "$GITHUB_ENV"
+          echo "NOTARY_PROFILE=cokacremote-ci" >> "$GITHUB_ENV"
 
       - name: Cache Mbed TLS (macOS arm64)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -184,8 +184,8 @@ jobs:
       - name: macOS Release GUI smoke & deterministic UI fuzzer
         run: |
           ./tailrtc/scripts/build_mbedtls_min.sh
-          TAILREMOTE_UI_TEST=1 ./macos/build.sh --release
-          python3 tests/macos/ui_smoke_fuzz.py --app macos/.build/TailRemote.app
+          COKACREMOTE_UI_TEST=1 ./macos/build.sh --release
+          python3 tests/macos/ui_smoke_fuzz.py --app macos/.build/CokacRemote.app
 
       - name: Build and package macOS app
         env:
@@ -194,8 +194,8 @@ jobs:
 
       - name: macOS Release smoke gate
         run: |
-          BIN="macos/.build/TailRemote.app/Contents/MacOS/TailRemote"
-          LOG="${RUNNER_TEMP:-/tmp}/tailremote-smoke.log"
+          BIN="macos/.build/CokacRemote.app/Contents/MacOS/CokacRemote"
+          LOG="${RUNNER_TEMP:-/tmp}/cokacremote-smoke.log"
           OBJC_META=$(otool -ov "$BIN")
           for sym in HubWindow MainWindowController; do
             if ! grep -q "$sym" <<<"$OBJC_META"; then
@@ -211,7 +211,7 @@ jobs:
             STATUS=0
             wait "$PID" || STATUS=$?
             cat "$LOG" || true
-            echo "::error::TailRemote exited prematurely during launch smoke test (status ${STATUS})."
+            echo "::error::CokacRemote exited prematurely during launch smoke test (status ${STATUS})."
             exit 1
           fi
           kill -TERM "$PID"
@@ -221,9 +221,9 @@ jobs:
 
       - name: macOS size ledger
         run: |
-          DMG="macos/dist/TailRemote-${{ needs.meta.outputs.version }}-arm64.dmg"
-          APP="macos/.build/TailRemote.app"
-          BIN_BYTES=$(stat -f%z "$APP/Contents/MacOS/TailRemote")
+          DMG="macos/dist/CokacRemote-${{ needs.meta.outputs.version }}-arm64.dmg"
+          APP="macos/.build/CokacRemote.app"
+          BIN_BYTES=$(stat -f%z "$APP/Contents/MacOS/CokacRemote")
           WEB_BYTES=$(find "$APP/Contents/Resources/Web" -type f -exec stat -f%z {} + | awk '{s+=$1} END {print s+0}')
           DMG_BYTES=$(stat -f%z "$DMG")
           {
@@ -231,7 +231,7 @@ jobs:
             echo "| Segment | Bytes | KB |"
             echo "| --- | ---: | ---: |"
             awk -v b="$BIN_BYTES" -v w="$WEB_BYTES" -v d="$DMG_BYTES" 'BEGIN {
-              printf "| Binary (`TailRemote`) | %d | %.1f |\n", b, b/1000
+              printf "| Binary (`CokacRemote`) | %d | %.1f |\n", b, b/1000
               printf "| Web assets | %d | %.1f |\n", w, w/1000
               printf "| Installer (`.dmg`) | %d | %.1f |\n", d, d/1000
             }'
@@ -242,9 +242,9 @@ jobs:
           name: macos-arm64
           if-no-files-found: error
           path: |
-            macos/dist/TailRemote-${{ needs.meta.outputs.version }}-arm64.zip
-            macos/dist/TailRemote-${{ needs.meta.outputs.version }}-arm64.tar.xz
-            macos/dist/TailRemote-${{ needs.meta.outputs.version }}-arm64.dmg
+            macos/dist/CokacRemote-${{ needs.meta.outputs.version }}-arm64.zip
+            macos/dist/CokacRemote-${{ needs.meta.outputs.version }}-arm64.tar.xz
+            macos/dist/CokacRemote-${{ needs.meta.outputs.version }}-arm64.dmg
 
   build-windows:
     needs: meta
@@ -289,15 +289,15 @@ jobs:
       - name: Windows Release GUI smoke & deterministic fuzzer
         shell: pwsh
         run: |
-          $exe = Join-Path $env:LOCALAPPDATA 'TailRemoteBuild\build-x64\Release\TailRemote.exe'
+          $exe = Join-Path $env:LOCALAPPDATA 'CokacRemoteBuild\build-x64\Release\CokacRemote.exe'
           ./tests/gui/windows_ui_smoke.ps1 -ExePath $exe
 
       - name: Windows size ledger
         shell: pwsh
         run: |
-          $setup = "dist/TailRemote-${{ needs.meta.outputs.version }}-windows-x64-setup.exe"
+          $setup = "dist/CokacRemote-${{ needs.meta.outputs.version }}-windows-x64-setup.exe"
           $setupBytes = (Get-Item -LiteralPath $setup).Length
-          $zip = "dist/TailRemote-${{ needs.meta.outputs.version }}-windows-x64.zip"
+          $zip = "dist/CokacRemote-${{ needs.meta.outputs.version }}-windows-x64.zip"
           $zipBytes = (Get-Item -LiteralPath $zip).Length
           @(
             "### Windows Size Ledger"
@@ -324,8 +324,8 @@ jobs:
         with:
           name: windows-x64-unsigned
           path: |
-            dist/TailRemote-${{ needs.meta.outputs.version }}-windows-x64.zip
-            dist/TailRemote-${{ needs.meta.outputs.version }}-windows-x64-setup.exe
+            dist/CokacRemote-${{ needs.meta.outputs.version }}-windows-x64.zip
+            dist/CokacRemote-${{ needs.meta.outputs.version }}-windows-x64-setup.exe
           if-no-files-found: error
 
       - name: Submit Windows artifacts to SignPath.io
@@ -334,7 +334,7 @@ jobs:
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG || 'tailremote' }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG || 'cokacremote' }}
           signing-policy-slug: ${{ needs.meta.outputs.signing_policy }}
           artifact-configuration-slug: windows-zip
           github-artifact-id: ${{ steps.unsigned_windows_artifact.outputs.artifact-id }}
@@ -345,7 +345,7 @@ jobs:
         if: needs.meta.outputs.windows_signing == 'signpath'
         shell: pwsh
         run: |
-          $setup = 'dist-signed/TailRemote-${{ needs.meta.outputs.version }}-windows-x64-setup.exe'
+          $setup = 'dist-signed/CokacRemote-${{ needs.meta.outputs.version }}-windows-x64-setup.exe'
           $setupBytes = (Get-Item -LiteralPath $setup).Length
           "Signed Windows setup.exe: $setupBytes bytes." >> $env:GITHUB_STEP_SUMMARY
 
@@ -355,8 +355,8 @@ jobs:
         with:
           name: windows-x64
           path: |
-            dist-signed/TailRemote-${{ needs.meta.outputs.version }}-windows-x64.zip
-            dist-signed/TailRemote-${{ needs.meta.outputs.version }}-windows-x64-setup.exe
+            dist-signed/CokacRemote-${{ needs.meta.outputs.version }}-windows-x64.zip
+            dist-signed/CokacRemote-${{ needs.meta.outputs.version }}-windows-x64-setup.exe
           if-no-files-found: error
 
   build-linux-arch:
@@ -372,12 +372,12 @@ jobs:
           pacman -Syu --noconfirm --needed \
             cmake ninja pkgconf wayland wayland-protocols libpipewire wl-clipboard \
             curl openssl bzip2 tar zstd python nodejs npm
-          npm install --prefix /opt/tailremote-esbuild --no-save --ignore-scripts "esbuild@${ESBUILD_VERSION}"
-          ESBUILD_BIN="/opt/tailremote-esbuild/node_modules/@esbuild/linux-x64/bin/esbuild"
+          npm install --prefix /opt/cokacremote-esbuild --no-save --ignore-scripts "esbuild@${ESBUILD_VERSION}"
+          ESBUILD_BIN="/opt/cokacremote-esbuild/node_modules/@esbuild/linux-x64/bin/esbuild"
           [[ -x "$ESBUILD_BIN" ]] || { echo "::error::Pinned esbuild binary not found at $ESBUILD_BIN"; exit 1; }
           ACTUAL_VER="$("$ESBUILD_BIN" --version)"
           [[ "$ACTUAL_VER" == "$ESBUILD_VERSION" ]] || { echo "::error::Expected esbuild ${ESBUILD_VERSION}, got ${ACTUAL_VER}"; exit 1; }
-          chmod -R a+rX /opt/tailremote-esbuild
+          chmod -R a+rX /opt/cokacremote-esbuild
           echo "ESBUILD_PATH=$ESBUILD_BIN" >> "$GITHUB_ENV"
 
       - name: Build Arch package
@@ -386,21 +386,21 @@ jobs:
         run: |
           PKGVER="${VERSION//-/_}"
           useradd -m builder
-          WORK_DIR="/tmp/tailremote-arch-pkg"
+          WORK_DIR="/tmp/cokacremote-arch-pkg"
           mkdir -p "$WORK_DIR" dist
-          cp linux/packaging/arch/PKGBUILD linux/packaging/arch/tailremote.install "$WORK_DIR/"
+          cp linux/packaging/arch/PKGBUILD linux/packaging/arch/cokacremote.install "$WORK_DIR/"
           sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" "$WORK_DIR/PKGBUILD"
           chown -R builder:builder "$WORK_DIR"
           chmod -R a+rX "$PWD"
           echo 'COMPRESSZST=(zstd -c -T0 -19 -)' >> /etc/makepkg.conf
-          su - builder -c "cd '$WORK_DIR' && TAILREMOTE_SRC_DIR='$PWD' ESBUILD_PATH='$ESBUILD_PATH' ESBUILD_VERSION='$ESBUILD_VERSION' makepkg -f --noconfirm"
-          cp "$WORK_DIR"/tailremote-*.pkg.tar.zst dist/
+          su - builder -c "cd '$WORK_DIR' && COKACREMOTE_SRC_DIR='$PWD' ESBUILD_PATH='$ESBUILD_PATH' ESBUILD_VERSION='$ESBUILD_VERSION' makepkg -f --noconfirm"
+          cp "$WORK_DIR"/cokacremote-*.pkg.tar.zst dist/
           ls -lh dist/
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-arch-x86_64
-          path: dist/tailremote-*.pkg.tar.zst
+          path: dist/cokacremote-*.pkg.tar.zst
           if-no-files-found: error
 
   publish:
@@ -437,24 +437,24 @@ jobs:
         run: |
           mkdir -p latest-aliases
           V="${{ needs.meta.outputs.version }}"
-          [[ -f "release-artifacts/TailRemote-${V}-arm64.dmg" ]] && cp "release-artifacts/TailRemote-${V}-arm64.dmg" "latest-aliases/TailRemote-arm64.dmg"
-          [[ -f "release-artifacts/TailRemote-${V}-arm64.zip" ]] && cp "release-artifacts/TailRemote-${V}-arm64.zip" "latest-aliases/TailRemote-arm64.zip"
-          [[ -f "release-artifacts/TailRemote-${V}-arm64.tar.xz" ]] && cp "release-artifacts/TailRemote-${V}-arm64.tar.xz" "latest-aliases/TailRemote-arm64.tar.xz"
-          [[ -f "release-artifacts/TailRemote-${V}-windows-x64-setup.exe" ]] && cp "release-artifacts/TailRemote-${V}-windows-x64-setup.exe" "latest-aliases/TailRemote-windows-x64-setup.exe"
-          [[ -f "release-artifacts/TailRemote-${V}-windows-x64.zip" ]] && cp "release-artifacts/TailRemote-${V}-windows-x64.zip" "latest-aliases/TailRemote-windows-x64.zip"
+          [[ -f "release-artifacts/CokacRemote-${V}-arm64.dmg" ]] && cp "release-artifacts/CokacRemote-${V}-arm64.dmg" "latest-aliases/CokacRemote-arm64.dmg"
+          [[ -f "release-artifacts/CokacRemote-${V}-arm64.zip" ]] && cp "release-artifacts/CokacRemote-${V}-arm64.zip" "latest-aliases/CokacRemote-arm64.zip"
+          [[ -f "release-artifacts/CokacRemote-${V}-arm64.tar.xz" ]] && cp "release-artifacts/CokacRemote-${V}-arm64.tar.xz" "latest-aliases/CokacRemote-arm64.tar.xz"
+          [[ -f "release-artifacts/CokacRemote-${V}-windows-x64-setup.exe" ]] && cp "release-artifacts/CokacRemote-${V}-windows-x64-setup.exe" "latest-aliases/CokacRemote-windows-x64-setup.exe"
+          [[ -f "release-artifacts/CokacRemote-${V}-windows-x64.zip" ]] && cp "release-artifacts/CokacRemote-${V}-windows-x64.zip" "latest-aliases/CokacRemote-windows-x64.zip"
           shopt -s nullglob
-          for pkg in release-artifacts/tailremote-*.pkg.tar.zst; do
-            cp "$pkg" "latest-aliases/tailremote-x86_64.pkg.tar.zst"
+          for pkg in release-artifacts/cokacremote-*.pkg.tar.zst; do
+            cp "$pkg" "latest-aliases/cokacremote-x86_64.pkg.tar.zst"
             break
           done
-          (cd release-artifacts && shopt -s nullglob && sha256sum TailRemote-* tailremote-*.pkg.tar.zst > SHA256SUMS.txt)
-          (cd latest-aliases && shopt -s nullglob && for f in TailRemote-* tailremote-*; do sha256sum "$f" > "${f}.sha256"; done)
+          (cd release-artifacts && shopt -s nullglob && sha256sum CokacRemote-* cokacremote-*.pkg.tar.zst > SHA256SUMS.txt)
+          (cd latest-aliases && shopt -s nullglob && for f in CokacRemote-* cokacremote-*; do sha256sum "$f" > "${f}.sha256"; done)
           ls -la release-artifacts latest-aliases
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_NOTES: ${{ inputs.notes || format('TailRemote {0}', needs.meta.outputs.tag) }}
+          RELEASE_NOTES: ${{ inputs.notes || format('CokacRemote {0}', needs.meta.outputs.tag) }}
         run: |
           printf '%s' "$RELEASE_NOTES" > release-notes.txt
           V="${{ needs.meta.outputs.version }}"
@@ -465,7 +465,7 @@ jobs:
             DRAFT="true"
           fi
           if [[ "$DRAFT" != "true" ]]; then
-            if [[ ! -f "release-artifacts/TailRemote-${V}-windows-x64.zip" || ! -f "release-artifacts/TailRemote-${V}-windows-x64-setup.exe" ]]; then
+            if [[ ! -f "release-artifacts/CokacRemote-${V}-windows-x64.zip" || ! -f "release-artifacts/CokacRemote-${V}-windows-x64-setup.exe" ]]; then
               echo "::error::Refusing to publish non-draft release without signed Windows artifacts."
               exit 1
             fi
@@ -489,7 +489,7 @@ jobs:
               EXTRA_FLAG="--draft"
             fi
             gh release create "$TAG" release-artifacts/* latest-aliases/* \
-            --title "TailRemote ${TAG}" \
+            --title "CokacRemote ${TAG}" \
             --target "$GITHUB_SHA" \
             --notes-file release-notes.txt \
             "$EXTRA_FLAG"
@@ -499,8 +499,8 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            release-artifacts/TailRemote-*
-            release-artifacts/tailremote-*.pkg.tar.zst
+            release-artifacts/CokacRemote-*
+            release-artifacts/cokacremote-*.pkg.tar.zst
             release-artifacts/SHA256SUMS.txt
 
       - name: Upload fallback binaries to Cloudflare R2 (if configured)
@@ -509,7 +509,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET || 'tailremote-releases' }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || 'cokacremote-releases' }}
         run: |
           if [[ -z "$AWS_ACCESS_KEY_ID" || -z "$AWS_SECRET_ACCESS_KEY" || -z "$R2_ENDPOINT" ]]; then
             echo "Skipping R2 upload (R2 secrets not configured)."

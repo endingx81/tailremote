@@ -106,7 +106,7 @@ static size_t probe_peers_discover(atomic_bool *stop_flag,
             continue;
         }
         const char *svc = tr_jv_str(tr_jv_get(root, "service"), "");
-        if (strcmp(svc, "tailremote") != 0) {
+        if (strcmp(svc, "cokacremote") != 0) {
             tr_json_free(root);
             continue;
         }

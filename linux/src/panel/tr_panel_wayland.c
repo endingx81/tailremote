@@ -50,11 +50,11 @@ static const struct wl_buffer_listener g_buffer_listener = {
 static int create_shm_fd(size_t size) {
     int fd = -1;
 #ifdef SYS_memfd_create
-    fd = (int)syscall(SYS_memfd_create, "tailremote-panel", 1U /* MFD_CLOEXEC */);
+    fd = (int)syscall(SYS_memfd_create, "cokacremote-panel", 1U /* MFD_CLOEXEC */);
 #endif
     if (fd < 0) {
         char name[64];
-        snprintf(name, sizeof(name), "/tailremote-panel-%d-%ld", (int)getpid(), (long)tr_panel_monotonic_ms());
+        snprintf(name, sizeof(name), "/cokacremote-panel-%d-%ld", (int)getpid(), (long)tr_panel_monotonic_ms());
         fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
         if (fd >= 0) {
             shm_unlink(name);
@@ -353,7 +353,7 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
     p.wd_theme = -1;
 
     if (!tr_panel_gfx_load(&p.gfx)) {
-        fprintf(stderr, "TailRemote Hub UI requires libcairo.so.2 (install cairo + pango).\n");
+        fprintf(stderr, "CokacRemote Hub UI requires libcairo.so.2 (install cairo + pango).\n");
         return 1;
     }
 
@@ -382,7 +382,7 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
     }
     tr_panel_build_palette(&p.theme, &p.pal);
     p.state.has_ai_cli = tr_omarchy_detect_ai_cli(p.state.ai_cli_name, sizeof(p.state.ai_cli_name));
-    if (p.cfg.fuzz_steps == 0 && tr_settings_load_share_tab_is_direct()) {
+    if (TR_PANEL_SHOW_SHARE_TABS && p.cfg.fuzz_steps == 0 && tr_settings_load_share_tab_is_direct()) {
         p.state.share_tab = TR_TAB_DIRECT;
     }
     p.wake_evfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
@@ -395,7 +395,7 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
     if (pthread_mutex_init(&p.refresh_mu, NULL) == 0) {
         p.refresh_mu_init = true;
     }
-    const char *no_probe_env = getenv("TAILREMOTE_PANEL_NO_PEER_PROBE");
+    const char *no_probe_env = getenv("COKACREMOTE_PANEL_NO_PEER_PROBE");
     bool enable_peer_probe = (p.cfg.fuzz_steps == 0) && (!no_probe_env || no_probe_env[0] == '\0');
     if (enable_peer_probe) {
         if (pthread_mutex_init(&p.probe_mu, NULL) == 0) {
@@ -430,8 +430,8 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
 
     p.xdg_toplevel = xdg_surface_get_toplevel(p.xdg_surface);
     xdg_toplevel_add_listener(p.xdg_toplevel, &tr_panel_xdg_toplevel_listener, &p);
-    xdg_toplevel_set_title(p.xdg_toplevel, "TailRemote");
-    xdg_toplevel_set_app_id(p.xdg_toplevel, "tailremote");
+    xdg_toplevel_set_title(p.xdg_toplevel, "CokacRemote");
+    xdg_toplevel_set_app_id(p.xdg_toplevel, "cokacremote");
     xdg_toplevel_set_min_size(p.xdg_toplevel, TR_PANEL_MIN_W, TR_PANEL_MIN_H);
     xdg_toplevel_set_max_size(p.xdg_toplevel, TR_PANEL_MAX_W, TR_PANEL_MAX_H);
 
@@ -449,7 +449,7 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
     uint64_t fuzz_rng = p.cfg.fuzz_seed ? p.cfg.fuzz_seed : 0x5441494C52454D31ULL;
     int fuzz_done = 0;
     int fuzz_frames = 0;
-    const char *trace_env = getenv("TAILREMOTE_PANEL_TRACE_MAPPED");
+    const char *trace_env = getenv("COKACREMOTE_PANEL_TRACE_MAPPED");
     bool trace_mapped = (trace_env && trace_env[0] != '\0');
 
     while (p.running && !g_panel_stop) {
