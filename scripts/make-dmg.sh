@@ -22,6 +22,37 @@
 # The app is distributed under AGPL-3.0, so a release is always built from a commit and
 # tagged: that tag is the corresponding source of the binary.
 set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Usage: scripts/make-dmg.sh
+
+Builds the macOS app, signs and notarizes it, and prepares a release in macos/dist/:
+the DMG, a ZIP, SHA256SUMS.txt, release notes, and a git tag cokacremote-v<version>.
+Nothing is pushed or published; the commands for that are printed at the end.
+
+The version comes from macos/Packaging/Info.plist and must be newer than the last
+release. Everything must be committed first.
+
+Options are environment variables:
+  NOTARY_PROFILE=<name>   notarytool keychain profile to use (found automatically if stored)
+  SIGN_IDENTITY=<name>    "Developer ID Application: ..." certificate (found automatically)
+  SKIP_TESTS=1            do not run the tests first
+  ALLOW_SAME_VERSION=1    rebuild a version that is already tagged, from its commit
+  ALLOW_DIRTY=1           trial build with uncommitted changes; never tagged
+  NO_TAG=1                do not create the git tag
+
+Example:
+  NOTARY_PROFILE=my-notary scripts/make-dmg.sh
+USAGE
+}
+
+case "${1:-}" in
+  "") ;;
+  -h|--help|help) usage; exit 0 ;;
+  *) echo "error: unknown argument: $1" >&2; usage >&2; exit 2 ;;
+esac
+
 cd "$(dirname "$0")/.."
 
 PLIST=macos/Packaging/Info.plist
