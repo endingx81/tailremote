@@ -151,7 +151,7 @@ int tr_panel_render_preview(const tr_panel_config_t *cfg) {
     }
 
     tr_hit_t none = { TR_HIT_NONE, -1 };
-    tr_panel_render(&gfx, cr, scale, &layout, &pal, &st, 0.0, none, none, tr_panel_monotonic_ms());
+    tr_panel_render(&gfx, cr, (double)scale, (double)scale, &layout, &pal, &st, 0.0, none, none, tr_panel_monotonic_ms());
     gfx.surface_flush(surf);
 
     int status = gfx.surface_write_to_png(surf, cfg->render_preview_path);

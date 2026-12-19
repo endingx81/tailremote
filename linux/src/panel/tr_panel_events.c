@@ -1,6 +1,10 @@
 #include "tr_panel_internal.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
+#ifdef TAILREMOTE_HAS_FRACTIONAL_SCALE
+#include "fractional-scale-v1-client-protocol.h"
+#include "viewporter-client-protocol.h"
+#endif
 
 #include <math.h>
 #include <string.h>
@@ -42,11 +46,39 @@ static bool hit_equal(tr_hit_t a, tr_hit_t b) {
     return a.kind == b.kind && a.peer_index == b.peer_index;
 }
 
+static int desired_cursor_scale(const tr_wl_panel_t *p) {
+    int s = (p->scale_120 > 0) ? (int)((p->scale_120 + 119U) / 120U) : p->scale;
+    if (s < 1) s = 1;
+    if (s > 4) s = 4;
+    return s;
+}
+
+int tr_panel_cursor_applied_scale(uint32_t img_w, uint32_t img_h, int desired_scale) {
+    if (desired_scale <= 1 || img_w == 0 || img_h == 0) return 1;
+    if (desired_scale > 4) desired_scale = 4;
+    if ((img_w % (uint32_t)desired_scale) == 0 && (img_h % (uint32_t)desired_scale) == 0) {
+        return desired_scale;
+    }
+    return 1;
+}
+
 static void update_cursor_shape(tr_wl_panel_t *p, bool pointer_hand) {
-    if (!p->pointer || !p->gfx.has_wlcursor || !p->cursor_theme || !p->cursor_surface) {
+    if (!p->pointer || !p->gfx.has_wlcursor || !p->cursor_surface) {
         return;
     }
-    if (p->cursor_is_pointer == pointer_hand) {
+    int cs = desired_cursor_scale(p);
+    bool scale_changed = false;
+    if ((!p->cursor_theme || p->cursor_scale != cs) && p->shm) {
+        struct wl_cursor_theme *next = p->gfx.wl_cursor_theme_load(NULL, 24 * cs, p->shm);
+        if (next) {
+            if (p->cursor_theme) p->gfx.wl_cursor_theme_destroy(p->cursor_theme);
+            p->cursor_theme = next;
+            p->cursor_scale = cs;
+            scale_changed = true;
+        }
+    }
+    if (!p->cursor_theme) return;
+    if (!scale_changed && p->cursor_is_pointer == pointer_hand) {
         return;
     }
     p->cursor_is_pointer = pointer_hand;
@@ -64,11 +96,132 @@ static void update_cursor_shape(tr_wl_panel_t *p, bool pointer_hand) {
     struct wl_buffer *buf = p->gfx.wl_cursor_image_get_buffer(img);
     if (!buf) return;
 
+    int active_cs = tr_panel_cursor_applied_scale(img->width, img->height,
+                                                  p->cursor_scale > 0 ? p->cursor_scale : 1);
+    wl_surface_set_buffer_scale(p->cursor_surface, active_cs);
     wl_pointer_set_cursor(p->pointer, p->pointer_enter_serial, p->cursor_surface,
-                          (int32_t)img->hotspot_x, (int32_t)img->hotspot_y);
+                          (int32_t)img->hotspot_x / active_cs,
+                          (int32_t)img->hotspot_y / active_cs);
     wl_surface_attach(p->cursor_surface, buf, 0, 0);
-    wl_surface_damage(p->cursor_surface, 0, 0, (int32_t)img->width, (int32_t)img->height);
+    wl_surface_damage(p->cursor_surface, 0, 0,
+                      (int32_t)(img->width / (uint32_t)active_cs),
+                      (int32_t)(img->height / (uint32_t)active_cs));
     wl_surface_commit(p->cursor_surface);
+}
+
+void tr_panel_compute_buffer_size(int logical_w, int logical_h,
+                                  int int_scale, uint32_t scale_120,
+                                  bool has_viewport,
+                                  int *out_phys_w, int *out_phys_h,
+                                  double *out_sx, double *out_sy,
+                                  bool *out_use_viewport) {
+    if (logical_w < 1) logical_w = 1;
+    if (logical_h < 1) logical_h = 1;
+    if (int_scale < 1) int_scale = 1;
+    if (int_scale > 4) int_scale = 4;
+
+    if (scale_120 > 0 && has_viewport) {
+        uint32_t s120 = scale_120 > 480U ? 480U : scale_120;
+        int pw = (int)(((uint64_t)logical_w * (uint64_t)s120 + 60ULL) / 120ULL);
+        int ph = (int)(((uint64_t)logical_h * (uint64_t)s120 + 60ULL) / 120ULL);
+        if (pw < 1) pw = 1;
+        if (ph < 1) ph = 1;
+        if (out_phys_w) *out_phys_w = pw;
+        if (out_phys_h) *out_phys_h = ph;
+        if (out_sx) *out_sx = (double)pw / (double)logical_w;
+        if (out_sy) *out_sy = (double)ph / (double)logical_h;
+        if (out_use_viewport) *out_use_viewport = true;
+        return;
+    }
+
+    int pw = logical_w * int_scale;
+    int ph = logical_h * int_scale;
+    if (out_phys_w) *out_phys_w = pw;
+    if (out_phys_h) *out_phys_h = ph;
+    if (out_sx) *out_sx = (double)int_scale;
+    if (out_sy) *out_sy = (double)int_scale;
+    if (out_use_viewport) *out_use_viewport = false;
+}
+
+#ifdef TAILREMOTE_HAS_FRACTIONAL_SCALE
+static void on_fractional_preferred_scale(void *data,
+                                          struct wp_fractional_scale_v1 *fs,
+                                          uint32_t scale) {
+    (void)fs;
+    tr_wl_panel_t *p = (tr_wl_panel_t *)data;
+    if (scale == 0) return;
+    if (scale > 480U) scale = 480U;
+    if (p->scale_120 != scale) {
+        p->scale_120 = scale;
+        p->dirty = true;
+        if (p->ptr_inside) {
+            update_cursor_shape(p, hit_is_interactive(p->hovered));
+        }
+    }
+}
+
+static const struct wp_fractional_scale_v1_listener g_fractional_scale_listener = {
+    .preferred_scale = on_fractional_preferred_scale,
+};
+#endif
+
+void tr_panel_fractional_attach(tr_wl_panel_t *p) {
+#ifdef TAILREMOTE_HAS_FRACTIONAL_SCALE
+    if (!p || !p->surface || !p->fractional_scale_mgr || !p->viewporter) return;
+    p->viewport = wp_viewporter_get_viewport(p->viewporter, p->surface);
+    p->fractional_scale = wp_fractional_scale_manager_v1_get_fractional_scale(
+        p->fractional_scale_mgr, p->surface);
+    if (p->viewport && p->fractional_scale) {
+        wp_fractional_scale_v1_add_listener(p->fractional_scale, &g_fractional_scale_listener, p);
+    } else {
+        tr_panel_fractional_detach(p);
+    }
+#else
+    (void)p;
+#endif
+}
+
+void tr_panel_fractional_detach(tr_wl_panel_t *p) {
+    if (!p) return;
+#ifdef TAILREMOTE_HAS_FRACTIONAL_SCALE
+    if (p->fractional_scale) {
+        wp_fractional_scale_v1_destroy(p->fractional_scale);
+        p->fractional_scale = NULL;
+    }
+    if (p->viewport) {
+        wp_viewport_destroy(p->viewport);
+        p->viewport = NULL;
+    }
+#endif
+    p->scale_120 = 0;
+}
+
+void tr_panel_fractional_disconnect(tr_wl_panel_t *p) {
+    if (!p) return;
+#ifdef TAILREMOTE_HAS_FRACTIONAL_SCALE
+    if (p->fractional_scale_mgr) {
+        wp_fractional_scale_manager_v1_destroy(p->fractional_scale_mgr);
+        p->fractional_scale_mgr = NULL;
+    }
+    if (p->viewporter) {
+        wp_viewporter_destroy(p->viewporter);
+        p->viewporter = NULL;
+    }
+#endif
+}
+
+void tr_panel_apply_surface_scale(tr_wl_panel_t *p, bool use_viewport) {
+    if (!p || !p->surface) return;
+#ifdef TAILREMOTE_HAS_FRACTIONAL_SCALE
+    if (use_viewport && p->viewport) {
+        wl_surface_set_buffer_scale(p->surface, 1);
+        wp_viewport_set_destination(p->viewport, p->width, p->height);
+        return;
+    }
+#else
+    (void)use_viewport;
+#endif
+    wl_surface_set_buffer_scale(p->surface, p->scale);
 }
 
 static void on_xdg_wm_base_ping(void *data, struct xdg_wm_base *wm_base, uint32_t serial) {
@@ -523,6 +676,14 @@ static void on_registry_global(void *data, struct wl_registry *reg, uint32_t nam
     } else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0 && !p->decoration_mgr) {
         p->decoration_mgr = (struct zxdg_decoration_manager_v1 *)wl_registry_bind(
             reg, name, &zxdg_decoration_manager_v1_interface, 1);
+#ifdef TAILREMOTE_HAS_FRACTIONAL_SCALE
+    } else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0 && !p->fractional_scale_mgr) {
+        p->fractional_scale_mgr = (struct wp_fractional_scale_manager_v1 *)wl_registry_bind(
+            reg, name, &wp_fractional_scale_manager_v1_interface, 1);
+    } else if (strcmp(iface, wp_viewporter_interface.name) == 0 && !p->viewporter) {
+        p->viewporter = (struct wp_viewporter *)wl_registry_bind(
+            reg, name, &wp_viewporter_interface, 1);
+#endif
     } else if (strcmp(iface, wl_seat_interface.name) == 0 && !p->seat) {
         uint32_t v = (version < 5) ? version : 5;
         p->seat = (struct wl_seat *)wl_registry_bind(reg, name, &wl_seat_interface, v);

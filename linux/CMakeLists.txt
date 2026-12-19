@@ -53,6 +53,14 @@ tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/idle-inhibit/idle-inh
 tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-output/xdg-output-unstable-v1.xml" "xdg-output-unstable-v1")
 tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml" "xdg-shell")
 tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml" "xdg-decoration-unstable-v1")
+set(TR_WL_FRACTIONAL_XML "${WAYLAND_PROTOCOLS_DIR}/staging/fractional-scale/fractional-scale-v1.xml")
+set(TR_WL_VIEWPORTER_XML "${WAYLAND_PROTOCOLS_DIR}/stable/viewporter/viewporter.xml")
+set(TR_HAS_FRACTIONAL_SCALE 0)
+if(EXISTS "${TR_WL_FRACTIONAL_XML}" AND EXISTS "${TR_WL_VIEWPORTER_XML}")
+  tr_add_wayland_protocol("${TR_WL_FRACTIONAL_XML}" "fractional-scale-v1")
+  tr_add_wayland_protocol("${TR_WL_VIEWPORTER_XML}" "viewporter")
+  set(TR_HAS_FRACTIONAL_SCALE 1)
+endif()
 
 set(TR_SHARED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../shared")
 
@@ -209,6 +217,9 @@ endif()
 if(SYSTEMD_FOUND)
   target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_SDBUS=1)
   target_link_libraries(tailremote PRIVATE PkgConfig::SYSTEMD)
+endif()
+if(TR_HAS_FRACTIONAL_SCALE)
+  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_FRACTIONAL_SCALE=1)
 endif()
 
 include(CTest)
@@ -440,6 +451,35 @@ if(BUILD_TESTING)
       DEPENDS "${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"
       COMMENT "Generating xdg-decoration-unstable-v1-server-protocol.h"
     )
+    set(_panel_csd_extra_srcs "")
+    if(TR_HAS_FRACTIONAL_SCALE)
+      set(_frac_srv_hdr "${CMAKE_CURRENT_BINARY_DIR}/fractional-scale-v1-server-protocol.h")
+      add_custom_command(
+        OUTPUT "${_frac_srv_hdr}"
+        COMMAND ${WAYLAND_SCANNER} server-header
+          "${TR_WL_FRACTIONAL_XML}"
+          "${_frac_srv_hdr}"
+        DEPENDS "${TR_WL_FRACTIONAL_XML}"
+        COMMENT "Generating fractional-scale-v1-server-protocol.h"
+      )
+      set(_vp_srv_hdr "${CMAKE_CURRENT_BINARY_DIR}/viewporter-server-protocol.h")
+      add_custom_command(
+        OUTPUT "${_vp_srv_hdr}"
+        COMMAND ${WAYLAND_SCANNER} server-header
+          "${TR_WL_VIEWPORTER_XML}"
+          "${_vp_srv_hdr}"
+        DEPENDS "${TR_WL_VIEWPORTER_XML}"
+        COMMENT "Generating viewporter-server-protocol.h"
+      )
+      list(APPEND _panel_csd_extra_srcs
+        "${CMAKE_CURRENT_BINARY_DIR}/fractional-scale-v1-protocol.c"
+        "${CMAKE_CURRENT_BINARY_DIR}/fractional-scale-v1-client-protocol.h"
+        "${CMAKE_CURRENT_BINARY_DIR}/viewporter-protocol.c"
+        "${CMAKE_CURRENT_BINARY_DIR}/viewporter-client-protocol.h"
+        "${_frac_srv_hdr}"
+        "${_vp_srv_hdr}"
+      )
+    endif()
     add_executable(test_wl_panel_csd
       tests/test_wl_panel_csd.c
       src/panel/tr_panel_wayland.c
@@ -474,6 +514,7 @@ if(BUILD_TESTING)
       "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-client-protocol.h"
       "${_xdg_shell_srv_hdr}"
       "${_xdg_deco_srv_hdr}"
+      ${_panel_csd_extra_srcs}
     )
     target_include_directories(test_wl_panel_csd PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -499,6 +540,9 @@ if(BUILD_TESTING)
     if(SYSTEMD_FOUND)
       target_compile_definitions(test_wl_panel_csd PRIVATE TAILREMOTE_HAS_SDBUS=1)
       target_link_libraries(test_wl_panel_csd PRIVATE PkgConfig::SYSTEMD)
+    endif()
+    if(TR_HAS_FRACTIONAL_SCALE)
+      target_compile_definitions(test_wl_panel_csd PRIVATE TAILREMOTE_HAS_FRACTIONAL_SCALE=1)
     endif()
     add_test(NAME test_wl_panel_csd COMMAND test_wl_panel_csd)
   endif()

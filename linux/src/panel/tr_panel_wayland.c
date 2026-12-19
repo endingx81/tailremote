@@ -184,8 +184,12 @@ static void handle_omarchy_inotify(tr_wl_panel_t *p) {
 static void draw_and_commit(tr_wl_panel_t *p) {
     if (!p->configured || !p->surface || !p->shm) return;
 
-    int phys_w = p->width * p->scale;
-    int phys_h = p->height * p->scale;
+    int phys_w = 0, phys_h = 0;
+    double sx = 1.0, sy = 1.0;
+    bool use_viewport = false;
+    tr_panel_compute_buffer_size(p->width, p->height, p->scale, p->scale_120,
+                                 p->viewport != NULL,
+                                 &phys_w, &phys_h, &sx, &sy, &use_viewport);
     tr_shm_buf_t *slot = !p->bufs[0].busy ? &p->bufs[0]
                        : !p->bufs[1].busy ? &p->bufs[1]
                                           : NULL;
@@ -207,14 +211,14 @@ static void draw_and_commit(tr_wl_panel_t *p) {
         return;
     }
 
-    tr_panel_render(&p->gfx, cr, p->scale, &p->layout, &p->pal, &p->state,
+    tr_panel_render(&p->gfx, cr, sx, sy, &p->layout, &p->pal, &p->state,
                     p->scroll_y, p->hovered, p->pressed, tr_panel_monotonic_ms());
     p->gfx.surface_flush(surf);
     p->gfx.destroy(cr);
     p->gfx.surface_destroy(surf);
 
     slot->busy = true;
-    wl_surface_set_buffer_scale(p->surface, p->scale);
+    tr_panel_apply_surface_scale(p, use_viewport);
     wl_surface_attach(p->surface, slot->buffer, 0, 0);
     wl_surface_damage(p->surface, 0, 0, p->width, p->height);
     wl_surface_commit(p->surface);
@@ -368,6 +372,7 @@ bool tr_panel_wayland_create_window(tr_wl_panel_t *p) {
     p->surface = wl_compositor_create_surface(p->compositor);
     if (!p->surface) return false;
     wl_surface_add_listener(p->surface, &tr_panel_surface_listener, p);
+    tr_panel_fractional_attach(p);
 
     p->xdg_surface = xdg_wm_base_get_xdg_surface(p->wm_base, p->surface);
     if (!p->xdg_surface) return false;
@@ -417,6 +422,7 @@ void tr_panel_wayland_destroy_window(tr_wl_panel_t *p) {
         xdg_surface_destroy(p->xdg_surface);
         p->xdg_surface = NULL;
     }
+    tr_panel_fractional_detach(p);
     if (p->surface) {
         wl_surface_destroy(p->surface);
         p->surface = NULL;
@@ -457,6 +463,7 @@ void tr_panel_wayland_disconnect(tr_wl_panel_t *p) {
         zxdg_decoration_manager_v1_destroy(p->decoration_mgr);
         p->decoration_mgr = NULL;
     }
+    tr_panel_fractional_disconnect(p);
     if (p->wm_base) {
         xdg_wm_base_destroy(p->wm_base);
         p->wm_base = NULL;
@@ -547,6 +554,7 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
 
     if (p.gfx.has_wlcursor) {
         p.cursor_theme = p.gfx.wl_cursor_theme_load(NULL, 24, p.shm);
+        p.cursor_scale = 1;
         p.cursor_surface = wl_compositor_create_surface(p.compositor);
     }
 

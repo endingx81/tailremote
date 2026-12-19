@@ -31,6 +31,8 @@ typedef struct {
     struct wl_shm *shm;
     struct xdg_wm_base *wm_base;
     struct zxdg_decoration_manager_v1 *decoration_mgr;
+    struct wp_fractional_scale_manager_v1 *fractional_scale_mgr;
+    struct wp_viewporter *viewporter;
     struct wl_seat *seat;
     struct wl_pointer *pointer;
     struct wl_keyboard *keyboard;
@@ -39,17 +41,21 @@ typedef struct {
     struct xdg_surface *xdg_surface;
     struct xdg_toplevel *xdg_toplevel;
     struct zxdg_toplevel_decoration_v1 *toplevel_decoration;
+    struct wp_fractional_scale_v1 *fractional_scale;
+    struct wp_viewport *viewport;
     uint32_t pending_decoration_mode;
     bool has_pending_decoration_mode;
 
     struct wl_cursor_theme *cursor_theme;
     struct wl_surface *cursor_surface;
     uint32_t pointer_enter_serial;
+    int cursor_scale;
     bool cursor_is_pointer;
 
     tr_output_info_t outputs[8];
     size_t output_count;
     int scale;
+    uint32_t scale_120;
 
     tr_shm_buf_t bufs[2];
     int width;
@@ -179,4 +185,15 @@ bool tr_panel_wayland_connect(tr_wl_panel_t *p);
 bool tr_panel_wayland_create_window(tr_wl_panel_t *p);
 void tr_panel_wayland_destroy_window(tr_wl_panel_t *p);
 void tr_panel_wayland_disconnect(tr_wl_panel_t *p);
+void tr_panel_compute_buffer_size(int logical_w, int logical_h,
+                                  int int_scale, uint32_t scale_120,
+                                  bool has_viewport,
+                                  int *out_phys_w, int *out_phys_h,
+                                  double *out_sx, double *out_sy,
+                                  bool *out_use_viewport);
+int tr_panel_cursor_applied_scale(uint32_t img_w, uint32_t img_h, int desired_scale);
+void tr_panel_fractional_attach(tr_wl_panel_t *p);
+void tr_panel_fractional_detach(tr_wl_panel_t *p);
+void tr_panel_fractional_disconnect(tr_wl_panel_t *p);
+void tr_panel_apply_surface_scale(tr_wl_panel_t *p, bool use_viewport);
 void tr_panel_fuzz_step(tr_wl_panel_t *p, uint64_t *rng);

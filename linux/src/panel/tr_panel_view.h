@@ -337,7 +337,7 @@ void tr_panel_draw_share_action_btn(const tr_gfx_t *g, cairo_t *cr, tr_rect_t r,
                                     bool ready, bool copied, bool has_ai_cli,
                                     bool hot, bool prs);
 
-void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
+void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scale_y,
                      tr_layout_t *l, const tr_palette_t *pal,
                      const tr_panel_state_t *st, double scroll_y,
                      tr_hit_t hovered, tr_hit_t pressed, int64_t now_ms);

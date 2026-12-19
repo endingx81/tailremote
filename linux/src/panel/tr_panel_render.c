@@ -17,7 +17,7 @@ static const char *friendly_ts_subtitle(const tr_panel_state_t *st) {
     return st->url[0] ? "Scan QR or copy link to connect" : "Tailscale isn't connected";
 }
 
-void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
+void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scale_y,
                      tr_layout_t *l, const tr_palette_t *pal,
                      const tr_panel_state_t *st, double scroll_y,
                      tr_hit_t hovered, tr_hit_t pressed, int64_t now_ms) {
@@ -37,7 +37,7 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, int scale,
     const tr_text_style_t f_footer  = { "Inter, Sans", 12.0, TR_PANGO_WEIGHT_NORMAL, TR_PANGO_ALIGN_LEFT, TR_PANGO_ELLIPSIZE_END };
 
     g->save(cr);
-    g->scale(cr, (double)scale, (double)scale);
+    g->scale(cr, scale_x, scale_y);
 
     /* 1. Window background */
     tr_panel_set_color(g, cr, pal->bg);
