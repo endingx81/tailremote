@@ -25,6 +25,9 @@ bool tr_update_semver_is_newer(const char *remote, const char *local);
 /* Return true if url is a safe http(s) URL without whitespace or shell metacharacters. */
 bool tr_update_is_safe_url(const char *url);
 
+/* Return the manifest platform key for the current Linux distribution and architecture. */
+const char *tr_update_platform_key(void);
+
 /*
  * Parse a latest.json manifest and compare against current_version.
  * Returns true if JSON is a valid manifest with a valid semver version (setting out->available
@@ -34,9 +37,18 @@ bool tr_update_parse_manifest(const char *json, size_t json_len,
                               const char *current_version,
                               tr_update_info_t *out);
 
-/* Format the Arch/Omarchy pacman upgrade command for an available update. */
+bool tr_update_parse_manifest_for_platform(const char *json, size_t json_len,
+                                           const char *current_version,
+                                           const char *platform_key,
+                                           tr_update_info_t *out);
+
+/* Format the package upgrade command for an available update. */
 bool tr_update_format_command(const char *latest_version, const char *pkg_url,
                               char *out, size_t cap);
+
+bool tr_update_format_command_for_platform(const char *latest_version, const char *pkg_url,
+                                           const char *platform_key,
+                                           char *out, size_t cap);
 
 /* Build argv[] for a known terminal launcher; returns false if term is unrecognized. */
 bool tr_update_build_terminal_argv(const char *term, const char *cmd, const char *script,

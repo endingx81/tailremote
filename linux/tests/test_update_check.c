@@ -83,7 +83,6 @@ static void test_semver_comparisons(void) {
 static void test_manifest_parsing(void) {
     tr_update_info_t info;
 
-    /* Valid full latest.json matching updates.tailremote.com schema */
     const char *full_json =
         "{"
         "  \"version\": \"2.2.0\","
@@ -93,10 +92,24 @@ static void test_manifest_parsing(void) {
         "      \"version\": \"2.2.0\","
         "      \"urls\": [\"https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst\"],"
         "      \"sha256\": \"0123456789abcdef\""
+        "    },"
+        "    \"linux-deb-amd64\": {"
+        "      \"version\": \"2.2.0\","
+        "      \"urls\": [\"https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/tailremote_2.2.0_amd64.deb\"],"
+        "      \"sha256\": \"fedcba9876543210\""
+        "    },"
+        "    \"linux-deb-arm64\": {"
+        "      \"version\": \"2.2.1\","
+        "      \"urls\": [\"https://dl.tailremote.com/releases/v2.2.1/tailremote_2.2.1_arm64.deb\"],"
+        "      \"sha256\": \"1122334455667788\""
         "    }"
         "  }"
         "}";
     CHECK(tr_update_parse_manifest(full_json, strlen(full_json), "2.1.0", &info));
+    CHECK(info.available == true);
+    CHECK(info.pkg_url[0] != '\0');
+
+    CHECK(tr_update_parse_manifest_for_platform(full_json, strlen(full_json), "2.1.0", "linux-arch-x86_64", &info));
     CHECK(info.available == true);
     CHECK(strcmp(info.current, "2.1.0") == 0);
     CHECK(strcmp(info.latest, "2.2.0") == 0);
@@ -104,12 +117,22 @@ static void test_manifest_parsing(void) {
     CHECK(strcmp(info.release_url, "https://github.com/LewisOrton/tailremote/releases/tag/v2.2.0") == 0);
     CHECK(strcmp(info.pkg_url, "https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst") == 0);
 
+    CHECK(tr_update_parse_manifest_for_platform(full_json, strlen(full_json), "2.1.0", "linux-deb-amd64", &info));
+    CHECK(info.available == true);
+    CHECK(strcmp(info.latest, "2.2.0") == 0);
+    CHECK(strcmp(info.pkg_url, "https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/tailremote_2.2.0_amd64.deb") == 0);
+
+    CHECK(tr_update_parse_manifest_for_platform(full_json, strlen(full_json), "2.2.0", "linux-deb-arm64", &info));
+    CHECK(info.available == true);
+    CHECK(strcmp(info.latest, "2.2.1") == 0);
+    CHECK(strcmp(info.pkg_url, "https://dl.tailremote.com/releases/v2.2.1/tailremote_2.2.1_arm64.deb") == 0);
+
     /* Up-to-date and downgrade cases */
-    CHECK(tr_update_parse_manifest(full_json, strlen(full_json), "2.2.0", &info));
+    CHECK(tr_update_parse_manifest_for_platform(full_json, strlen(full_json), "2.2.0", "linux-arch-x86_64", &info));
     CHECK(info.available == false);
     CHECK(strcmp(info.latest, "2.2.0") == 0);
 
-    CHECK(tr_update_parse_manifest(full_json, strlen(full_json), "2.3.0", &info));
+    CHECK(tr_update_parse_manifest_for_platform(full_json, strlen(full_json), "2.3.0", "linux-arch-x86_64", &info));
     CHECK(info.available == false);
 
     /* Minimal manifest with custom releaseUrl */
@@ -123,7 +146,7 @@ static void test_manifest_parsing(void) {
     /* Platform-specific version overrides top-level version */
     const char *plat_override =
         "{\"version\":\"2.1.0\",\"platforms\":{\"linux-arch-x86_64\":{\"version\":\"2.2.3\"}}}";
-    CHECK(tr_update_parse_manifest(plat_override, strlen(plat_override), "2.1.0", &info));
+    CHECK(tr_update_parse_manifest_for_platform(plat_override, strlen(plat_override), "2.1.0", "linux-arch-x86_64", &info));
     CHECK(info.available == true);
     CHECK(strcmp(info.latest, "2.2.3") == 0);
 
@@ -144,32 +167,65 @@ static void test_manifest_parsing(void) {
 }
 
 static void test_command_formatting(void) {
-    char cmd[512];
+    char cmd[640];
 
-    /* Trusted GitHub pkg URL is preserved and single-quoted */
-    CHECK(tr_update_format_command(
+    /* Arch: trusted GitHub pkg URL is preserved and single-quoted */
+    CHECK(tr_update_format_command_for_platform(
         "2.2.0",
         "https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst?download=1",
+        "linux-arch-x86_64",
         cmd, sizeof(cmd)));
     CHECK(strstr(cmd, "sudo pacman -U 'https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst?download=1'") != NULL);
     CHECK(strstr(cmd, "systemctl --user restart tailremote-host.service") != NULL);
 
     /* Single quote in pkg URL is rejected and falls back to canonical GitHub URL */
     CHECK(!tr_update_is_safe_url("https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/a'b.pkg.tar.zst"));
-    CHECK(tr_update_format_command(
+    CHECK(tr_update_format_command_for_platform(
         "2.2.0",
         "https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/a'b.pkg.tar.zst",
+        "linux-arch-x86_64",
         cmd, sizeof(cmd)));
     CHECK(strstr(cmd, "a'b") == NULL);
     CHECK(strstr(cmd, "'https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst'") != NULL);
 
     /* Untrusted / shell-injection pkg URL falls back to canonical GitHub URL */
-    CHECK(tr_update_format_command(
+    CHECK(tr_update_format_command_for_platform(
         "2.2.0",
         "https://evil.example.com/pkg;rm -rf /",
+        "linux-arch-x86_64",
         cmd, sizeof(cmd)));
     CHECK(strstr(cmd, "evil.example.com") == NULL);
     CHECK(strstr(cmd, "'https://github.com/LewisOrton/tailremote/releases/download/v2.2.0/tailremote-2.2.0-1-x86_64.pkg.tar.zst'") != NULL);
+
+    /* Debian/Ubuntu amd64: trusted URL + apt-get install */
+    CHECK(tr_update_format_command_for_platform(
+        "2.4.0",
+        "https://dl.tailremote.com/releases/v2.4.0/tailremote_2.4.0_amd64.deb",
+        "linux-deb-amd64",
+        cmd, sizeof(cmd)));
+    CHECK(strstr(cmd, "/tmp/tailremote-2.4.0-amd64.deb") != NULL);
+    CHECK(strstr(cmd, "'https://dl.tailremote.com/releases/v2.4.0/tailremote_2.4.0_amd64.deb'") != NULL);
+    CHECK(strstr(cmd, "sudo apt-get install -y") != NULL);
+    CHECK(strstr(cmd, "systemctl --user restart tailremote-host.service") != NULL);
+
+    /* Debian/Ubuntu arm64: untrusted URL falls back to canonical GitHub arm64 .deb URL */
+    CHECK(tr_update_format_command_for_platform(
+        "2.4.0",
+        "https://evil.example.com/bad.deb",
+        "linux-deb-arm64",
+        cmd, sizeof(cmd)));
+    CHECK(strstr(cmd, "evil.example.com") == NULL);
+    CHECK(strstr(cmd, "/tmp/tailremote-2.4.0-arm64.deb") != NULL);
+    CHECK(strstr(cmd, "'https://github.com/LewisOrton/tailremote/releases/download/v2.4.0/tailremote_2.4.0_arm64.deb'") != NULL);
+    CHECK(strstr(cmd, "sudo apt-get install -y") != NULL);
+
+    /* Default platform key is valid and formats a command */
+    const char *plat = tr_update_platform_key();
+    CHECK(strcmp(plat, "linux-arch-x86_64") == 0 ||
+          strcmp(plat, "linux-deb-amd64") == 0 ||
+          strcmp(plat, "linux-deb-arm64") == 0);
+    CHECK(tr_update_format_command("2.4.0", NULL, cmd, sizeof(cmd)));
+    CHECK(strstr(cmd, "systemctl --user restart tailremote-host.service") != NULL);
 
     /* Invalid version fails */
     CHECK(!tr_update_format_command("2.2.0;id", NULL, cmd, sizeof(cmd)));
