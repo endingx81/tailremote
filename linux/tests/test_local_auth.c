@@ -1,6 +1,7 @@
 #include "tr_settings.h"
 #include "tailhttp/tailhttp.h"
 
+#undef NDEBUG
 #include <assert.h>
 #include <fcntl.h>
 #include <limits.h>

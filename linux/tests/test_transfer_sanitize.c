@@ -1,5 +1,6 @@
 #include "transfer/tr_transfer_internal.h"
 
+#undef NDEBUG
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
