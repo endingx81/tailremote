@@ -590,3 +590,129 @@ def run_presentation_watchdog_check(cdp: CDPClient, session_id: str) -> None:
     ):
         raise RuntimeError(f"Real-browser presentation watchdog check failed: {res!r}")
 
+
+def run_ios_auto_hevc_check(
+    cdp: Any,
+    session_id: str,
+    status_state: dict[str, Any],
+    offer_requests: list[dict[str, Any]],
+    wait_until: Any,
+) -> None:
+    """Verify minified viewer auto-selects H.265 on iOS WebKit when smooth is false."""
+    prev_codecs = list(status_state.get("codecs", []))
+    prev_displays = list(status_state.get("displays", []))
+    ios_ua = (
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) "
+        "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.3 Mobile/15E148 Safari/604.1"
+    )
+    desktop_ua = (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+    )
+    status_state["codecs"] = ["H265", "H264"]
+    status_state["displays"] = [
+        {"id": 1, "name": "Main", "width": 1920, "height": 1080, "pixelWidth": 2560, "pixelHeight": 1440, "main": True}
+    ]
+    try:
+        cdp.call("Emulation.setUserAgentOverride", {"userAgent": ios_ua}, session_id)
+        cdp.evaluate(
+            """(() => {
+              window.__trOrigCreateOffer = RTCPeerConnection.prototype.createOffer;
+              window.__trOrigSetLocal = RTCPeerConnection.prototype.setLocalDescription;
+              window.__trOrigSetRemote = RTCPeerConnection.prototype.setRemoteDescription;
+              window.__trOrigSetCodecPrefs = RTCRtpTransceiver.prototype.setCodecPreferences;
+              window.__trOrigGetCaps = RTCRtpReceiver.getCapabilities;
+              window.__trOrigMc = Object.getOwnPropertyDescriptor(Navigator.prototype, 'mediaCapabilities');
+              window.__trLastCodecPrefs = [];
+              localStorage.removeItem('tr.codec');
+              localStorage.setItem('tr.mc.v1', JSON.stringify({
+                ua: navigator.userAgent,
+                map: {
+                  'hevc:150:2560x1440@60': false,
+                  'hevc:123:2560x1440@60': false,
+                  'hevc:120:1920x1080@60': false,
+                  'hevc:93:1280x720@60': false,
+                },
+              }));
+              RTCRtpReceiver.getCapabilities = (kind) => kind === 'video'
+                ? { codecs: [
+                    { mimeType: 'video/H264', clockRate: 90000, sdpFmtpLine: 'packetization-mode=1;profile-level-id=640033' },
+                    { mimeType: 'video/H265', clockRate: 90000, sdpFmtpLine: '' },
+                  ] }
+                : window.__trOrigGetCaps.call(RTCRtpReceiver, kind);
+              RTCRtpTransceiver.prototype.setCodecPreferences = function(codecs) {
+                window.__trLastCodecPrefs = codecs.map((c) => c.mimeType);
+              };
+              Object.defineProperty(navigator, 'mediaCapabilities', {
+                configurable: true,
+                value: {
+                  async decodingInfo(cfg) {
+                    const ct = String(cfg?.video?.contentType || '');
+                    if (/h265/i.test(ct)) return { supported: true, smooth: false, powerEfficient: true };
+                    return { supported: true, smooth: true, powerEfficient: true };
+                  },
+                },
+              });
+              const offerSdp = [
+                'v=0', 'o=- 1 2 IN IP4 127.0.0.1', 's=-', 't=0 0',
+                'm=video 9 UDP/TLS/RTP/SAVPF 96 97',
+                'a=rtpmap:96 H265/90000',
+                'a=rtpmap:97 H264/90000',
+                'a=fmtp:97 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f',
+                '',
+              ].join('\\r\\n');
+              RTCPeerConnection.prototype.createOffer = async () => ({ type: 'offer', sdp: offerSdp });
+              RTCPeerConnection.prototype.setLocalDescription = async function(desc) {
+                Object.defineProperty(this, 'localDescription', { configurable: true, value: desc });
+                Object.defineProperty(this, 'iceGatheringState', { configurable: true, value: 'complete' });
+              };
+              RTCPeerConnection.prototype.setRemoteDescription = async () => {};
+            })()""",
+            session_id,
+        )
+        base_len = len(offer_requests)
+        cdp.evaluate("document.getElementById('reconnect').click()", session_id)
+        wait_until(lambda: len(offer_requests) > base_len, "iOS Auto HEVC /api/offer request")
+        ios_offer = offer_requests[-1]
+        ios_cache = cdp.evaluate("JSON.parse(localStorage.getItem('tr.mc.v1') || '{}')", session_id)
+        if (
+            ios_offer.get("preferredCodec") != "H265"
+            or (ios_offer.get("hevcLevel") or 0) < 150
+            or "a=fmtp:96 level-id=150;tx-mode=SRST" not in str(ios_offer.get("sdp", ""))
+            or ios_cache.get("map", {}).get("hevc:150:2560x1440@60") is not False
+            or ios_cache.get("map", {}).get("hevc-pe:150:2560x1440@60") is not True
+        ):
+            raise RuntimeError(f"iOS Auto HEVC offer failed: offer={ios_offer!r}, cache={ios_cache!r}")
+
+        cdp.call("Emulation.setUserAgentOverride", {"userAgent": desktop_ua}, session_id)
+        base_len = len(offer_requests)
+        cdp.evaluate("document.getElementById('reconnect').click()", session_id)
+        wait_until(lambda: len(offer_requests) > base_len, "Desktop Auto HEVC /api/offer request")
+        desktop_offer = offer_requests[-1]
+        if desktop_offer.get("preferredCodec") == "H265":
+            raise RuntimeError(f"Desktop browser must not auto-select H265 when smooth=false: {desktop_offer!r}")
+    finally:
+        status_state["codecs"] = prev_codecs
+        status_state["displays"] = prev_displays
+        cdp.call("Emulation.setUserAgentOverride", {"userAgent": desktop_ua}, session_id)
+        cdp.evaluate(
+            """(() => {
+              localStorage.removeItem('tr.mc.v1');
+              if (window.__trOrigCreateOffer) RTCPeerConnection.prototype.createOffer = window.__trOrigCreateOffer;
+              if (window.__trOrigSetLocal) RTCPeerConnection.prototype.setLocalDescription = window.__trOrigSetLocal;
+              if (window.__trOrigSetRemote) RTCPeerConnection.prototype.setRemoteDescription = window.__trOrigSetRemote;
+              if (window.__trOrigSetCodecPrefs) RTCRtpTransceiver.prototype.setCodecPreferences = window.__trOrigSetCodecPrefs;
+              if (window.__trOrigGetCaps) RTCRtpReceiver.getCapabilities = window.__trOrigGetCaps;
+              if (window.__trOrigMc) Object.defineProperty(navigator, 'mediaCapabilities', window.__trOrigMc);
+              else delete navigator.mediaCapabilities;
+              delete window.__trOrigCreateOffer;
+              delete window.__trOrigSetLocal;
+              delete window.__trOrigSetRemote;
+              delete window.__trOrigSetCodecPrefs;
+              delete window.__trOrigGetCaps;
+              delete window.__trOrigMc;
+              delete window.__trLastCodecPrefs;
+            })()""",
+            session_id,
+        )
+

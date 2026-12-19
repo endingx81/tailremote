@@ -30,6 +30,7 @@ if __package__:
         SmokeHTTPHandler,
         find_chrome,
         launch_chrome,
+        run_ios_auto_hevc_check,
         run_presentation_watchdog_check,
         run_swap_ctrl_cmd_check,
     )
@@ -41,6 +42,7 @@ else:
         SmokeHTTPHandler,
         find_chrome,
         launch_chrome,
+        run_ios_auto_hevc_check,
         run_presentation_watchdog_check,
         run_swap_ctrl_cmd_check,
     )
@@ -747,6 +749,9 @@ def main() -> int:
 
             # 8) Real-browser rVFC + srcObject rebind recovery check
             run_presentation_watchdog_check(cdp, session_id)
+
+            # 9) Real-browser iOS WebKit Auto H.265 selection with stale cache
+            run_ios_auto_hevc_check(cdp, session_id, status_state, offer_requests, wait_until)
 
             time.sleep(0.15)
 

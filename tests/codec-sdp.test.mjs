@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { probeHEVCLevel, setAudioOffer, setViewerOffer } from '../web/codec.js';
+import { probeHEVCLevel, setAudioOffer, setViewerOffer, supportsEfficientHEVC } from '../web/codec.js';
 
 function makePc(offerSdp, failPredicate = null) {
   const calls = [];
@@ -125,10 +125,14 @@ const MAIN_AND_BASELINE_SDP = [
   '',
 ].join('\r\n');
 
-function withMockMediaCapabilities(decodingInfo, fn) {
+function withMockMediaCapabilities(decodingInfo, fn, opts = {}) {
   const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const store = new Map();
+  const userAgent = opts.userAgent ?? 'linux-chrome-test';
+  if (opts.initialCache) {
+    store.set('tr.mc.v1', JSON.stringify({ ua: userAgent, map: opts.initialCache }));
+  }
   Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
     value: {
@@ -139,7 +143,11 @@ function withMockMediaCapabilities(decodingInfo, fn) {
   });
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
-    value: { userAgent: 'linux-chrome-test', mediaCapabilities: { decodingInfo } },
+    value: {
+      userAgent,
+      maxTouchPoints: opts.maxTouchPoints ?? 0,
+      mediaCapabilities: { decodingInfo },
+    },
   });
   return Promise.resolve().then(fn).finally(() => {
     if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
@@ -290,4 +298,71 @@ test('setViewerOffer scopes H265 fmtp insertion to m=video when m=audio reuses t
     assert.match(out, /a=rtpmap:35 opus\/48000\/2\r\na=fmtp:35 minptime=10;useinbandfec=1;stereo=1\r\n/);
     assert.match(out, /a=rtpmap:35 H265\/90000\r\na=fmtp:35 level-id=150;tx-mode=SRST\r\n/);
   });
+});
+
+const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1';
+const IPADOS_DESKTOP_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Safari/605.1.15';
+const ANDROID_UA = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36';
+const IOS_RECEIVER_CODECS = [{ mimeType: 'video/H264' }, { mimeType: 'video/H265' }];
+
+test('supportsEfficientHEVC and setViewerOffer enable auto HEVC on iPhone even with stale hevc cache', async () => {
+  const display = { pixelWidth: 2560, pixelHeight: 1440 };
+  const staleCache = {
+    'hevc:150:2560x1440@60': false,
+    'hevc:123:1920x1080@60': false,
+    'hevc:120:1408x792@60': false,
+    'hevc:93:994x558@60': false,
+    'hevc:90:700x392@60': false,
+    'hevc:63:466x262@60': false,
+    'hevc:60:328x184@60': false,
+    'hevc:30:128x72@60': false,
+  };
+  await withMockMediaCapabilities(async (cfg) => {
+    if (cfg.video.contentType.startsWith('video/H265')) {
+      return { supported: true, smooth: false, powerEfficient: true };
+    }
+    return { supported: true, smooth: true, powerEfficient: true };
+  }, async () => {
+    assert.equal(await supportsEfficientHEVC(['H264', 'H265'], IOS_RECEIVER_CODECS, display, 60), true);
+    assert.equal(await probeHEVCLevel(display, 60, true, 1), 150);
+    const pc = makePc(SAFARI_HEVC_SDP);
+    const meta = await setViewerOffer(pc, display, 60, 'auto');
+    assert.equal(meta.hevcLevel, 150);
+    assert.match(pc.calls.at(-1), /a=rtpmap:35 H265\/90000\r\na=fmtp:35 level-id=150;tx-mode=SRST\r\n/);
+  }, { userAgent: IPHONE_UA, maxTouchPoints: 5, initialCache: staleCache });
+});
+
+test('supportsEfficientHEVC enables auto HEVC on iPadOS desktop-mode UA', async () => {
+  const display = { pixelWidth: 2560, pixelHeight: 1440 };
+  await withMockMediaCapabilities(async () => (
+    { supported: true, smooth: false, powerEfficient: true }
+  ), async () => {
+    assert.equal(await supportsEfficientHEVC(['H264', 'H265'], IOS_RECEIVER_CODECS, display, 60), true);
+  }, { userAgent: IPADOS_DESKTOP_UA, maxTouchPoints: 5 });
+});
+
+test('supportsEfficientHEVC stays false on non-iOS desktop and Android when smooth is false', async () => {
+  const display = { pixelWidth: 2560, pixelHeight: 1440 };
+  for (const opts of [
+    { userAgent: IPADOS_DESKTOP_UA, maxTouchPoints: 0 },
+    { userAgent: ANDROID_UA, maxTouchPoints: 5 },
+    { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/135.0.0.0 Safari/537.36', maxTouchPoints: 0 },
+  ]) {
+    await withMockMediaCapabilities(async () => (
+      { supported: true, smooth: false, powerEfficient: true }
+    ), async () => {
+      assert.equal(await supportsEfficientHEVC(['H264', 'H265'], IOS_RECEIVER_CODECS, display, 60), false);
+    }, opts);
+  }
+});
+
+test('supportsEfficientHEVC stays false on iOS when powerEfficient is false while forced probe falls back', async () => {
+  const display = { pixelWidth: 2560, pixelHeight: 1440 };
+  await withMockMediaCapabilities(async () => (
+    { supported: true, smooth: false, powerEfficient: false }
+  ), async () => {
+    assert.equal(await supportsEfficientHEVC(['H264', 'H265'], IOS_RECEIVER_CODECS, display, 60), false);
+    assert.equal(await probeHEVCLevel(display, 60, true, 1), null);
+    assert.equal(await probeHEVCLevel(display, 60, false, 1), 150);
+  }, { userAgent: IPHONE_UA, maxTouchPoints: 5 });
 });
