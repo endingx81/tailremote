@@ -267,29 +267,25 @@ final class AppUpdater {
         activeCancel = { task.cancel() }
     }
 
+    static func supportsArm64XzOTA(osVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> Bool {
+        osVersion.majorVersion >= 14
+    }
+
     @inline(never)
-    private func release(from manifest: UpdateManifest, installed: InstalledAppBundle) -> UpdateRelease? {
+    func release(from manifest: UpdateManifest, installed: InstalledAppBundle, osVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> UpdateRelease? {
         guard let asset = manifest.assetForCurrentMac(),
               let version = asset.version ?? manifest.version,
               SemVer.isNewer(version, than: installed.version) else {
             return nil
         }
-        let xzURLs = asset.resolvedXzURLs
-        let selectedURLs: [URL]
-        let selectedSha256: String
-        if !xzURLs.isEmpty, let xzSha = asset.xzSha256 {
-            selectedURLs = xzURLs
-            selectedSha256 = xzSha.lowercased()
-        } else {
-            selectedURLs = asset.resolvedURLs
-            selectedSha256 = asset.sha256.lowercased()
+        guard let selected = asset.preferredDownload(supportsArm64Xz: Self.supportsArm64XzOTA(osVersion: osVersion)) else {
+            return nil
         }
-        guard !selectedURLs.isEmpty else { return nil }
         return UpdateRelease(
             version: version,
             notes: manifest.localizedNotes(for: AppLanguage.shared.resolvedCode),
-            urls: selectedURLs,
-            sha256: selectedSha256
+            urls: selected.urls,
+            sha256: selected.sha256
         )
     }
 
