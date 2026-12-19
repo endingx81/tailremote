@@ -8,13 +8,19 @@ CokacRemote is a modified version of **[TailRemote](https://github.com/LewisOrto
 
 - **A remote password is required.** Every remote connection must enter a password set on the host before it can see the screen, send input, use the clipboard or transfer files. Until one is set, remote access is refused. Details and limits are in [SECURITY.md](SECURITY.md).
 - **Tailscale only.** Direct Network (LAN / other VPN) mode is disabled, because it would carry the password over plain HTTP.
-- **No auto-update and no prebuilt releases.** The hosts never contact an update server. Build from source.
+- **No auto-update.** The hosts never contact an update server. New versions are published as [releases](https://github.com/kstost/cokactail/releases) of this repository.
 - **Locale packs are served by the host** instead of a CDN.
 - **Renamed** (app, command `cokacremote`, bundle identifier `com.cokacdir.cokacremote`) so it does not collide with, or pass for, the original.
 
 Upstream's native iOS, Android and Steam apps are not expected to work with this fork, since they do not know the password step. Use a browser.
 
 For macOS there is also **[CokacRemote Viewer](https://github.com/kstost/cokactail-viewer)**, a small separate app that opens the host's web viewer in its own window and sends every key, including system shortcuts, to the remote desktop.
+
+## Download
+
+A signed and notarized macOS build (Apple Silicon, macOS 13 or later) is attached to each [release](https://github.com/kstost/cokactail/releases). Open the DMG, drag CokacRemote to Applications, and continue with [Use](#use). Each release names the git tag it was built from; that tag is its source code.
+
+There are no Windows or Linux downloads.
 
 ## Build
 

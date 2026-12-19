@@ -5,7 +5,7 @@ description: Autonomously install, configure networking, start, inspect, and tro
 
 # CokacRemote Agent Skill
 
-CokacRemote is an open-source (AGPL-3.0, `https://github.com/kstost/cokactail`) P2P remote desktop host for macOS (Apple Silicon, 13.0+), Windows (x64, 10/11), and Omarchy / Arch Linux (Hyprland, x86_64). It is a fork of CokacRemote by Lewis Orton (`https://github.com/kstost/cokactail`) that adds a required remote password and works over Tailscale only. It has no prebuilt releases and no auto-update: build it from source. **Only macOS is verified by the maintainer.** The Windows and Linux hosts are carried over from upstream with the fork's changes applied but untested; tell the user this before setting up on those platforms, and do not present such a setup as known to work.
+CokacRemote is an open-source (AGPL-3.0, `https://github.com/kstost/cokactail`) P2P remote desktop host for macOS (Apple Silicon, 13.0+), Windows (x64, 10/11), and Omarchy / Arch Linux (Hyprland, x86_64). It is a fork of CokacRemote by Lewis Orton (`https://github.com/kstost/cokactail`) that adds a required remote password and works over Tailscale only. It has no auto-update. A signed, notarized macOS build is attached to each release at `https://github.com/kstost/cokactail/releases`; Windows and Linux have no downloads and must be built from source. **Only macOS is verified by the maintainer.** The Windows and Linux hosts are carried over from upstream with the fork's changes applied but untested; tell the user this before setting up on those platforms, and do not present such a setup as known to work.
 
 ## Principles
 - **Reply in the user's language.** Fail fast on unsupported OS/arch (verified: macOS Apple Silicon 13.0+; unverified and without guarantee: Windows x64 10/11 and Omarchy / Arch Linux with Hyprland x86_64).
@@ -17,7 +17,8 @@ CokacRemote is an open-source (AGPL-3.0, `https://github.com/kstost/cokactail`) 
 - Set up Tailscale on the host yourself and remind the user to sign the viewing device into the same tailnet.
 
 ## 2. Install & Configure
-- There are no prebuilt downloads. Clone `https://github.com/kstost/cokactail` and build: `./macos/install.sh` (macOS, Swift 5.10+), `.\windows\build.ps1 -Architecture x64` (Windows, CMake 3.24+ / VS 2022 Build Tools), or `./tailrtc/scripts/build_mbedtls_min.sh && cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build linux/build` (Omarchy / Arch Linux). See `docs/DEVELOPMENT.md`.
+- **macOS**: download `CokacRemote-<version>-arm64.dmg` and `SHA256SUMS.txt` from `https://github.com/kstost/cokactail/releases/latest`, verify the SHA-256 checksum and the code signature (`codesign --verify --deep --strict`, `spctl -a -t open --context context:primary-signature`), and abort if either fails. Or build from source with `./macos/install.sh` (Swift 5.10+).
+- **Windows / Linux (unverified)**: no downloads. Build from a clone: `.\windows\build.ps1 -Architecture x64` (CMake 3.24+ / VS 2022 Build Tools), or `./tailrtc/scripts/build_mbedtls_min.sh && cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build linux/build`. See `docs/DEVELOPMENT.md`.
 - Install to a standard path and ensure `cokacremote` is on `PATH`:
   - **macOS**: Install `CokacRemote.app` to `/Applications` and symlink `CokacRemote.app/Contents/MacOS/CokacRemote` onto `PATH`.
   - **Windows**: Installer supports `/VERYSILENT`, may trigger UAC, adds `cokacremote` to `PATH`, and automatically creates the Windows Firewall allow rule for `CokacRemote.exe`, so no separate port 7444 rule is needed.

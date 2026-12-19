@@ -20,7 +20,7 @@ The security model above, including the remote password, has been checked by the
 
 ## Releases, Updates & Privacy
 
-- CokacRemote has no prebuilt releases and no update feed. The hosts never contact an update server; build from source at `https://github.com/kstost/cokactail`.
+- CokacRemote has no update feed: the hosts never contact an update server. macOS builds are published as GitHub releases of `https://github.com/kstost/cokactail`, signed with a Developer ID certificate and notarized by Apple, with SHA-256 checksums in `SHA256SUMS.txt` and the git tag they were built from. There are no Windows or Linux builds.
 - CokacRemote collects zero telemetry, analytics, or user data. All video, audio, and input stays peer-to-peer on your own network.
 - On Windows, the optional virtual display driver is downloaded from the driver project's GitHub release, with upstream TailRemote's download host as a hash-pinned fallback mirror.
 

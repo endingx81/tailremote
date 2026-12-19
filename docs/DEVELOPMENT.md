@@ -46,22 +46,21 @@ COKACREMOTE_WEBRTC_LOCAL_PATH=/path/to/WebRTC.xcframework swift test --package-p
 
 ---
 
-## Packaging & Notarization (macOS Release)
+## Releasing (macOS)
 
-To build a signed `.dmg` and `.zip` for distribution (requires a `Developer ID Application` certificate):
+A release is a signed, notarized DMG built from a commit and tagged. It needs a `Developer ID Application` certificate in the keychain and an Apple ID with an app-specific password for notarization.
 
 ```sh
-# One-time setup for Apple notarization credentials
-xcrun notarytool store-credentials cokacremote \
-  --apple-id <your-apple-id> \
-  --team-id <YOUR_TEAM_ID> \
-  --password <app-specific-password>
-
-# Build, sign with hardened runtime, notarize, and staple
-NOTARY_PROFILE=cokacremote ./macos/release.sh
+# 1. Raise the version (both keys) in macos/Packaging/Info.plist and commit.
+# 2. On a Mac, in a clean checkout of that commit:
+scripts/make-dmg.sh
 ```
 
-Output artifacts are written to `macos/dist/`.
+`scripts/make-dmg.sh` checks that the tree is committed and the version is new, finds the certificate, sets up the notarization profile the first time (it asks for the Apple ID and stores the credentials in the keychain; the choice is remembered in the git-ignored `scripts/signing.env`), runs the tests, then builds, signs, notarizes and staples through `macos/release.sh`. It verifies that the license files are inside the app, writes `SHA256SUMS.txt` and release notes to `macos/dist/`, and tags the commit `cokacremote-v<version>`.
+
+It does not push or publish. It ends by printing the two commands that do: pushing the commit with its tag, and creating the GitHub release with the DMG attached. Because the program is under AGPL-3.0, publish the tag together with the binary: the tag is the binary's source.
+
+Options: `SKIP_TESTS=1`, `ALLOW_SAME_VERSION=1` (rebuild an already tagged version from its commit), `ALLOW_DIRTY=1` (trial build with uncommitted changes, never tagged), `NO_TAG=1`.
 
 ---
 

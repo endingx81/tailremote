@@ -3,7 +3,9 @@
 All notable changes are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
-## CokacRemote (fork of TailRemote v2.3.1, modified from 2026-12-19)
+## CokacRemote 1.0.0 (2026-12-19)
+
+The first release of CokacRemote, a fork of TailRemote v2.3.1. Version numbers start again at 1.0.0 and are unrelated to upstream's; release tags are named `cokacremote-v<version>`.
 
 Everything below this section is the upstream TailRemote changelog, kept for history.
 
