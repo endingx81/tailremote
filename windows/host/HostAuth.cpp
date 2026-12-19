@@ -109,7 +109,7 @@ bool originMatches(const std::string& actual, const std::string& expected) {
     return !actual.empty() && toLowerCopy(actual) == toLowerCopy(expected);
 }
 std::string makeDirectCookie(const std::string& token, bool secure) {
-    std::string c = "tr_direct=" + token + "; HttpOnly; SameSite=Lax; Path=/";
+    std::string c = "tr_direct=" + token + "; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000";
     if (secure) c += "; Secure";
     return c;
 }

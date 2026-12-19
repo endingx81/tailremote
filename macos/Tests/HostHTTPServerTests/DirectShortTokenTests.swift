@@ -142,6 +142,7 @@ final class DirectShortTokenTests: XCTestCase {
         XCTAssertEqual(upper.headers["referrer-policy"], "no-referrer")
         let upperCookie = upper.headers["set-cookie"] ?? ""
         XCTAssertTrue(upperCookie.contains("tr_direct=\(token)"))
+        XCTAssertTrue(upperCookie.contains("Max-Age=31536000"))
         XCTAssertTrue(upperCookie.contains("HttpOnly"))
 
         // GET /t/<normalized> (lowercase + hyphen + o->0, l->1) sets canonical cookie and 302 redirects to /

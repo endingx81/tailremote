@@ -559,7 +559,7 @@ actor HostHTTPServer {
     }
 
     private func makeDirectCookie(token: String) -> String {
-        "\(Self.directCookieName)=\(token); HttpOnly; SameSite=Lax; Path=/"
+        "\(Self.directCookieName)=\(token); HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000"
     }
 
     private func makeClearDirectCookie() -> String {
