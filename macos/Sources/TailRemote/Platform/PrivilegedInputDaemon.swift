@@ -37,11 +37,14 @@ final class PrivilegedInputClient: @unchecked Sendable {
     }
 
     static let shared = PrivilegedInputClient()
+    private let socketPath: String
     private let lock = NSLock()
     private var fd: Int32 = -1
     private var sessionStates: [String: LegacySessionState] = [:]
 
-    private init() {}
+    init(socketPath: String = PrivilegedDaemonService.socketPath) {
+        self.socketPath = socketPath
+    }
 
     private static func buttonMask(for button: UInt8) -> Int {
         switch button {
@@ -244,12 +247,22 @@ final class PrivilegedInputClient: @unchecked Sendable {
     }
 
     private func sendBytesLocked(_ line: String) -> Bool {
-        guard let bytes = line.data(using: .utf8) else { return false }
-        let sent = bytes.withUnsafeBytes { raw -> Int in
-            guard let base = raw.baseAddress else { return -1 }
-            return Darwin.send(fd, base, bytes.count, MSG_NOSIGNAL_COMPAT)
+        guard fd >= 0, let bytes = line.data(using: .utf8) else { return false }
+        return bytes.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return false }
+            var offset = 0
+            while offset < bytes.count {
+                let sent = Darwin.send(fd, base.advanced(by: offset), bytes.count - offset, MSG_NOSIGNAL_COMPAT)
+                if sent > 0 {
+                    offset += sent
+                } else if sent < 0 && errno == EINTR {
+                    continue
+                } else {
+                    return false
+                }
+            }
+            return true
         }
-        return sent == bytes.count
     }
 
     private func sendLine(_ line: String, connectIfNeeded: Bool = true) -> Bool {
@@ -277,7 +290,7 @@ final class PrivilegedInputClient: @unchecked Sendable {
         setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &nosigpipe, socklen_t(MemoryLayout<Int32>.size))
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
-        let path = PrivilegedDaemonService.socketPath
+        let path = socketPath
         let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
         guard path.utf8.count < maxLen else {
             Darwin.close(sock)
@@ -312,12 +325,87 @@ final class PrivilegedInputClient: @unchecked Sendable {
 
 /// Headless root daemon entry point (`TailRemote --daemon`), registered via SMAppService.daemon.
 enum PrivilegedInputDaemon {
+    struct BinaryIdentity: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+        let bundleVersion: String?
+
+        static func capture(atPath path: String) -> BinaryIdentity? {
+            guard !path.isEmpty else { return nil }
+            var st = stat()
+            guard stat(path, &st) == 0 else { return nil }
+            return BinaryIdentity(
+                device: st.st_dev,
+                inode: st.st_ino,
+                bundleVersion: readBundleVersion(forExecutablePath: path)
+            )
+        }
+
+        private static func readBundleVersion(forExecutablePath path: String) -> String? {
+            let plistURL = URL(fileURLWithPath: path)
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent("Info.plist")
+            guard let data = try? Data(contentsOf: plistURL),
+                  let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+                return nil
+            }
+            return plist["CFBundleShortVersionString"] as? String
+        }
+    }
+
+    static func verifyOnDiskCodeSignature(
+        atPath path: String,
+        requirement: SecRequirement? = trustedPeerRequirement
+    ) -> Bool {
+        guard let requirement else { return false }
+        var staticCode: SecStaticCode?
+        let url = URL(fileURLWithPath: path) as CFURL
+        guard SecStaticCodeCreateWithPath(url, [], &staticCode) == errSecSuccess,
+              let staticCode else {
+            return false
+        }
+        return SecStaticCodeCheckValidity(staticCode, [], requirement) == errSecSuccess
+    }
+
+    static func isBinaryReplaced(
+        startup: BinaryIdentity,
+        executablePath: String,
+        verifySignature: (String) -> Bool = { verifyOnDiskCodeSignature(atPath: $0) }
+    ) -> Bool {
+        guard let current = BinaryIdentity.capture(atPath: executablePath) else {
+            return false
+        }
+        guard current != startup else {
+            return false
+        }
+        return verifySignature(executablePath)
+    }
+
+    private final class RefreshGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var triggered = false
+
+        func tryTrigger() -> Bool {
+            lock.withLock {
+                if triggered { return false }
+                triggered = true
+                return true
+            }
+        }
+    }
+
     final class ActiveClientRegistry: @unchecked Sendable {
         private let lock = NSLock()
         private var clients: [Int32: uid_t] = [:]
+        private var stopped = false
 
         func register(fd: Int32, peerUID: uid_t) {
             lock.withLock {
+                if stopped {
+                    _ = Darwin.shutdown(fd, SHUT_RDWR)
+                    return
+                }
                 clients[fd] = peerUID
             }
         }
@@ -342,6 +430,43 @@ enum PrivilegedInputDaemon {
                 return revoked
             }
         }
+
+        @discardableResult
+        func stopAndRevokeAll() -> [Int32] {
+            lock.withLock {
+                stopped = true
+                let revoked = Array(clients.keys)
+                for fd in revoked {
+                    _ = Darwin.shutdown(fd, SHUT_RDWR)
+                }
+                clients.removeAll()
+                return revoked
+            }
+        }
+    }
+
+    static func performRefreshShutdown(
+        serverFD: Int32,
+        incomingFD: Int32,
+        socketPath: String?,
+        registry: ActiveClientRegistry,
+        clientGroup: DispatchGroup,
+        flushMainQueue: () -> Void = { DispatchQueue.main.sync {} },
+        onExit: () -> Void
+    ) {
+        if incomingFD >= 0 {
+            Darwin.close(incomingFD)
+        }
+        if serverFD >= 0 {
+            Darwin.close(serverFD)
+        }
+        if let socketPath, !socketPath.isEmpty {
+            unlink(socketPath)
+        }
+        _ = registry.stopAndRevokeAll()
+        clientGroup.wait()
+        flushMainQueue()
+        onExit()
     }
 
     private static func startConsoleUserMonitor(
@@ -383,6 +508,9 @@ enum PrivilegedInputDaemon {
 
     static func run() -> Never {
         signal(SIGPIPE, SIG_IGN)
+        let executablePath = Bundle.main.executablePath ?? CommandLine.arguments.first ?? ""
+        let startupIdentity = BinaryIdentity.capture(atPath: executablePath)
+        _ = trustedPeerRequirement
         let dir = PrivilegedDaemonService.socketDirectory
         mkdir(dir, 0o755)
         chmod(dir, 0o755)
@@ -420,21 +548,58 @@ enum PrivilegedInputDaemon {
         let monitorQueue = DispatchQueue(label: "com.reddawn.tailremote.daemon.console-monitor", qos: .userInteractive)
         let clientQueue = DispatchQueue(label: "com.reddawn.tailremote.daemon.client", qos: .userInteractive, attributes: .concurrent)
         let clientRegistry = ActiveClientRegistry()
+        let clientGroup = DispatchGroup()
         let consoleMonitor = startConsoleUserMonitor(registry: clientRegistry, queue: monitorQueue)
+
+        let refreshGate = RefreshGate()
+        let refreshIfBinaryReplaced: @Sendable (Int32) -> Bool = { incomingFD in
+            guard let startupIdentity else { return false }
+            guard isBinaryReplaced(startup: startupIdentity, executablePath: executablePath) else {
+                return false
+            }
+            let shouldExit = refreshGate.tryTrigger()
+            if shouldExit {
+                NSLog("TailRemote daemon: executable replaced on disk, exiting for respawn")
+                performRefreshShutdown(
+                    serverFD: serverFD,
+                    incomingFD: incomingFD,
+                    socketPath: path,
+                    registry: clientRegistry,
+                    clientGroup: clientGroup,
+                    onExit: { exit(0) }
+                )
+            } else if incomingFD >= 0 {
+                Darwin.close(incomingFD)
+            }
+            return true
+        }
+
+        let refreshTimer = DispatchSource.makeTimerSource(queue: monitorQueue)
+        refreshTimer.schedule(deadline: .now() + .seconds(5), repeating: .seconds(5), leeway: .seconds(1))
+        refreshTimer.setEventHandler {
+            _ = refreshIfBinaryReplaced(-1)
+        }
+        refreshTimer.resume()
+
         acceptQueue.async {
             while true {
                 let clientFD = Darwin.accept(serverFD, nil, nil)
                 guard clientFD >= 0 else { continue }
+                if refreshIfBinaryReplaced(clientFD) {
+                    return
+                }
                 guard let peerUID = authenticatedTailRemotePeerUID(clientFD) else {
                     Darwin.close(clientFD)
                     continue
                 }
+                clientGroup.enter()
                 clientQueue.async {
+                    defer { clientGroup.leave() }
                     handleClient(clientFD, peerUID: peerUID, registry: clientRegistry)
                 }
             }
         }
-        withExtendedLifetime(consoleMonitor) {
+        withExtendedLifetime((consoleMonitor, refreshTimer)) {
             RunLoop.main.run()
         }
         exit(0)
