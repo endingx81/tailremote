@@ -13,6 +13,7 @@ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc" "${CMAKE_CURRENT_BINAR
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+pkg_check_modules(WAYLAND_SERVER QUIET IMPORTED_TARGET wayland-server)
 pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
 pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
@@ -48,6 +49,7 @@ tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-virtual-point
 tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-layer-shell-unstable-v1.xml" "wlr-layer-shell-unstable-v1")
 tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/virtual-keyboard-unstable-v1.xml" "virtual-keyboard-unstable-v1")
 tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml" "idle-inhibit-unstable-v1")
+tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-output/xdg-output-unstable-v1.xml" "xdg-output-unstable-v1")
 tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml" "xdg-shell")
 
 set(TR_SHARED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../shared")
@@ -126,6 +128,7 @@ set(TR_LINUX_SOURCES
   src/encoder/tr_encoder.c
   src/tr_input_wayland.c
   src/tr_input_keyboard.c
+  src/input/tr_input_outputs.c
   src/input/tr_input_xkb.c
   src/input/tr_input_hypr.c
   src/tr_clipboard_wayland.c
@@ -250,18 +253,112 @@ if(BUILD_TESTING)
     src/tr_json.c
     src/tr_proc.c
     src/util/tr_proc_spawn.c
+    "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-protocol.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-client-protocol.h"
   )
   target_include_directories(test_vdisp_lifecycle PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_BINARY_DIR}"
   )
   target_compile_definitions(test_vdisp_lifecycle PRIVATE _GNU_SOURCE)
   target_compile_options(test_vdisp_lifecycle PRIVATE
     -Wall -Wextra -Werror
     $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
   )
-  target_link_libraries(test_vdisp_lifecycle PRIVATE pthread m)
+  target_link_libraries(test_vdisp_lifecycle PRIVATE PkgConfig::WAYLAND_CLIENT pthread m)
   add_test(NAME test_vdisp_lifecycle COMMAND test_vdisp_lifecycle)
+
+  if(WAYLAND_SERVER_FOUND)
+    set(_xdg_out_srv_hdr "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-server-protocol.h")
+    add_custom_command(
+      OUTPUT "${_xdg_out_srv_hdr}"
+      COMMAND ${WAYLAND_SCANNER} server-header
+        "${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-output/xdg-output-unstable-v1.xml"
+        "${_xdg_out_srv_hdr}"
+      DEPENDS "${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-output/xdg-output-unstable-v1.xml"
+      COMMENT "Generating xdg-output-unstable-v1-server-protocol.h"
+    )
+    add_executable(test_wl_displays
+      tests/test_wl_displays.c
+      src/capture/tr_capture_displays.c
+      src/util/tr_hypr.c
+      src/tr_json.c
+      src/tr_proc.c
+      src/util/tr_proc_spawn.c
+      "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-protocol.c"
+      "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-client-protocol.h"
+      "${_xdg_out_srv_hdr}"
+    )
+    target_include_directories(test_wl_displays PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/include"
+      "${CMAKE_CURRENT_SOURCE_DIR}/src"
+      "${CMAKE_CURRENT_BINARY_DIR}"
+    )
+    target_compile_definitions(test_wl_displays PRIVATE _GNU_SOURCE)
+    target_compile_options(test_wl_displays PRIVATE
+      -Wall -Wextra -Werror
+      $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+    )
+    target_link_libraries(test_wl_displays PRIVATE
+      PkgConfig::WAYLAND_CLIENT
+      PkgConfig::WAYLAND_SERVER
+      pthread
+      m
+    )
+    add_test(NAME test_wl_displays COMMAND test_wl_displays)
+
+    set(_vptr_srv_hdr "${CMAKE_CURRENT_BINARY_DIR}/wlr-virtual-pointer-unstable-v1-server-protocol.h")
+    add_custom_command(
+      OUTPUT "${_vptr_srv_hdr}"
+      COMMAND ${WAYLAND_SCANNER} server-header
+        "${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-virtual-pointer-unstable-v1.xml"
+        "${_vptr_srv_hdr}"
+      DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-virtual-pointer-unstable-v1.xml"
+      COMMENT "Generating wlr-virtual-pointer-unstable-v1-server-protocol.h"
+    )
+    add_executable(test_wl_input_output
+      tests/test_wl_input_output.c
+      src/capture/tr_capture_displays.c
+      src/tr_input_wayland.c
+      src/tr_input_keyboard.c
+      src/input/tr_input_outputs.c
+      src/input/tr_input_xkb.c
+      src/input/tr_input_hypr.c
+      src/util/tr_hypr.c
+      src/tr_json.c
+      src/tr_proc.c
+      src/util/tr_proc_spawn.c
+      "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-protocol.c"
+      "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-client-protocol.h"
+      "${CMAKE_CURRENT_BINARY_DIR}/wlr-virtual-pointer-unstable-v1-protocol.c"
+      "${CMAKE_CURRENT_BINARY_DIR}/wlr-virtual-pointer-unstable-v1-client-protocol.h"
+      "${CMAKE_CURRENT_BINARY_DIR}/virtual-keyboard-unstable-v1-protocol.c"
+      "${CMAKE_CURRENT_BINARY_DIR}/virtual-keyboard-unstable-v1-client-protocol.h"
+      "${CMAKE_CURRENT_BINARY_DIR}/idle-inhibit-unstable-v1-protocol.c"
+      "${CMAKE_CURRENT_BINARY_DIR}/idle-inhibit-unstable-v1-client-protocol.h"
+      "${_xdg_out_srv_hdr}"
+      "${_vptr_srv_hdr}"
+    )
+    target_include_directories(test_wl_input_output PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/include"
+      "${CMAKE_CURRENT_SOURCE_DIR}/src"
+      "${CMAKE_CURRENT_BINARY_DIR}"
+    )
+    target_compile_definitions(test_wl_input_output PRIVATE _GNU_SOURCE)
+    target_compile_options(test_wl_input_output PRIVATE
+      -Wall -Wextra -Werror
+      $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+    )
+    target_link_libraries(test_wl_input_output PRIVATE
+      PkgConfig::WAYLAND_CLIENT
+      PkgConfig::WAYLAND_SERVER
+      dl
+      pthread
+      m
+    )
+    add_test(NAME test_wl_input_output COMMAND test_wl_input_output)
+  endif()
 
   add_executable(test_update_check
     tests/test_update_check.c

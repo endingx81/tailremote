@@ -35,10 +35,12 @@ typedef struct {
 } gbm_libs_t;
 
 typedef struct {
-    struct wl_output *output;
-    uint32_t          global_name;
-    char              name[64];
-    int               refresh_hz;
+    struct wl_output      *output;
+    struct zxdg_output_v1 *xdg_output;
+    uint32_t               global_name;
+    uint32_t               version;
+    char                   name[64];
+    int                    refresh_hz;
 } wl_output_entry_t;
 
 typedef struct {
@@ -88,6 +90,7 @@ struct tr_capture {
     struct wl_display                  *dpy;
     struct wl_registry                 *registry;
     struct wl_compositor               *compositor;
+    struct zxdg_output_manager_v1      *xdg_output_mgr;
     struct zwp_idle_inhibit_manager_v1 *idle_inhibit_mgr;
     struct wl_surface                  *idle_surface;
     struct zwp_idle_inhibitor_v1       *idle_inhibitor;

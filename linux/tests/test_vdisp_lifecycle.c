@@ -207,9 +207,17 @@ static void test_ensure_headless_with_mock_hyprctl(void) {
     snprintf(state_path, sizeof(state_path), "%s/created", tmpdir);
 
     const char *old_path = getenv("PATH");
+    char saved_path[2048] = {0};
+    if (old_path) snprintf(saved_path, sizeof(saved_path), "%s", old_path);
+    const char *old_sig = getenv("HYPRLAND_INSTANCE_SIGNATURE");
+    char saved_sig[256] = {0};
+    bool had_sig = (old_sig != NULL);
+    if (old_sig) snprintf(saved_sig, sizeof(saved_sig), "%s", old_sig);
+
     char new_path[2048];
     snprintf(new_path, sizeof(new_path), "%s:%s", tmpdir, old_path ? old_path : "/usr/bin:/bin");
     CHECK(setenv("PATH", new_path, 1) == 0);
+    CHECK(setenv("HYPRLAND_INSTANCE_SIGNATURE", "mock_sig", 1) == 0);
 
     char out_name[64];
     bool created = false;
@@ -264,7 +272,15 @@ static void test_ensure_headless_with_mock_hyprctl(void) {
     CHECK(!file_contains(log_path, "output create"));
     CHECK(!file_contains(log_path, "output remove"));
 
-    /* Cleanup temp dir */
+    /* Cleanup temp dir and restore env */
+    if (had_sig) {
+        setenv("HYPRLAND_INSTANCE_SIGNATURE", saved_sig, 1);
+    } else {
+        unsetenv("HYPRLAND_INSTANCE_SIGNATURE");
+    }
+    if (saved_path[0]) {
+        setenv("PATH", saved_path, 1);
+    }
     char script_path[512];
     snprintf(script_path, sizeof(script_path), "%s/hyprctl", tmpdir);
     unlink(script_path);

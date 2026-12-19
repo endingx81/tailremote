@@ -8,28 +8,6 @@ enum {
     TR_BTN_EXTRA  = 0x114,
 };
 
-static void destroy_output_proxy(tr_input_output_t *e) {
-    if (!e || !e->output) {
-        return;
-    }
-    if (e->version >= 3u) {
-        wl_output_release(e->output);
-    } else {
-        wl_output_destroy(e->output);
-    }
-    e->output = NULL;
-    e->version = 0u;
-}
-
-
-uint32_t tr_input_now_ms(void) {
-    struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
-        return 0;
-    }
-    return (uint32_t)((uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL);
-}
-
 static uint32_t dom_button_to_evdev(uint32_t button_index) {
     switch (button_index) {
     case 0: return TR_BTN_LEFT;
@@ -41,48 +19,13 @@ static uint32_t dom_button_to_evdev(uint32_t button_index) {
     }
 }
 
-static void output_handle_geometry(void *data, struct wl_output *o, int32_t x, int32_t y,
-                                   int32_t pw, int32_t ph, int32_t subpixel,
-                                   const char *make, const char *model, int32_t transform) {
-    (void)data; (void)o; (void)x; (void)y; (void)pw; (void)ph;
-    (void)subpixel; (void)make; (void)model; (void)transform;
-}
-
-static void output_handle_mode(void *data, struct wl_output *o, uint32_t flags,
-                               int32_t w, int32_t h, int32_t refresh) {
-    (void)data; (void)o; (void)flags; (void)w; (void)h; (void)refresh;
-}
-
-static void output_handle_done(void *data, struct wl_output *o) {
-    (void)data; (void)o;
-}
-
-static void output_handle_scale(void *data, struct wl_output *o, int32_t factor) {
-    (void)data; (void)o; (void)factor;
-}
-
-static void output_handle_name(void *data, struct wl_output *o, const char *name) {
-    (void)o;
-    tr_input_output_t *entry = (tr_input_output_t *)data;
-    if (!entry || !entry->in_use || !entry->owner || !name) {
-        return;
+uint32_t tr_input_now_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
     }
-    snprintf(entry->name, sizeof(entry->name), "%s", name);
-    entry->owner->outputs_dirty = true;
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL);
 }
-
-static void output_handle_description(void *data, struct wl_output *o, const char *desc) {
-    (void)data; (void)o; (void)desc;
-}
-
-static const struct wl_output_listener k_output_listener = {
-    .geometry    = output_handle_geometry,
-    .mode        = output_handle_mode,
-    .done        = output_handle_done,
-    .scale       = output_handle_scale,
-    .name        = output_handle_name,
-    .description = output_handle_description,
-};
 
 static void release_held_buttons_locked(struct tr_input *in) {
     if (!in || !in->vptr || in->held_buttons == 0) {
@@ -102,27 +45,13 @@ static void release_held_buttons_locked(struct tr_input *in) {
     zwlr_virtual_pointer_v1_frame(in->vptr);
 }
 
-static tr_input_output_t *find_target_output_locked(struct tr_input *in) {
-    if (!in || !in->target_output_name[0]) {
-        return NULL;
-    }
-    for (size_t i = 0; i < TR_INPUT_MAX_OUTPUTS; ++i) {
-        tr_input_output_t *e = &in->outputs[i];
-        if (e->in_use && e->output && e->name[0] &&
-            strcmp(e->name, in->target_output_name) == 0) {
-            return e;
-        }
-    }
-    return NULL;
-}
-
 static void rebind_virtual_pointer_locked(struct tr_input *in) {
     if (!in || !in->vptr_mgr) {
         return;
     }
 
     tr_input_output_t *target =
-        (in->vptr_mgr_version >= 2u) ? find_target_output_locked(in) : NULL;
+        (in->vptr_mgr_version >= 2u) ? tr_input_find_target_output_locked(in) : NULL;
     const bool want_pinned = (target != NULL);
     const uint32_t want_global = target ? target->global_name : 0u;
 
@@ -328,56 +257,27 @@ static void registry_handle_global(void *data, struct wl_registry *registry,
                !in->idle_mgr) {
         in->idle_mgr = (struct zwp_idle_inhibit_manager_v1 *)wl_registry_bind(
             registry, name, &zwp_idle_inhibit_manager_v1_interface, 1u);
+    } else if (strcmp(interface, zxdg_output_manager_v1_interface.name) == 0) {
+        tr_input_bind_xdg_output_mgr_locked(in, registry, name, version);
     } else if (strcmp(interface, wl_output_interface.name) == 0) {
-        for (size_t i = 0; i < TR_INPUT_MAX_OUTPUTS; ++i) {
-            if (!in->outputs[i].in_use) {
-                uint32_t v = version < 4u ? version : 4u;
-                tr_input_output_t *e = &in->outputs[i];
-                memset(e, 0, sizeof(*e));
-                e->in_use = true;
-                e->owner = in;
-                e->global_name = name;
-                e->version = v;
-                e->output = (struct wl_output *)wl_registry_bind(
-                    registry, name, &wl_output_interface, v);
-                if (e->output) {
-                    wl_output_add_listener(e->output, &k_output_listener, e);
-                    in->new_output_added = true;
-                    in->outputs_dirty = true;
-                } else {
-                    e->in_use = false;
-                }
-                break;
-            }
-        }
+        tr_input_bind_output_locked(in, registry, name, version);
     }
+}
+
+static void on_bound_output_removed(struct tr_input *in) {
+    if (in->vptr) {
+        release_held_buttons_locked(in);
+        zwlr_virtual_pointer_v1_destroy(in->vptr);
+        in->vptr = NULL;
+    }
+    in->bound_to_output = false;
+    in->bound_output_global = 0u;
 }
 
 static void registry_handle_global_remove(void *data, struct wl_registry *registry,
                                           uint32_t name) {
     (void)registry;
-    struct tr_input *in = (struct tr_input *)data;
-    if (!in) {
-        return;
-    }
-    for (size_t i = 0; i < TR_INPUT_MAX_OUTPUTS; ++i) {
-        tr_input_output_t *e = &in->outputs[i];
-        if (e->in_use && e->global_name == name) {
-            if (in->bound_to_output && in->bound_output_global == name && in->vptr) {
-                release_held_buttons_locked(in);
-                zwlr_virtual_pointer_v1_destroy(in->vptr);
-                in->vptr = NULL;
-                in->bound_to_output = false;
-                in->bound_output_global = 0u;
-            }
-            destroy_output_proxy(e);
-            e->in_use = false;
-            e->global_name = 0u;
-            e->name[0] = '\0';
-            in->outputs_dirty = true;
-            break;
-        }
-    }
+    tr_input_remove_output_locked((struct tr_input *)data, name, on_bound_output_removed);
 }
 
 static const struct wl_registry_listener k_registry_listener = {
@@ -493,12 +393,7 @@ void tr_input_destroy(tr_input_t *in) {
     }
     in->bound_to_output = false;
     in->bound_output_global = 0u;
-    for (size_t i = 0; i < TR_INPUT_MAX_OUTPUTS; ++i) {
-        if (in->outputs[i].in_use) {
-            destroy_output_proxy(&in->outputs[i]);
-            in->outputs[i].in_use = false;
-        }
-    }
+    tr_input_destroy_outputs_locked(in);
     if (in->vkbd) {
         zwp_virtual_keyboard_v1_destroy(in->vkbd);
         in->vkbd = NULL;

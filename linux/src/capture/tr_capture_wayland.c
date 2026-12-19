@@ -6,6 +6,7 @@
 #include "idle-inhibit-unstable-v1-client-protocol.h"
 #include "linux-dmabuf-unstable-v1-client-protocol.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
+#include "xdg-output-unstable-v1-client-protocol.h"
 
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -373,6 +374,36 @@ static const struct wl_output_listener k_output_listener = {
     .description = output_handle_description,
 };
 
+static void xdg_output_handle_logical_position(void *data, struct zxdg_output_v1 *xo,
+                                               int32_t x, int32_t y) {
+    (void)data; (void)xo; (void)x; (void)y;
+}
+static void xdg_output_handle_logical_size(void *data, struct zxdg_output_v1 *xo,
+                                           int32_t w, int32_t h) {
+    (void)data; (void)xo; (void)w; (void)h;
+}
+static void xdg_output_handle_done(void *data, struct zxdg_output_v1 *xo) {
+    (void)data; (void)xo;
+}
+static void xdg_output_handle_name(void *data, struct zxdg_output_v1 *xo, const char *name) {
+    (void)xo;
+    wl_output_entry_t *entry = (wl_output_entry_t *)data;
+    if (name && name[0] && entry->name[0] == '\0') {
+        snprintf(entry->name, sizeof(entry->name), "%s", name);
+    }
+}
+static void xdg_output_handle_description(void *data, struct zxdg_output_v1 *xo, const char *desc) {
+    (void)data; (void)xo; (void)desc;
+}
+
+static const struct zxdg_output_v1_listener k_xdg_output_listener = {
+    .logical_position = xdg_output_handle_logical_position,
+    .logical_size     = xdg_output_handle_logical_size,
+    .done             = xdg_output_handle_done,
+    .name             = xdg_output_handle_name,
+    .description      = xdg_output_handle_description,
+};
+
 /* wl_registry listener */
 static void registry_handle_global(void *data, struct wl_registry *reg,
                                    uint32_t name, const char *iface, uint32_t version) {
@@ -396,12 +427,17 @@ static void registry_handle_global(void *data, struct wl_registry *reg,
         cap->screencopy_mgr = (struct zwlr_screencopy_manager_v1 *)
             wl_registry_bind(reg, name, &zwlr_screencopy_manager_v1_interface, bind_ver);
         cap->screencopy_ver = bind_ver;
+    } else if (strcmp(iface, zxdg_output_manager_v1_interface.name) == 0 && !cap->xdg_output_mgr) {
+        uint32_t bind_ver = version < 3u ? version : 3u;
+        cap->xdg_output_mgr = (struct zxdg_output_manager_v1 *)
+            wl_registry_bind(reg, name, &zxdg_output_manager_v1_interface, bind_ver);
     } else if (strcmp(iface, wl_output_interface.name) == 0) {
         if (cap->output_count < TR_MAX_OUTPUTS) {
             uint32_t bind_ver = version < 4 ? version : 4;
             wl_output_entry_t *e = &cap->outputs[cap->output_count++];
             memset(e, 0, sizeof(*e));
             e->global_name = name;
+            e->version = bind_ver;
             e->output = (struct wl_output *)
                 wl_registry_bind(reg, name, &wl_output_interface, bind_ver);
             wl_output_add_listener(e->output, &k_output_listener, e);
@@ -615,14 +651,27 @@ void tr_capture_close_wayland(tr_capture_t *cap) {
     }
 
     for (int i = 0; i < cap->output_count; i++) {
+        if (cap->outputs[i].xdg_output) {
+            zxdg_output_v1_destroy(cap->outputs[i].xdg_output);
+            cap->outputs[i].xdg_output = NULL;
+        }
         if (cap->outputs[i].output) {
-            wl_output_destroy(cap->outputs[i].output);
+            if (cap->outputs[i].version >= 3u) {
+                wl_output_release(cap->outputs[i].output);
+            } else {
+                wl_output_destroy(cap->outputs[i].output);
+            }
             cap->outputs[i].output = NULL;
         }
     }
     cap->output_count  = 0;
     cap->target_output = NULL;
     cap->monitor_hz    = 0;
+
+    if (cap->xdg_output_mgr) {
+        zxdg_output_manager_v1_destroy(cap->xdg_output_mgr);
+        cap->xdg_output_mgr = NULL;
+    }
 
     if (cap->idle_inhibitor) {
         zwp_idle_inhibitor_v1_destroy(cap->idle_inhibitor);
@@ -672,7 +721,23 @@ bool tr_capture_open_wayland(tr_capture_t *cap) {
     cap->registry = wl_display_get_registry(cap->dpy);
     wl_registry_add_listener(cap->registry, &k_registry_listener, cap);
     wl_display_roundtrip(cap->dpy); /* globals */
-    wl_display_roundtrip(cap->dpy); /* wl_output.name and mode events */
+    if (cap->xdg_output_mgr) {
+        for (int i = 0; i < cap->output_count; i++) {
+            wl_output_entry_t *e = &cap->outputs[i];
+            if (!e->output) continue;
+            e->xdg_output = zxdg_output_manager_v1_get_xdg_output(cap->xdg_output_mgr, e->output);
+            if (e->xdg_output) {
+                zxdg_output_v1_add_listener(e->xdg_output, &k_xdg_output_listener, e);
+            }
+        }
+    }
+    wl_display_roundtrip(cap->dpy); /* wl_output / zxdg_output name and mode events */
+    for (int i = 0; i < cap->output_count; i++) {
+        if (cap->outputs[i].name[0] == '\0') {
+            snprintf(cap->outputs[i].name, sizeof(cap->outputs[i].name),
+                     "wl_output-%u", cap->outputs[i].global_name);
+        }
+    }
 
     if (!cap->shm || !cap->screencopy_mgr) {
         fprintf(stderr, "[capture] compositor missing wl_shm or zwlr_screencopy_manager_v1\n");
