@@ -8,7 +8,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RELEASE_SH = REPO_ROOT / "macos" / "release.sh"
-RELEASE_YML = REPO_ROOT / ".github" / "workflows" / "release.yml"
 TEAM_ID = "ABCDE12345"
 DEV_ID = f"Developer ID Application: CokacRemote Test ({TEAM_ID})"
 
@@ -16,32 +15,6 @@ DEV_ID = f"Developer ID Application: CokacRemote Test ({TEAM_ID})"
 def _write_exe(path: Path, content: str) -> None:
     path.write_text(textwrap.dedent(content).lstrip("\n"), encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-
-
-def _extract_step_block(yml: str, step_name: str) -> str:
-    marker = f"      - name: {step_name}\n"
-    start = yml.index(marker)
-    rest = yml[start + len(marker) :]
-    end = len(rest)
-    for idx, line in enumerate(rest.splitlines(keepends=True)):
-        if line.startswith("      - ") or (line.startswith("  ") and not line.startswith("    ")):
-            end = sum(len(l) for l in rest.splitlines(keepends=True)[:idx])
-            break
-    return rest[:end]
-
-
-def _extract_step_run(yml: str, step_name: str) -> str:
-    block = _extract_step_block(yml, step_name)
-    lines = block.splitlines()
-    for i, line in enumerate(lines):
-        if line.strip() == "run: |":
-            body = []
-            for sub in lines[i + 1 :]:
-                if sub and not sub.startswith("          "):
-                    break
-                body.append(sub[10:] if sub.startswith("          ") else "")
-            return "\n".join(body)
-    raise AssertionError(f"Could not find 'run: |' in step {step_name!r}")
 
 
 class MacOSReleaseContractTest(unittest.TestCase):
@@ -276,34 +249,6 @@ class MacOSReleaseContractTest(unittest.TestCase):
         dmg_wrong_team = f"{dmg_no_ts}\nTimestamp=Dec 15, 2026 at 00:00:00".replace(TEAM_ID, "OTHER99999")
         proc_dmg_team, _, _ = self._run_release({}, {"STUB_CODESIGN_DMG_META": dmg_wrong_team})
         self.assertNotEqual(proc_dmg_team.returncode, 0)
-
-    def test_release_workflow_enforces_fail_closed_macos_signing(self):
-        yml = RELEASE_YML.read_text(encoding="utf-8")
-
-        cert_run = _extract_step_run(yml, "Import Apple Developer ID certificate")
-        cert_proc = subprocess.run(
-            ["bash", "-euo", "pipefail", "-c", cert_run],
-            env={"PATH": "/usr/bin:/bin", "MACOS_CERT_P12": "", "MACOS_CERT_PASSWORD": ""},
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertNotEqual(cert_proc.returncode, 0)
-
-        notary_run = _extract_step_run(yml, "Store Apple notarytool profile")
-        notary_proc = subprocess.run(
-            ["bash", "-euo", "pipefail", "-c", notary_run],
-            env={"PATH": "/usr/bin:/bin", "APPLE_ID": "", "APPLE_TEAM_ID": "", "APPLE_APP_PASSWORD": ""},
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertNotEqual(notary_proc.returncode, 0)
-
-        build_step = _extract_step_block(yml, "Build and package macOS app")
-        self.assertIn("APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}", build_step)
-        self.assertIn("run: ./macos/release.sh", build_step)
-        self.assertIn("name: macos-arm64\n          if-no-files-found: error", yml)
 
 
 if __name__ == "__main__":

@@ -22,7 +22,6 @@ on:
       - 'macos/**'
       - 'shared/**'
       - '.github/workflows/ci-checks.yml'
-      - '.github/workflows/release.yml'
   workflow_dispatch:
 
 permissions:
@@ -115,7 +114,7 @@ jobs:
               linux/*|tests/linux/test_tailhttp_contract.py)
                 linux=true
                 ;;
-              macos/*|tests/macos/*|.github/workflows/release.yml)
+              macos/*|tests/macos/*)
                 macos=true
                 ;;
             esac
