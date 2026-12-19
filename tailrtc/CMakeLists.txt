@@ -115,8 +115,17 @@ if(TAILRTC_DTLS_SERVER_ONLY)
     target_compile_definitions(tailrtc PRIVATE TAILRTC_DTLS_SERVER_ONLY=1)
 endif()
 if(UNIX AND NOT APPLE AND NOT TAILRTC_ENABLE_SANITIZERS)
+    include(CheckCCompilerFlag)
+    set(TAILRTC_RELEASE_OPT_FLAG "-Os")
+    if((CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 12.0)
+       OR CMAKE_C_COMPILER_ID MATCHES "Clang")
+        check_c_compiler_flag("-Oz" TAILRTC_HAVE_C_OZ)
+        if(TAILRTC_HAVE_C_OZ)
+            set(TAILRTC_RELEASE_OPT_FLAG "-Oz")
+        endif()
+    endif()
     target_compile_options(tailrtc PRIVATE
-        $<$<CONFIG:Release>:-Os -ffunction-sections -fdata-sections -fvisibility=hidden -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer -fno-ident -fmerge-all-constants>
+        $<$<CONFIG:Release>:${TAILRTC_RELEASE_OPT_FLAG} -ffunction-sections -fdata-sections -fvisibility=hidden -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer -fno-ident -fmerge-all-constants>
         $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
     )
     target_link_options(tailrtc INTERFACE

@@ -5,6 +5,19 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
+include(CheckCCompilerFlag)
+include(CheckLinkerFlag)
+
+set(TR_RELEASE_OPT_FLAG "-Os")
+if((CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 12.0)
+   OR CMAKE_C_COMPILER_ID MATCHES "Clang")
+  check_c_compiler_flag("-Oz" TR_HAVE_C_OZ)
+  if(TR_HAVE_C_OZ)
+    set(TR_RELEASE_OPT_FLAG "-Oz")
+  endif()
+endif()
+check_linker_flag(C "-Wl,-z,pack-relative-relocs" TR_HAVE_LD_PACK_REL)
+
 # Reuse shared pure-C11 TailRTC with system OpenSSL 3
 set(TAILRTC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(TAILRTC_CRYPTO_BACKEND "openssl" CACHE STRING "" FORCE)
@@ -71,7 +84,7 @@ target_include_directories(tailopus PUBLIC
   "${TR_SHARED_DIR}"
 )
 target_compile_options(tailopus PRIVATE
-  $<$<CONFIG:Release>:-Os>
+  $<$<CONFIG:Release>:${TR_RELEASE_OPT_FLAG}>
   $<$<NOT:$<CONFIG:Release>>:-O2>
   -ffunction-sections -fdata-sections
   $<$<CONFIG:Release>:-fvisibility=hidden -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer -fno-ident -fmerge-all-constants>
@@ -91,7 +104,7 @@ target_compile_definitions(tailhttp PRIVATE _GNU_SOURCE)
 target_compile_options(tailhttp PRIVATE
   -Wall -Wextra -Werror
   $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
-  $<$<CONFIG:Release>:-Os -ffunction-sections -fdata-sections -fvisibility=hidden -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer -fno-ident -fmerge-all-constants>
+  $<$<CONFIG:Release>:${TR_RELEASE_OPT_FLAG} -ffunction-sections -fdata-sections -fvisibility=hidden -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer -fno-ident -fmerge-all-constants>
   $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
 )
 target_link_options(tailhttp INTERFACE
@@ -194,13 +207,17 @@ target_compile_definitions(tailremote PRIVATE
 target_compile_options(tailremote PRIVATE
   -Wall -Wextra -Werror
   $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
-  $<$<CONFIG:Release>:-Os -ffunction-sections -fdata-sections -fvisibility=hidden -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer -fno-ident -fmerge-all-constants>
+  $<$<CONFIG:Release>:${TR_RELEASE_OPT_FLAG} -ffunction-sections -fdata-sections -fvisibility=hidden -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer -fno-ident -fmerge-all-constants>
   $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
+)
+set_source_files_properties(src/encoder/tr_sw_csc.c PROPERTIES
+  COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>"
 )
 set_source_files_properties(${TR_WL_GENERATED_SRCS} PROPERTIES COMPILE_OPTIONS "-Wno-unused-parameter")
 
 target_link_options(tailremote PRIVATE
   $<$<CONFIG:Release>:-Wl,--gc-sections -Wl,--as-needed -Wl,--build-id=none>
+  $<$<AND:$<CONFIG:Release>,$<BOOL:${TR_HAVE_LD_PACK_REL}>>:-Wl,-z,pack-relative-relocs>
   $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
 )
 target_link_libraries(tailremote PRIVATE

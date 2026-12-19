@@ -216,7 +216,7 @@ chmod 0755 "${STAGE_DIR}/DEBIAN/postrm"
 
 mkdir -p "$OUT_DIR"
 DEB_PATH="${OUT_DIR}/tailremote_${VERSION}_${ARCH}.deb"
-dpkg-deb --build --root-owner-group -Zxz -z9 "$STAGE_DIR" "$DEB_PATH"
+dpkg-deb --build --root-owner-group -Zxz -z9 -Sextreme "$STAGE_DIR" "$DEB_PATH"
 
 DEB_BYTES="$(wc -c < "$DEB_PATH" | tr -d ' ')"
 echo "Built ${DEB_PATH} (${DEB_BYTES} bytes)"
