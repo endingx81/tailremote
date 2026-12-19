@@ -451,7 +451,10 @@ export function installTouchInput({
       softKeyboard.focus({ preventScroll: true });
     },
     closeSoftKeyboard() {
-      if (document.activeElement === softKeyboard) stage.focus({ preventScroll: true });
+      if (document.activeElement === softKeyboard) {
+        softKeyboard.blur?.();
+        stage.focus({ preventScroll: true });
+      }
     },
     isSoftKeyboardOpen: () => document.activeElement === softKeyboard,
   };

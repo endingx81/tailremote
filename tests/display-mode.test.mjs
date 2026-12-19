@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeMacVirtualTarget, viewerScreenSize, viewerMatchTarget } from '../web/display-mode.js';
+import { normalizeMacVirtualTarget, resolveOfferMaxSize, viewerScreenSize, viewerMatchTarget } from '../web/display-mode.js';
 
 function withViewerEnv(env, fn) {
   const prev = {
@@ -435,4 +435,42 @@ test('macOS virtual match target normalizes narrow phone viewports to 640x600 fl
     height: 0,
     hiDPI: true,
   });
+});
+
+test('resolveOfferMaxSize uses max of screen and window inner dimensions on desktop', () => {
+  withViewerEnv(
+    {
+      screen: { width: 800, height: 600 },
+      innerWidth: 1920,
+      innerHeight: 1080,
+      dpr: 1,
+    },
+    () => {
+      assert.deepEqual(resolveOfferMaxSize(false), { maxWidth: 1920, maxHeight: 1080 });
+    },
+  );
+
+  withViewerEnv(
+    {
+      screen: { width: 1440, height: 900 },
+      innerWidth: 2560,
+      innerHeight: 1440,
+      dpr: 2,
+    },
+    () => {
+      assert.deepEqual(resolveOfferMaxSize(false), { maxWidth: 5120, maxHeight: 2880 });
+    },
+  );
+
+  withViewerEnv(
+    {
+      screen: { width: 1920, height: 1080 },
+      innerWidth: 1200,
+      innerHeight: 700,
+      dpr: 1,
+    },
+    () => {
+      assert.deepEqual(resolveOfferMaxSize(false), { maxWidth: 1920, maxHeight: 1080 });
+    },
+  );
 });

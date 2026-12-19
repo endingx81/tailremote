@@ -282,3 +282,151 @@ class SmokeHTTPHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_DELETE(self) -> None:
         self._send_json({"ok": True})
+
+
+def run_swap_ctrl_cmd_check(
+    cdp: Any,
+    session_id: str,
+    status_state: dict[str, Any],
+    wait_until: Any,
+) -> None:
+    """Verify cross-OS Swap Ctrl / Cmd UI toggle swaps ControlLeft <-> MetaLeft in binary DataChannel frames."""
+    is_mac = bool(cdp.evaluate("/Mac/i.test(navigator.platform || navigator.userAgent || '')", session_id))
+    status_state["platform"] = "windows" if is_mac else "macos"
+    status_state["displays"] = [
+        {
+            "id": "swap-1",
+            "name": "Swap Display",
+            "width": 1920,
+            "height": 1080,
+            "pixelWidth": 1920,
+            "pixelHeight": 1080,
+            "primary": True,
+            "isVirtual": False,
+        }
+    ]
+    cdp.evaluate(
+        """(() => {
+          localStorage.removeItem('tailremote.swapCtrlCmd');
+          window.__swapOrigCreateDC = RTCPeerConnection.prototype.createDataChannel;
+          window.__swapKeyFrames = [];
+          window.__swapInputOpen = false;
+          const dec = new TextDecoder();
+          RTCPeerConnection.prototype.createDataChannel = function (label, opts) {
+            if (label === 'input') {
+              window.__swapInputOpen = true;
+              return {
+                label,
+                readyState: 'open',
+                bufferedAmount: 0,
+                bufferedAmountLowThreshold: 0,
+                addEventListener() {},
+                removeEventListener() {},
+                close() {},
+                send(data) {
+                  const u8 = data instanceof Uint8Array
+                    ? data
+                    : ArrayBuffer.isView(data)
+                      ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+                      : data instanceof ArrayBuffer
+                        ? new Uint8Array(data)
+                        : null;
+                  if (u8 && u8.length >= 4 && (u8[0] === 5 || u8[0] === 6)) {
+                    const n = u8[3];
+                    window.__swapKeyFrames.push({
+                      op: u8[0],
+                      mods: u8[1],
+                      repeat: u8[2],
+                      code: dec.decode(u8.subarray(4, 4 + n)),
+                    });
+                  }
+                },
+              };
+            }
+            return window.__swapOrigCreateDC.call(this, label, opts);
+          };
+          document.getElementById('reconnect').click();
+        })()""",
+        session_id,
+    )
+    try:
+        wait_until(
+            lambda: cdp.evaluate("location.pathname === '/display/swap-1' && window.__swapInputOpen === true", session_id),
+            "Timed out loading swap-1 with intercepted input DataChannel",
+        )
+        res = cdp.evaluate(
+            """(() => {
+              const stage = document.getElementById('stage');
+              const firePair = () => {
+                window.__swapKeyFrames.length = 0;
+                stage.focus();
+                stage.dispatchEvent(new KeyboardEvent('keydown', { code: 'ControlLeft', key: 'Control', ctrlKey: true, cancelable: true, bubbles: true }));
+                stage.dispatchEvent(new KeyboardEvent('keyup', { code: 'ControlLeft', key: 'Control', ctrlKey: false, cancelable: true, bubbles: true }));
+                stage.dispatchEvent(new KeyboardEvent('keydown', { code: 'MetaLeft', key: 'Meta', metaKey: true, cancelable: true, bubbles: true }));
+                stage.dispatchEvent(new KeyboardEvent('keyup', { code: 'MetaLeft', key: 'Meta', metaKey: false, cancelable: true, bubbles: true }));
+                return window.__swapKeyFrames.slice();
+              };
+              const findSwapButtons = () => {
+                document.getElementById('qualityButton').click();
+                const details = document.querySelector('#panel details');
+                if (details) details.open = true;
+                for (const field of document.querySelectorAll('#panel .field')) {
+                  if (field.textContent.includes('Swap Ctrl / Cmd')) {
+                    const btns = [...field.querySelectorAll('button')];
+                    return { off: btns[0] || null, on: btns[1] || null };
+                  }
+                }
+                return { off: null, on: null };
+              };
+              const before = firePair();
+              const { off, on } = findSwapButtons();
+              if (!off || !on) return { error: 'Swap Ctrl / Cmd segmented control not found' };
+              const initialOff = off.getAttribute('aria-pressed');
+              on.click();
+              const onPressed = on.getAttribute('aria-pressed');
+              const storedOn = localStorage.getItem('tailremote.swapCtrlCmd');
+              document.getElementById('panel').close();
+              const swapped = firePair();
+              const again = findSwapButtons();
+              again.off.click();
+              const offPressed = again.off.getAttribute('aria-pressed');
+              const storedOff = localStorage.getItem('tailremote.swapCtrlCmd');
+              document.getElementById('panel').close();
+              return { before, swapped, initialOff, onPressed, storedOn, offPressed, storedOff };
+            })()""",
+            session_id,
+        )
+        expected_before = [
+            {"op": 5, "mods": 2, "repeat": 0, "code": "ControlLeft"},
+            {"op": 6, "mods": 0, "repeat": 0, "code": "ControlLeft"},
+            {"op": 5, "mods": 8, "repeat": 0, "code": "MetaLeft"},
+            {"op": 6, "mods": 0, "repeat": 0, "code": "MetaLeft"},
+        ]
+        expected_swapped = [
+            {"op": 5, "mods": 8, "repeat": 0, "code": "MetaLeft"},
+            {"op": 6, "mods": 0, "repeat": 0, "code": "MetaLeft"},
+            {"op": 5, "mods": 2, "repeat": 0, "code": "ControlLeft"},
+            {"op": 6, "mods": 0, "repeat": 0, "code": "ControlLeft"},
+        ]
+        if (
+            res.get("error")
+            or res.get("before") != expected_before
+            or res.get("swapped") != expected_swapped
+            or res.get("initialOff") != "true"
+            or res.get("onPressed") != "true"
+            or res.get("storedOn") != "1"
+            or res.get("offPressed") != "true"
+            or res.get("storedOff") != "0"
+        ):
+            raise RuntimeError(f"Cross-OS Swap Ctrl / Cmd E2E check failed: {res!r}")
+    finally:
+        cdp.evaluate(
+            """(() => {
+              if (window.__swapOrigCreateDC) {
+                RTCPeerConnection.prototype.createDataChannel = window.__swapOrigCreateDC;
+                delete window.__swapOrigCreateDC;
+              }
+              localStorage.removeItem('tailremote.swapCtrlCmd');
+            })()""",
+            session_id,
+        )

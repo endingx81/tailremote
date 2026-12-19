@@ -30,6 +30,7 @@ if __package__:
         SmokeHTTPHandler,
         find_chrome,
         launch_chrome,
+        run_swap_ctrl_cmd_check,
     )
 else:
     from e2e.smoke.cdp import CDPClient
@@ -39,6 +40,7 @@ else:
         SmokeHTTPHandler,
         find_chrome,
         launch_chrome,
+        run_swap_ctrl_cmd_check,
     )
 
 
@@ -737,6 +739,9 @@ def main() -> int:
                 "rejectMain": ["4d001f", "4d401f", "42e034"],
             }:
                 raise RuntimeError(f"Unexpected H.264 Main level check result: {codec_check!r}")
+
+            # 7) Cross-OS Swap Ctrl / Cmd toggles and swaps ControlLeft <-> MetaLeft in binary DataChannel frames
+            run_swap_ctrl_cmd_check(cdp, session_id, status_state, wait_until)
 
             time.sleep(0.15)
 
