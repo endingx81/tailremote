@@ -3,49 +3,115 @@ import Foundation
 import Security
 
 enum TailscaleProxyPeer {
-    private static let tailscaleTeamRequirement =
-        "anchor apple generic and certificate leaf[subject.OU] = \"W5364U7YZB\"" as CFString
+    private static let tailscaleCodeRequirement =
+        "anchor apple generic and (certificate leaf[subject.OU] = \"W5364U7YZB\" or (certificate leaf[field.1.2.840.113635.100.6.1.9] and (identifier \"io.tailscale.ipn.macos.network-extension\" or identifier \"io.tailscale.ipn.macos\")))" as CFString
     private static let compiledTailscaleRequirement: SecRequirement? = {
         var req: SecRequirement?
-        guard SecRequirementCreateWithString(tailscaleTeamRequirement, [], &req) == errSecSuccess else {
+        guard SecRequirementCreateWithString(tailscaleCodeRequirement, [], &req) == errSecSuccess else {
             return nil
         }
         return req
     }()
     private static let tcpStateEstablished: Int32 = 4
+    private static let netstatStateLock = NSLock()
+    private static var netstatEmptyOutput = false
 
-    private enum PCBLookupResult {
+    enum PCBLookupResult: Equatable {
         case unavailable
         case notFound
+        case restrictedServerEstablished
         case found(uid_t)
+    }
+
+    enum NetstatResult: Equatable {
+        case unavailable
+        case output(String)
+    }
+
+    static var hasCompiledTailscaleRequirement: Bool {
+        compiledTailscaleRequirement != nil
+    }
+
+    static func matchesTailscaleCodeRequirement(path: String) -> Bool {
+        guard let req = compiledTailscaleRequirement else { return false }
+        var staticCode: SecStaticCode?
+        let url = URL(fileURLWithPath: path) as CFURL
+        guard SecStaticCodeCreateWithPath(url, [], &staticCode) == errSecSuccess, let staticCode else {
+            return false
+        }
+        return SecStaticCodeCheckValidity(staticCode, [], req) == errSecSuccess
     }
 
     static func isTrustedLoopbackProxy(clientIP: String, clientPort: UInt16, serverPort: UInt16) -> Bool {
         guard clientPort > 0, serverPort > 0, isLoopbackIP(clientIP) else { return false }
 
-        switch lookupLoopbackClientSocketUID(clientPort: clientPort, serverPort: serverPort) {
+        return evaluateLoopbackProxy(
+            clientPort: clientPort,
+            serverPort: serverPort,
+            currentUID: getuid(),
+            pcbLookup: { lookupLoopbackClientSocket(clientPort: clientPort, serverPort: serverPort) },
+            findSameUserPID: { findSameUserClientPID(clientPort: clientPort, serverPort: serverPort) },
+            isSignedTailscalePID: { isSignedTailscaleProcess(pid: $0) },
+            isTrustedPID: { isTrustedTailscalePID($0) },
+            hasRootDaemon: { hasRunningRootTailscaleDaemon() },
+            runNetstat: { runNetstatTCP() }
+        )
+    }
+
+    static func evaluateLoopbackProxy(
+        clientPort: UInt16,
+        serverPort: UInt16,
+        currentUID: uid_t,
+        pcbLookup: () -> PCBLookupResult,
+        findSameUserPID: () -> pid_t?,
+        isSignedTailscalePID: (pid_t) -> Bool,
+        isTrustedPID: (pid_t) -> Bool,
+        hasRootDaemon: () -> Bool,
+        runNetstat: () -> NetstatResult
+    ) -> Bool {
+        switch pcbLookup() {
         case .found(let socketUID):
             if socketUID == 0 {
-                return hasRunningRootTailscaleDaemon()
+                return hasRootDaemon()
             }
-            if socketUID == getuid() {
-                guard let pid = findSameUserClientPID(clientPort: clientPort, serverPort: serverPort) else {
+            if socketUID == currentUID {
+                guard let pid = findSameUserPID() else {
                     return false
                 }
-                return isSignedTailscaleProcess(pid: pid)
+                return isSignedTailscalePID(pid)
             }
             return false
         case .notFound:
             return false
-        case .unavailable:
-            if let pid = findSameUserClientPID(clientPort: clientPort, serverPort: serverPort) {
-                return isSignedTailscaleProcess(pid: pid)
+        case .restrictedServerEstablished:
+            if let pid = findSameUserPID() {
+                return isSignedTailscalePID(pid)
             }
-            guard let output = runNetstatTCP(),
+            switch runNetstat() {
+            case .output(let output):
+                guard let pid = parseNetstatEstablishedLoopbackPID(output, clientPort: clientPort, serverPort: serverPort) else {
+                    return false
+                }
+                return isTrustedPID(pid)
+            case .unavailable:
+                guard hasRootDaemon(),
+                      pcbLookup() == .restrictedServerEstablished else {
+                    return false
+                }
+                if let pid = findSameUserPID() {
+                    return isSignedTailscalePID(pid)
+                }
+                return pcbLookup() == .restrictedServerEstablished
+            }
+        case .unavailable:
+            if let pid = findSameUserPID() {
+                return isSignedTailscalePID(pid)
+            }
+            guard case .output(let output) = runNetstat(),
                   let pid = parseNetstatEstablishedLoopbackPID(output, clientPort: clientPort, serverPort: serverPort) else {
                 return false
             }
-            return isTrustedTailscalePID(pid)
+            return isTrustedPID(pid)
         }
     }
 
@@ -104,7 +170,14 @@ enum TailscaleProxyPeer {
         return pid
     }
 
-    private static func runNetstatTCP(timeout: TimeInterval = 2.0) -> String? {
+    private static func runNetstatTCP(timeout: TimeInterval = 2.0) -> NetstatResult {
+        netstatStateLock.lock()
+        let disabled = netstatEmptyOutput
+        netstatStateLock.unlock()
+        if disabled {
+            return .unavailable
+        }
+
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/netstat")
         process.arguments = ["-anv", "-p", "tcp"]
@@ -116,7 +189,7 @@ enum TailscaleProxyPeer {
         do {
             try process.run()
         } catch {
-            return nil
+            return .unavailable
         }
 
         let sem = DispatchSemaphore(value: 0)
@@ -129,14 +202,21 @@ enum TailscaleProxyPeer {
         if sem.wait(timeout: .now() + timeout) == .timedOut {
             process.terminate()
             _ = sem.wait(timeout: .now() + 0.2)
-            return nil
+            return .unavailable
         }
         process.waitUntilExit()
-        guard process.terminationStatus == 0, !data.isEmpty else { return nil }
-        return String(data: data, encoding: .utf8)
+        guard process.terminationStatus == 0 else { return .unavailable }
+        if data.isEmpty {
+            netstatStateLock.lock()
+            netstatEmptyOutput = true
+            netstatStateLock.unlock()
+            return .unavailable
+        }
+        guard let output = String(data: data, encoding: .utf8) else { return .unavailable }
+        return .output(output)
     }
 
-    private static func lookupLoopbackClientSocketUID(clientPort: UInt16, serverPort: UInt16) -> PCBLookupResult {
+    static func lookupLoopbackClientSocket(clientPort: UInt16, serverPort: UInt16) -> PCBLookupResult {
         var size = 0
         guard sysctlbyname("net.inet.tcp.pcblist64", nil, &size, nil, 0) == 0, size > 48 else {
             return .unavailable
@@ -147,25 +227,42 @@ enum TailscaleProxyPeer {
             return .unavailable
         }
 
+        let myUID = getuid()
         return buffer.withUnsafeBytes { raw -> PCBLookupResult in
             let headerLen = Int(raw.loadUnaligned(fromByteOffset: 0, as: UInt32.self))
             guard headerLen >= 24, headerLen < capacity else { return .unavailable }
             var offset = headerLen
+            var serverSocketEstablished = false
+            var sawOtherUID = false
             while offset + 24 <= capacity {
                 let entryLen = Int(raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
                 if entryLen <= 24 || offset + entryLen > capacity { break }
                 if entryLen >= 472 {
+                    let uid = raw.loadUnaligned(fromByteOffset: offset + 252, as: UInt32.self)
+                    if uid != myUID {
+                        sawOtherUID = true
+                    }
                     let fport = UInt16(bigEndian: raw.loadUnaligned(fromByteOffset: offset + 20, as: UInt16.self))
                     let lport = UInt16(bigEndian: raw.loadUnaligned(fromByteOffset: offset + 22, as: UInt16.self))
                     let state = raw.loadUnaligned(fromByteOffset: offset + 292, as: Int32.self)
-                    if state == tcpStateEstablished && lport == clientPort && fport == serverPort {
-                        let vflag = raw.load(fromByteOffset: offset + 96, as: UInt8.self)
-                        if isLoopbackPCBEntry(raw: raw, offset: offset, vflag: vflag) {
-                            return .found(raw.loadUnaligned(fromByteOffset: offset + 252, as: UInt32.self))
+                    if state == tcpStateEstablished {
+                        if lport == clientPort && fport == serverPort {
+                            let vflag = raw.load(fromByteOffset: offset + 96, as: UInt8.self)
+                            if isLoopbackPCBEntry(raw: raw, offset: offset, vflag: vflag) {
+                                return .found(uid)
+                            }
+                        } else if lport == serverPort && fport == clientPort {
+                            let vflag = raw.load(fromByteOffset: offset + 96, as: UInt8.self)
+                            if isLoopbackPCBEntry(raw: raw, offset: offset, vflag: vflag) {
+                                serverSocketEstablished = true
+                            }
                         }
                     }
                 }
                 offset += entryLen
+            }
+            if serverSocketEstablished && !sawOtherUID {
+                return .restrictedServerEstablished
             }
             return .notFound
         }
