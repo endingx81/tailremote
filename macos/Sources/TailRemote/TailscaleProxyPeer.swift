@@ -5,6 +5,13 @@ import Security
 enum TailscaleProxyPeer {
     private static let tailscaleTeamRequirement =
         "anchor apple generic and certificate leaf[subject.OU] = \"W5364U7YZB\"" as CFString
+    private static let compiledTailscaleRequirement: SecRequirement? = {
+        var req: SecRequirement?
+        guard SecRequirementCreateWithString(tailscaleTeamRequirement, [], &req) == errSecSuccess else {
+            return nil
+        }
+        return req
+    }()
     private static let tcpStateEstablished: Int32 = 4
 
     private enum PCBLookupResult {
@@ -293,8 +300,7 @@ enum TailscaleProxyPeer {
         guard SecCodeCopyGuestWithAttributes(nil, attrs, [], &code) == errSecSuccess, let code else {
             return false
         }
-        var req: SecRequirement?
-        guard SecRequirementCreateWithString(tailscaleTeamRequirement, [], &req) == errSecSuccess, let req else {
+        guard let req = compiledTailscaleRequirement else {
             return false
         }
         return SecCodeCheckValidity(code, [], req) == errSecSuccess

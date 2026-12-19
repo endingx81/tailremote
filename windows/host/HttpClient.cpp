@@ -300,8 +300,13 @@ bool getString(const std::wstring& url,
     }
     body.clear();
     char buf[8192];
-    DWORD read = 0;
-    while (WinHttpReadData(req.get(), buf, sizeof(buf), &read) && read > 0) {
+    for (;;) {
+        DWORD read = 0;
+        if (!WinHttpReadData(req.get(), buf, sizeof(buf), &read)) {
+            error = "Download interrupted";
+            return false;
+        }
+        if (read == 0) break;
         if (body.size() + read > maxBytes) {
             error = "Response exceeds size limit";
             return false;

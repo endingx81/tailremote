@@ -679,7 +679,7 @@ def main() -> int:
             if kb_check != {"lockCalls": [[]], "unlockCalls": 1, "tabPrevented": True}:
                 raise RuntimeError(f"Unexpected fullscreen Keyboard Lock check result: {kb_check!r}")
 
-            # 6) Regression (#139): minified bundle upgrades H.264 Main (4d00/4d40) levels via mediaCapabilities
+            # 6) Minified bundle upgrades H.264 Main (4d00/4d40) levels via mediaCapabilities
             codec_check = cdp.evaluate(
                 """(async () => {
                   const origCreate = RTCPeerConnection.prototype.createOffer;

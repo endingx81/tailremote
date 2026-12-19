@@ -655,7 +655,7 @@ static void run_unverified_and_rogue_dtls_rejected(void)
     tailrtc_sock_close(epRogue.sock);
 }
 
-/* Scenario 9: Eight competing pending peers exceed former 32-entry TX ring without wrapping */
+/* Scenario 9: Eight competing pending peers exercise the STUN TX ring without wrapping */
 static void run_eight_pending_peers_delayed_resp(void)
 {
     test_session_t ts;
