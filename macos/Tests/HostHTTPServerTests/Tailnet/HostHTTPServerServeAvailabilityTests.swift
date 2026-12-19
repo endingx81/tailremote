@@ -7,6 +7,7 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
     private var server: HostHTTPServer!
     private var task: Task<Void, Error>!
     private var port: UInt16 = 0
+    private var accessLog: AccessLog!
 
     private let serveHost = "mac.tail12345.ts.net:7443"
     private var serveURL: URL { URL(string: "https://\(serveHost)")! }
@@ -23,6 +24,8 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
         let uploads = root.appendingPathComponent("uploads", isDirectory: true)
         try FileManager.default.createDirectory(at: uploads, withIntermediateDirectories: true)
         let transfer = await MainActor.run { PlatformTransfer() }
+        accessLog = AccessLog(url: root.appendingPathComponent("access.log"))
+        let log = accessLog
 
         server = HostHTTPServer(
             webRoot: webRoot,
@@ -44,7 +47,8 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
                 }
             },
             downloadLookup: { _ in nil },
-            tailscaleProxyVerifier: { _, _, _ in true }
+            tailscaleProxyVerifier: { _, _, _ in true },
+            accessLog: log
         )
         let instance = server!
         task = Task { try await instance.run() }
@@ -154,6 +158,22 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
             200
         )
         XCTAssertEqual(try send("/api/status", headers: serveHeaders(extra: session)).status, 401)
+
+        // The access log holds what happened, in order, and nothing that was typed.
+        XCTAssertEqual(try send("/api/auth/password", method: "POST", headers: serveHeaders(origin: serveOrigin),
+                                body: Data("not the password".utf8)).status, 401)
+        accessLog.flush()
+        let events = accessLog.tail(20).map { line in line.split(separator: " ").dropFirst().joined(separator: " ") }
+        XCTAssertEqual(events, [
+            "password-changed",
+            "login-ok peer=100.64.0.99",
+            "logout peer=100.64.0.99",
+            "login-failed peer=100.64.0.99"
+        ])
+        let text = accessLog.tail(20).joined(separator: "\n")
+        XCTAssertFalse(text.contains("serve availability password"))
+        XCTAssertFalse(text.contains("not the password"))
+        XCTAssertFalse(text.contains(session["X-CokacRemote-Session"] ?? "-"))
     }
 
     func testSecurityGuardsStillRejectWith403WhileUnavailable() async throws {

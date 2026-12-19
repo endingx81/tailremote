@@ -8,7 +8,7 @@ enum CokacRemoteCLI {
     static func shouldHandle(_ args: [String]) -> Bool {
         guard args.count >= 2 else { return false }
         switch args[1] {
-        case "start", "stop", "url", "status", "update", "display", "direct", "password", "wake", "help", "--help", "-h":
+        case "start", "stop", "url", "status", "update", "display", "direct", "password", "log", "wake", "help", "--help", "-h":
             return true
         default:
             return false
@@ -56,6 +56,8 @@ enum CokacRemoteCLI {
             } else {
                 code = failRequest(result, fallback: "Could not set password.")
             }
+        case "log":
+            code = runLog(args: rest)
         case "direct":
             code = runDirect(args: rest)
         case "wake":
@@ -83,6 +85,7 @@ enum CokacRemoteCLI {
                                              Create a virtual display
           cokacremote display remove          Remove the virtual display
           cokacremote password                Set or change the remote password
+          cokacremote log [N]                 Show the last N access log entries (default 50)
           cokacremote direct off              Disable Direct Network listener
           cokacremote direct rotate-token     Generate a new Direct Network access token
           cokacremote wake <peer|mac>         Send Wake-on-LAN packet to an offline peer or MAC
@@ -93,6 +96,26 @@ enum CokacRemoteCLI {
     }
 
     // MARK: - Commands
+
+    /// Prints the newest access log entries. Reads the file directly, so it works
+    /// whether or not the host is running.
+    private static func runLog(args: [String]) -> Int32 {
+        var count = 50
+        if let first = args.first {
+            guard args.count == 1, let parsed = Int(first), parsed > 0 else {
+                return fail("Usage: cokacremote log [N]")
+            }
+            count = parsed
+        }
+        let log = AccessLog.shared
+        let lines = log.tail(count)
+        if lines.isEmpty {
+            print("No access log entries yet (\(log.url.path)).")
+        } else {
+            for line in lines { print(line) }
+        }
+        return 0
+    }
 
     @inline(never)
     private static func runStart(args: [String]) -> Int32 {

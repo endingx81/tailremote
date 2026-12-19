@@ -105,6 +105,7 @@ actor HostHTTPServer {
     private let password: RemotePassword
     private let passwordSettingsURL: URL?
     private let onRevocation: @Sendable () async -> Void
+    private let accessLog: AccessLog?
     private let webRoot: URL
     private let handler: Handler
     private let createUpload: UploadCreator
@@ -168,7 +169,8 @@ actor HostHTTPServer {
         localKey: String = LocalKeyStore.generateKey(),
         localKeyURL: URL? = nil,
         passwordSettingsURL: URL? = nil,
-        onRevocation: @escaping @Sendable () async -> Void = {}
+        onRevocation: @escaping @Sendable () async -> Void = {},
+        accessLog: AccessLog? = nil
     ) {
         self.pacer = pacer
         self.listener = TailHTTPServer(host: "127.0.0.1", port: port, pacer: pacer)
@@ -182,6 +184,7 @@ actor HostHTTPServer {
         self.localKeyURL = localKeyURL
         self.passwordSettingsURL = passwordSettingsURL
         self.onRevocation = onRevocation
+        self.accessLog = accessLog
         let saved = passwordSettingsURL.flatMap { SettingsStore.readDictionary(from: $0)["remotePassword"] as? String }
         password = RemotePassword(record: saved ?? "")
     }
@@ -198,6 +201,7 @@ actor HostHTTPServer {
             try SettingsStore.update(at: url) { $0["remotePassword"] = record }
         }
         password.replace(record)
+        accessLog?.record("password-changed")
         await onRevocation()
     }
 
@@ -379,6 +383,9 @@ actor HostHTTPServer {
             }
             let result = login ? await Task.detached(operation: check).value : check()
             if let reply = result.1 {
+                if login || request.path == "/api/auth/logout" {
+                    recordSignIn(path: request.path, reply: reply, peer: clientIP)
+                }
                 if reply.status == 200 && request.path == "/api/auth/logout" { await onRevocation() }
                 return reply
             }
@@ -391,6 +398,31 @@ actor HostHTTPServer {
         }
         return await response(to: request, local: local, direct: false, origin: origin, clientIP: clientIP,
                               hostHeader: host, inlineStatus: local, grant: grant)
+    }
+
+    /// Writes a sign-in attempt or a sign-out to the access log. Only the outcome and the
+    /// caller's tailnet address are recorded, never what was typed.
+    private func recordSignIn(path: String, reply: HostResponse, peer: String?) {
+        guard let accessLog else { return }
+        if path == "/api/auth/logout" {
+            if reply.status == 200 { accessLog.record("logout", ["peer": peer]) }
+            return
+        }
+        if reply.status == 200 {
+            accessLog.record("login-ok", ["peer": peer])
+            return
+        }
+        let code = ((try? JSONSerialization.jsonObject(with: reply.body)) as? [String: Any])?["code"] as? String
+        switch code {
+        case "password-invalid":
+            accessLog.record("login-failed", ["peer": peer])
+        case "password-wait":
+            accessLog.record("login-blocked", ["peer": peer, "retry-after": reply.headers["retry-after"]])
+        case "password-unset":
+            accessLog.record("login-refused", ["peer": peer, "reason": "no password is set on this host"])
+        default:
+            accessLog.record("login-error", ["peer": peer, "status": String(reply.status), "code": code])
+        }
     }
 
     // MARK: - Direct Network (LAN / VPN) Handler

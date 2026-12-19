@@ -187,7 +187,15 @@ final class MediaEngine {
     }
 
     func closeRevokedViewers() {
-        for (id, session) in sessions where session.grant?.valid == false { close(sessionID: id) }
+        for (id, session) in sessions where session.grant?.valid == false { close(sessionID: id, reason: "sign-in ended") }
+    }
+
+    /// Where remote sessions starting and ending are recorded. Set by the app; nil in tests.
+    var accessLog: AccessLog?
+
+    private static func peerName(_ viewer: TSAccess.Node?) -> String? {
+        guard let name = viewer?.DNSName, !name.isEmpty else { return nil }
+        return name.hasSuffix(".") ? String(name.dropLast()) : name
     }
 
     func endDirectViewers() {
@@ -286,6 +294,10 @@ final class MediaEngine {
             if let clientID, !clientID.isEmpty {
                 closeOtherClients(keeping: clientID, excluding: id)
             }
+            session.logged = true
+            accessLog?.record("session-start", [
+                "id": String(id.prefix(8)), "peer": ownerClientIP, "name": Self.peerName(viewer), "display": String(displayID)
+            ])
             return (id, result.sdp)
         } catch {
             close(sessionID: id)
@@ -388,8 +400,14 @@ final class MediaEngine {
         }
     }
 
-    func close(sessionID: String) {
+    func close(sessionID: String, reason: String? = nil) {
         let removed = sessions.removeValue(forKey: sessionID)
+        if let removed, removed.logged {
+            accessLog?.record("session-end", [
+                "id": String(sessionID.prefix(8)), "peer": removed.ownerClientIP, "name": Self.peerName(removed.viewer),
+                "seconds": String(Int(Date().timeIntervalSince(removed.openedAt).rounded())), "reason": reason
+            ])
+        }
         removed?.shutdown()
         updateActivity()
         if removed != nil && sessions.isEmpty {
@@ -409,6 +427,9 @@ private final class ActiveSession {
     let viewer: TSAccess.Node?
     let direct: Bool
     var grant: RemoteGrant?
+    /// Set once the session is recorded as started, so only those get an end record.
+    var logged = false
+    let openedAt = Date()
     let ownerClientIP: String?
     let clientID: String?
     private let controls: PlatformInputSession

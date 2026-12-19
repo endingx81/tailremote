@@ -5,8 +5,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 
 ## CokacRemote 1.0.1 (2026-12-19)
 
-No change to how the app behaves. This release rebuilds the macOS app from the cleaned-up repository.
-
+- **Access log (macOS)**: the host now records sign-ins that worked or failed, sign-in attempts that were blocked for too many wrong passwords, sign-outs, password changes, and remote sessions starting and ending, with the time and the other device's tailnet address and name. Read it with `cokacremote log`, or open `~/Library/Logs/CokacRemote/access.log`. It never holds passwords, session tokens, screen or input content, or file names. The Windows and Linux hosts do not have it.
 - Removed upstream's release workflow, which this repository cannot run; releases are made with `scripts/make-dmg.sh`.
 - The Windows build workflow now runs only when started by hand, because Windows is not a supported platform.
 - Removed the last places that still showed upstream's version number.

@@ -72,9 +72,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #if !COKACREMOTE_RELEASE_APP || COKACREMOTE_UI_TEST
         let uiTestMode = UITestHarness.isEnabled(CommandLine.arguments)
         let localKeyURL: URL? = uiTestMode ? nil : LocalKeyStore.defaultURL
+        // UI test runs must not write to the real access log.
+        let accessLog: AccessLog? = uiTestMode ? nil : AccessLog.shared
         #else
         let uiTestMode = false
         let localKeyURL: URL? = LocalKeyStore.defaultURL
+        let accessLog: AccessLog? = AccessLog.shared
         #endif
         let headlessLaunch = CommandLine.arguments.contains("--headless")
         let loginLaunch = headlessLaunch || NSAppleEventManager.shared().currentAppleEvent?
@@ -128,8 +131,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             },
             localKeyURL: localKeyURL,
             passwordSettingsURL: SettingsStore.defaultURL,
-            onRevocation: { [host] in await host.media.closeRevokedViewers() }
+            onRevocation: { [host] in await host.media.closeRevokedViewers() },
+            accessLog: accessLog
         )
+        host.media.accessLog = accessLog
+        accessLog?.record("host-started", [
+            "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        ])
         Task { [weak host, weak self] in
             while let host, !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)

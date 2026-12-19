@@ -7,6 +7,7 @@ CokacRemote is a modified version of **[TailRemote](https://github.com/LewisOrto
 ## What this fork changes
 
 - **A remote password is required.** Every remote connection must enter a password set on the host before it can see the screen, send input, use the clipboard or transfer files. Until one is set, remote access is refused. Details and limits are in [SECURITY.md](SECURITY.md).
+- **An access log on macOS.** Sign-ins that worked or failed, and remote sessions starting and ending, are recorded on the host in `~/Library/Logs/CokacRemote/access.log`. It never contains passwords or anything shown or typed.
 - **Tailscale only.** Direct Network (LAN / other VPN) mode is disabled, because it would carry the password over plain HTTP.
 - **No auto-update.** The hosts never contact an update server. New versions are published as [releases](https://github.com/kstost/cokactail/releases) of this repository.
 - **Locale packs are served by the host** instead of a CDN.
@@ -49,6 +50,7 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for signing and tests.
 ```sh
 cokacremote start      # Start the host and print its address (Omarchy: cokacremote up)
 cokacremote password   # Set or change the remote password
+cokacremote log        # Show recent sign-ins and remote sessions (macOS)
 cokacremote status     # Address, displays, permissions, sessions and peers
 cokacremote stop       # Stop the host
 ```
