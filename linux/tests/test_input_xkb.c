@@ -370,7 +370,92 @@ static void test_real_libxkbcommon_if_present(void) {
     CHECK(tr_xkb_load_keymap(&xkb, bad, sizeof(bad), NULL) == -1);
     CHECK(xkb.state != NULL);
 
+    /* Reverse lookup on real US XKB keymap */
+    if (xkb.api.has_reverse_lookup) {
+        tr_xkb_char_key_t key;
+        CHECK(tr_xkb_lookup_char(&xkb, 'a', &key));
+        CHECK(key.evdev_keycode == 30u && key.mods_mask == 0u && key.group == 0u);
+        CHECK(tr_xkb_lookup_char(&xkb, 'A', &key));
+        CHECK(key.evdev_keycode == 30u && key.mods_mask == xkb.shift_mask);
+        CHECK(tr_xkb_lookup_char(&xkb, '@', &key));
+        CHECK(key.evdev_keycode == 3u && key.mods_mask == xkb.shift_mask);
+        CHECK(tr_xkb_lookup_char(&xkb, ' ', &key));
+        CHECK(key.evdev_keycode == 57u && key.mods_mask == 0u);
+        CHECK(tr_xkb_lookup_char(&xkb, '~', &key));
+        CHECK(key.evdev_keycode == 41u && key.mods_mask == xkb.shift_mask);
+
+        /* Digits resolve to main row, not keypad */
+        for (uint32_t d = '1'; d <= '9'; ++d) {
+            CHECK(tr_xkb_lookup_char(&xkb, d, &key));
+            CHECK(key.evdev_keycode == (2u + (d - '1')) && key.mods_mask == 0u);
+        }
+        CHECK(tr_xkb_lookup_char(&xkb, '0', &key));
+        CHECK(key.evdev_keycode == 11u && key.mods_mask == 0u);
+
+        /* Every printable ASCII character resolves cleanly */
+        for (uint32_t cp = 0x20u; cp <= 0x7Eu; ++cp) {
+            CHECK(tr_xkb_lookup_char(&xkb, cp, &key));
+            CHECK(key.evdev_keycode > 0u && key.evdev_keycode < 256u);
+        }
+
+        /* Unmapped CJK character returns false */
+        CHECK(!tr_xkb_lookup_char(&xkb, 0x4E2Du, &key));
+    }
+
     tr_xkb_destroy(&xkb);
+}
+
+static void test_utf8_and_char_lookup_fallback(void) {
+    /* Valid multi-byte UTF-8 */
+    const char *s = "A\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80";
+    uint32_t cp = 0u;
+    CHECK(tr_xkb_utf8_next(&s, &cp) && cp == 'A');
+    CHECK(tr_xkb_utf8_next(&s, &cp) && cp == 0x00E9u);
+    CHECK(tr_xkb_utf8_next(&s, &cp) && cp == 0x20ACu);
+    CHECK(tr_xkb_utf8_next(&s, &cp) && cp == 0x1F600u);
+    CHECK(!tr_xkb_utf8_next(&s, &cp));
+
+    /* Invalid / overlong / surrogate / truncated UTF-8 advances without OOB */
+    const char overlong[] = "\xC0\xAF" "x";
+    s = overlong;
+    CHECK(!tr_xkb_utf8_next(&s, &cp));
+    CHECK(!tr_xkb_utf8_next(&s, &cp));
+    CHECK(tr_xkb_utf8_next(&s, &cp) && cp == 'x');
+
+    const char surrogate[] = "\xED\xA0\x80";
+    s = surrogate;
+    CHECK(!tr_xkb_utf8_next(&s, &cp));
+
+    const char out_of_range[] = "\xF4\x90\x80\x80";
+    s = out_of_range;
+    CHECK(!tr_xkb_utf8_next(&s, &cp));
+
+    const char truncated[] = "\xE2\x82";
+    s = truncated;
+    CHECK(!tr_xkb_utf8_next(&s, &cp));
+    CHECK(!tr_xkb_utf8_next(&s, &cp));
+    CHECK(!tr_xkb_utf8_next(&s, &cp));
+
+    /* US ANSI fallback without libxkbcommon */
+    tr_xkb_t unloaded;
+    memset(&unloaded, 0, sizeof(unloaded));
+    tr_xkb_char_key_t key;
+
+    CHECK(tr_xkb_lookup_char(&unloaded, '\n', &key) && key.evdev_keycode == 28u && key.mods_mask == 0u);
+    CHECK(tr_xkb_lookup_char(&unloaded, '\r', &key) && key.evdev_keycode == 28u && key.mods_mask == 0u);
+    CHECK(tr_xkb_lookup_char(&unloaded, '\t', &key) && key.evdev_keycode == 15u && key.mods_mask == 0u);
+    CHECK(!tr_xkb_lookup_char(&unloaded, 0x07u, &key));
+    CHECK(!tr_xkb_lookup_char(&unloaded, 0x1Bu, &key));
+    CHECK(!tr_xkb_lookup_char(&unloaded, 0x7Fu, &key));
+    CHECK(!tr_xkb_lookup_char(&unloaded, 0x00E9u, &key));
+
+    for (uint32_t cp_i = 0x20u; cp_i <= 0x7Eu; ++cp_i) {
+        CHECK(tr_xkb_lookup_char(&unloaded, cp_i, &key));
+        CHECK(key.evdev_keycode > 0u);
+    }
+    CHECK(tr_xkb_lookup_char(&unloaded, 'z', &key) && key.evdev_keycode == 44u && key.mods_mask == 0u);
+    CHECK(tr_xkb_lookup_char(&unloaded, 'Z', &key) && key.evdev_keycode == 44u && key.mods_mask == 1u);
+    CHECK(tr_xkb_lookup_char(&unloaded, '!', &key) && key.evdev_keycode == 2u && key.mods_mask == 1u);
 }
 
 static void test_hypr_parsing_and_security(void) {
@@ -432,6 +517,7 @@ int main(void) {
     test_keymap_bounds_and_dedup();
     test_altgr_hints_and_dual_shift_rebuild();
     test_real_libxkbcommon_if_present();
+    test_utf8_and_char_lookup_fallback();
     test_hypr_parsing_and_security();
     puts("test_input_xkb: OK");
     return 0;
