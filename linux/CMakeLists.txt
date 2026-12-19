@@ -18,6 +18,7 @@ pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
 pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
+pkg_check_modules(SYSTEMD QUIET IMPORTED_TARGET libsystemd)
 
 set(TR_WL_GENERATED_HDRS "")
 set(TR_WL_GENERATED_SRCS "")
@@ -119,6 +120,9 @@ set(TR_LINUX_SOURCES
   src/capture/tr_capture_hypr.c
   src/capture/tr_capture_displays.c
   src/capture/tr_capture_wayland.c
+  src/capture/tr_portal_session.c
+  src/capture/tr_portal_dbus_input.c
+  src/capture/tr_capture_pipewire.c
   src/encoder/tr_encoder_nvenc.c
   src/encoder/tr_encoder_nvenc_probe.c
   src/encoder/tr_encoder_vaapi.c
@@ -132,6 +136,7 @@ set(TR_LINUX_SOURCES
   src/tr_input_wayland.c
   src/tr_input_keyboard.c
   src/input/tr_input_outputs.c
+  src/input/tr_input_portal.c
   src/input/tr_input_xkb.c
   src/input/tr_input_hypr.c
   src/tr_clipboard_wayland.c
@@ -197,6 +202,10 @@ target_link_libraries(tailremote PRIVATE
 if(PIPEWIRE_FOUND)
   target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
   target_link_libraries(tailremote PRIVATE PkgConfig::PIPEWIRE)
+endif()
+if(SYSTEMD_FOUND)
+  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_SDBUS=1)
+  target_link_libraries(tailremote PRIVATE PkgConfig::SYSTEMD)
 endif()
 
 include(CTest)
@@ -326,6 +335,7 @@ if(BUILD_TESTING)
       src/tr_input_wayland.c
       src/tr_input_keyboard.c
       src/input/tr_input_outputs.c
+      src/input/tr_input_portal.c
       src/input/tr_input_xkb.c
       src/input/tr_input_hypr.c
       src/util/tr_hypr.c
@@ -627,6 +637,41 @@ if(BUILD_TESTING)
   )
   target_link_libraries(test_transfer_sanitize PRIVATE tailhttp pthread)
   add_test(NAME test_transfer_sanitize COMMAND test_transfer_sanitize)
+
+  add_executable(test_portal_pipewire
+    tests/test_portal_pipewire.c
+    src/capture/tr_portal_session.c
+    src/capture/tr_portal_dbus_input.c
+    src/capture/tr_capture_pipewire.c
+    src/input/tr_input_portal.c
+    src/input/tr_input_xkb.c
+    src/tr_settings.c
+    src/tr_json.c
+  )
+  target_include_directories(test_portal_pipewire PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_portal_pipewire PRIVATE _GNU_SOURCE)
+  target_compile_options(test_portal_pipewire PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_portal_pipewire PRIVATE
+    PkgConfig::WAYLAND_CLIENT
+    dl
+    pthread
+    m
+  )
+  if(PIPEWIRE_FOUND)
+    target_compile_definitions(test_portal_pipewire PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
+    target_link_libraries(test_portal_pipewire PRIVATE PkgConfig::PIPEWIRE)
+  endif()
+  if(SYSTEMD_FOUND)
+    target_compile_definitions(test_portal_pipewire PRIVATE TAILREMOTE_HAS_SDBUS=1)
+    target_link_libraries(test_portal_pipewire PRIVATE PkgConfig::SYSTEMD)
+  endif()
+  add_test(NAME test_portal_pipewire COMMAND test_portal_pipewire)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)

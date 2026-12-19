@@ -360,6 +360,9 @@ void tr_host_teardown_session_resources(tr_session_t *s) {
         tr_audio_destroy(s->audio);
         s->audio = NULL;
     }
+    if (s->input) {
+        tr_input_set_portal_session(s->input, NULL);
+    }
     pthread_mutex_lock(&s->media_mu);
     tr_capture_t *cap = s->cap;
     s->cap = NULL;

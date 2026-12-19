@@ -1,6 +1,8 @@
 #pragma once
 
 #include "tr_capture.h"
+#include "tr_capture_pipewire.h"
+#include "tr_portal_session.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -144,6 +146,10 @@ struct tr_capture {
     uint32_t frame_flags;
     bool     frame_done;
     bool     frame_failed;
+
+    bool                 use_portal;
+    tr_portal_session_t *portal_session;
+    tr_capture_pw_t     *pw_cap;
 };
 
 static inline bool is_headless_display_id(const char *display_id) {

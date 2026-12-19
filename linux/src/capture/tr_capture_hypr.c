@@ -428,6 +428,29 @@ int tr_capture_start(tr_capture_t *cap) {
     tr_capture_wake_dpms();
     atomic_store(&cap->stop_req, false);
     atomic_store(&cap->active, true);
+
+    if (tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
+        tr_portal_session_t *ps = tr_portal_session_open(atomic_load(&cap->show_cursor));
+        if (!ps) {
+            atomic_store(&cap->active, false);
+            return -1;
+        }
+        tr_capture_pw_t *pw = tr_capture_pw_create(
+            ps, cap->target_fps, atomic_load(&cap->dmabuf_disabled),
+            atomic_load(&cap->show_cursor), cap->on_frame, cap->userdata);
+        if (!pw) {
+            tr_portal_session_close(ps);
+            tr_portal_session_unref(ps);
+            atomic_store(&cap->active, false);
+            return -1;
+        }
+        cap->portal_session = ps;
+        cap->pw_cap = pw;
+        cap->use_portal = true;
+        cap->started = true;
+        return 0;
+    }
+
     if (pthread_create(&cap->thread, NULL, capture_thread_main, cap) != 0) {
         atomic_store(&cap->active, false);
         return -1;
@@ -443,6 +466,20 @@ void tr_capture_stop(tr_capture_t *cap) {
     }
     atomic_store(&cap->stop_req, true);
     atomic_store(&cap->active, false);
+    if (cap->use_portal) {
+        if (cap->pw_cap) {
+            tr_capture_pw_destroy(cap->pw_cap);
+            cap->pw_cap = NULL;
+        }
+        if (cap->portal_session) {
+            tr_portal_session_close(cap->portal_session);
+            tr_portal_session_unref(cap->portal_session);
+            cap->portal_session = NULL;
+        }
+        cap->use_portal = false;
+        cap->started = false;
+        return;
+    }
     wake_capture_thread(cap);
     pthread_join(cap->thread, NULL);
     cap->started = false;
@@ -454,6 +491,12 @@ void tr_capture_set_show_cursor(tr_capture_t *cap, bool show) {
         return;
     }
     bool changed = (atomic_exchange(&cap->show_cursor, show) != show);
+    if (cap->use_portal) {
+        if (changed && cap->pw_cap) {
+            tr_capture_pw_set_show_cursor(cap->pw_cap, show);
+        }
+        return;
+    }
     tr_capture_sync_cursor_hide(cap);
     if (changed) {
         atomic_store(&cap->cursor_dirty, true);
@@ -466,6 +509,10 @@ void tr_capture_disable_dmabuf(tr_capture_t *cap) {
         return;
     }
     if (!atomic_exchange(&cap->dmabuf_disabled, true)) {
+        if (cap->use_portal && cap->pw_cap) {
+            tr_capture_pw_disable_dmabuf(cap->pw_cap);
+            return;
+        }
         atomic_store(&cap->cursor_dirty, true);
         wake_capture_thread(cap);
     }
@@ -475,8 +522,18 @@ void tr_capture_request_settle(tr_capture_t *cap) {
     if (!cap) {
         return;
     }
+    if (cap->use_portal) {
+        return;
+    }
     atomic_store(&cap->settle_req, true);
     wake_capture_thread(cap);
+}
+
+struct tr_portal_session *tr_capture_get_portal_session(tr_capture_t *cap) {
+    if (!cap || !cap->use_portal) {
+        return NULL;
+    }
+    return cap->portal_session;
 }
 
 void tr_capture_destroy(tr_capture_t *cap) {

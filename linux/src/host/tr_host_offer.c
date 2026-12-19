@@ -397,6 +397,9 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         tr_capture_request_settle(new_cap);
     }
     pthread_mutex_unlock(&s->media_mu);
+    if (s->input) {
+        tr_input_set_portal_session(s->input, tr_capture_get_portal_session(new_cap));
+    }
 
     if (want_audio && rstats.audio_enabled) {
         tr_host_start_audio(s);

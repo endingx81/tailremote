@@ -314,6 +314,9 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         tr_capture_t *old_cap = s->cap;
         s->cap = NULL;
         pthread_mutex_unlock(&s->media_mu);
+        if (s->input) {
+            tr_input_set_portal_session(s->input, NULL);
+        }
         if (old_cap) {
             tr_capture_stop(old_cap);
             tr_capture_destroy(old_cap);
@@ -328,6 +331,9 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
             pthread_mutex_lock(&s->media_mu);
             s->cap = new_cap;
             pthread_mutex_unlock(&s->media_mu);
+            if (s->input) {
+                tr_input_set_portal_session(s->input, tr_capture_get_portal_session(new_cap));
+            }
         } else if (new_cap) {
             tr_capture_destroy(new_cap);
         }

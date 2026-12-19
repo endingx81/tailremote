@@ -2,6 +2,7 @@
 
 #include "tr_input.h"
 #include "input/tr_input_hypr.h"
+#include "input/tr_input_portal.h"
 #include "input/tr_input_xkb.h"
 
 #include <errno.h>
@@ -102,6 +103,7 @@ struct tr_input {
     bool magnify_synth_ctrl;
     tr_xkb_t xkb;
     tr_input_hypr_t hypr;
+    tr_input_portal_t portal;
 };
 
 extern const struct wl_keyboard_listener tr_input_keyboard_listener;

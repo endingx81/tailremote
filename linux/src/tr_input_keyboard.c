@@ -433,6 +433,8 @@ void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods)
         }
 
         wl_display_flush(in->display);
+    } else if (tr_input_portal_is_active(&in->portal)) {
+        tr_input_portal_key(&in->portal, keycode, down);
     }
     pthread_mutex_unlock(&in->lock);
 }
@@ -503,6 +505,8 @@ void tr_input_text(tr_input_t *in, const char *utf8_text) {
             }
             wl_display_flush(in->display);
         }
+    } else if (tr_input_portal_is_active(&in->portal)) {
+        tr_input_portal_text(&in->portal, utf8_text);
     }
     pthread_mutex_unlock(&in->lock);
 }

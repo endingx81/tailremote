@@ -317,6 +317,7 @@ tr_input_t *tr_input_create_for_display(const char *display_id) {
 
     tr_xkb_init(&in->xkb);
     tr_input_hypr_init(&in->hypr);
+    tr_input_portal_init(&in->portal);
 
     wl_registry_add_listener(in->registry, &k_registry_listener, in);
     tr_input_sync_events_locked(in, true, false);
@@ -367,6 +368,20 @@ void tr_input_set_output(tr_input_t *in, const char *display_id) {
         tr_input_sync_events_locked(in, true, false);
         in->outputs_dirty = false;
         rebind_virtual_pointer_locked(in);
+    }
+    pthread_mutex_unlock(&in->lock);
+}
+
+void tr_input_set_portal_session(tr_input_t *in, struct tr_portal_session *portal) {
+    if (!in) {
+        return;
+    }
+    pthread_mutex_lock(&in->lock);
+    if (portal) {
+        const struct tr_portal_session_base *base = (const struct tr_portal_session_base *)portal;
+        tr_input_portal_attach(&in->portal, base->ops, portal);
+    } else {
+        tr_input_portal_detach(&in->portal);
     }
     pthread_mutex_unlock(&in->lock);
 }
@@ -423,6 +438,7 @@ void tr_input_destroy(tr_input_t *in) {
         }
         in->seat = NULL;
     }
+    tr_input_portal_detach(&in->portal);
     tr_input_hypr_close(&in->hypr);
     tr_xkb_destroy(&in->xkb);
     if (in->registry) {
@@ -461,6 +477,8 @@ void tr_input_mouse_move(tr_input_t *in, double norm_x, double norm_y) {
         zwlr_virtual_pointer_v1_motion_absolute(in->vptr, tr_input_now_ms(), x, y, 65535u, 65535u);
         zwlr_virtual_pointer_v1_frame(in->vptr);
         wl_display_flush(in->display);
+    } else if (tr_input_portal_is_active(&in->portal)) {
+        tr_input_portal_mouse_move(&in->portal, norm_x, norm_y);
     }
     pthread_mutex_unlock(&in->lock);
 }
@@ -491,6 +509,8 @@ void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down) {
             down ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
         zwlr_virtual_pointer_v1_frame(in->vptr);
         wl_display_flush(in->display);
+    } else if (tr_input_portal_is_active(&in->portal)) {
+        tr_input_portal_mouse_button(&in->portal, button_index, down);
     }
     pthread_mutex_unlock(&in->lock);
 }
@@ -528,6 +548,8 @@ void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy) {
         }
         zwlr_virtual_pointer_v1_frame(in->vptr);
         wl_display_flush(in->display);
+    } else if (tr_input_portal_is_active(&in->portal)) {
+        tr_input_portal_mouse_wheel(&in->portal, dx, dy);
     }
     pthread_mutex_unlock(&in->lock);
 }
@@ -540,6 +562,11 @@ void tr_input_magnify(tr_input_t *in, tr_magnify_phase_t phase,
 
     pthread_mutex_lock(&in->lock);
     tr_input_sync_events_locked(in, false, false);
+    if (!in->vptr && tr_input_portal_is_active(&in->portal)) {
+        tr_input_portal_magnify(&in->portal, phase, has_pos, norm_x, norm_y, amount);
+        pthread_mutex_unlock(&in->lock);
+        return;
+    }
     bool need_flush = false;
 
     if (phase == TR_MAGNIFY_END) {
@@ -642,6 +669,7 @@ void tr_input_release_all(tr_input_t *in) {
     }
     in->magnify_active = false;
     in->magnify_synth_ctrl = false;
+    tr_input_portal_release_all(&in->portal);
     pthread_mutex_unlock(&in->lock);
 }
 

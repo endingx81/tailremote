@@ -40,6 +40,7 @@ typedef struct {
 typedef void (*tr_frame_cb)(const tr_frame_t *frame, void *userdata);
 
 typedef struct tr_capture tr_capture_t;
+struct tr_portal_session;
 
 /* Enumerate Hyprland / Wayland outputs. Returns count written (<= max_out), or < 0 on error. */
 int tr_capture_list_displays(tr_display_t *out, int max_out);
@@ -61,6 +62,7 @@ void tr_capture_stop(tr_capture_t *cap);
 void tr_capture_set_show_cursor(tr_capture_t *cap, bool show);
 void tr_capture_disable_dmabuf(tr_capture_t *cap);
 void tr_capture_request_settle(tr_capture_t *cap);
+struct tr_portal_session *tr_capture_get_portal_session(tr_capture_t *cap);
 void tr_capture_destroy(tr_capture_t *cap);
 
 #ifdef __cplusplus
