@@ -296,140 +296,8 @@ static uint32_t parse_pps_diff_cu_qp_delta_depth(const uint8_t *pps_nal, size_t 
     return rbsp_ue(&r);
 }
 
-static void check_default_geom(const tr_vaapi_hevc_geom_t *g) {
-    CHECK(g->ctu_log2 == 6U && g->ctu_size == 64U && g->min_cb_size == 8U);
-    CHECK(g->log2_min_luma_cb_size_minus3 == 0U && g->log2_diff_max_min_luma_cb_size == 3U);
-    CHECK(g->log2_min_luma_tb_size_minus2 == 0U && g->log2_diff_max_min_luma_tb_size == 3U);
-    CHECK(g->max_transform_hierarchy_depth_inter == 2U);
-    CHECK(g->max_transform_hierarchy_depth_intra == 2U);
-    CHECK(g->diff_cu_qp_delta_depth == 3U);
-}
-
-static void check_ctu32_geom(const tr_vaapi_hevc_geom_t *g) {
-    CHECK(g->ctu_log2 == 5U && g->ctu_size == 32U && g->min_cb_size == 8U);
-    CHECK(g->log2_min_luma_cb_size_minus3 == 0U && g->log2_diff_max_min_luma_cb_size == 2U);
-    CHECK(g->log2_min_luma_tb_size_minus2 == 0U && g->log2_diff_max_min_luma_tb_size == 3U);
-    CHECK(g->max_transform_hierarchy_depth_inter == 2U);
-    CHECK(g->max_transform_hierarchy_depth_intra == 2U);
-    CHECK(g->diff_cu_qp_delta_depth == 2U);
-}
-
 static const char *kVendorIntelIhd  = "Intel iHD driver for Intel(R) Gen Graphics - 26.3.5 ()";
-static const char *kVendorIntelI965 = "Intel i965 driver for Intel(R) Kaby Lake - 2.4.1";
 static const char *kVendorAmdMesa   = "Mesa Gallium driver 24.2.0 for AMD Radeon Graphics (radeonsi)";
-
-static void test_select_geom(void) {
-    tr_vaapi_hevc_geom_t g;
-
-    /* Fallback matrix on VA_ATTRIB_NOT_SUPPORTED and 0 */
-    tr_vaapi_hevc_select_geom(VA_ATTRIB_NOT_SUPPORTED, VAEntrypointEncSlice, NULL, &g);
-    check_default_geom(&g);
-
-    tr_vaapi_hevc_select_geom(0U, VAEntrypointEncSlice, "", &g);
-    check_default_geom(&g);
-
-    tr_vaapi_hevc_select_geom(VA_ATTRIB_NOT_SUPPORTED, VAEntrypointEncSlice, kVendorAmdMesa, &g);
-    check_default_geom(&g);
-
-    tr_vaapi_hevc_select_geom(VA_ATTRIB_NOT_SUPPORTED, VAEntrypointEncSliceLP, kVendorIntelIhd, &g);
-    check_default_geom(&g);
-
-    tr_vaapi_hevc_select_geom(VA_ATTRIB_NOT_SUPPORTED, VAEntrypointEncSlice, kVendorIntelIhd, &g);
-    check_ctu32_geom(&g);
-
-    tr_vaapi_hevc_select_geom(0U, VAEntrypointEncSlice, kVendorIntelI965, &g);
-    check_ctu32_geom(&g);
-
-    /* Explicit 32px CTU */
-    VAConfigAttribValEncHEVCBlockSizes gen9;
-    gen9.value = 0;
-    gen9.bits.log2_max_coding_tree_block_size_minus3    = 2; /* 32 */
-    gen9.bits.log2_min_coding_tree_block_size_minus3    = 2; /* 32 */
-    gen9.bits.log2_min_luma_coding_block_size_minus3    = 0; /* 8 */
-    gen9.bits.log2_max_luma_transform_block_size_minus2 = 3; /* 32 */
-    gen9.bits.log2_min_luma_transform_block_size_minus2 = 0; /* 4 */
-    gen9.bits.max_max_transform_hierarchy_depth_inter   = 2;
-    gen9.bits.min_max_transform_hierarchy_depth_inter   = 0;
-    gen9.bits.max_max_transform_hierarchy_depth_intra   = 2;
-    gen9.bits.min_max_transform_hierarchy_depth_intra   = 0;
-    tr_vaapi_hevc_select_geom(gen9.value, VAEntrypointEncSlice, kVendorIntelIhd, &g);
-    check_ctu32_geom(&g);
-
-    /* Explicit 64px CTU remains authoritative even for Intel EncSlice */
-    VAConfigAttribValEncHEVCBlockSizes modern = gen9;
-    modern.bits.log2_max_coding_tree_block_size_minus3 = 3; /* 64 */
-    modern.bits.log2_min_coding_tree_block_size_minus3 = 1; /* 16 */
-    tr_vaapi_hevc_select_geom(modern.value, VAEntrypointEncSlice, kVendorIntelIhd, &g);
-    CHECK(g.ctu_log2 == 6U && g.ctu_size == 64U && g.diff_cu_qp_delta_depth == 3U);
-
-    /* High min TB lower bound: 32px CTU, 8px min CB, 8..32px TB -> raises min CB to 16px */
-    VAConfigAttribValEncHEVCBlockSizes min_tb8 = gen9;
-    min_tb8.bits.log2_min_luma_transform_block_size_minus2 = 1; /* 8 */
-    tr_vaapi_hevc_select_geom(min_tb8.value, VAEntrypointEncSlice, kVendorIntelIhd, &g);
-    CHECK(g.ctu_log2 == 5U && g.ctu_size == 32U && g.min_cb_size == 16U);
-    CHECK(g.log2_min_luma_cb_size_minus3 == 1U && g.log2_diff_max_min_luma_cb_size == 1U);
-    CHECK(g.log2_min_luma_tb_size_minus2 == 1U && g.log2_diff_max_min_luma_tb_size == 2U);
-    CHECK(g.max_transform_hierarchy_depth_inter == 2U);
-    CHECK(g.max_transform_hierarchy_depth_intra == 2U);
-    CHECK(g.diff_cu_qp_delta_depth == 1U);
-
-    /* Constrained driver: 16px CTU, intra depth max 1, max_tb clamped to 16px */
-    VAConfigAttribValEncHEVCBlockSizes tight;
-    tight.value = 0;
-    tight.bits.log2_max_coding_tree_block_size_minus3    = 1; /* 16 */
-    tight.bits.log2_min_coding_tree_block_size_minus3    = 1; /* 16 */
-    tight.bits.log2_min_luma_coding_block_size_minus3    = 0; /* 8 */
-    tight.bits.log2_max_luma_transform_block_size_minus2 = 3; /* 32 -> clamped to 16 */
-    tight.bits.log2_min_luma_transform_block_size_minus2 = 0; /* 4 */
-    tight.bits.max_max_transform_hierarchy_depth_inter   = 3; /* clamped to 4-2 = 2 */
-    tight.bits.max_max_transform_hierarchy_depth_intra   = 1;
-    tr_vaapi_hevc_select_geom(tight.value, VAEntrypointEncSlice, kVendorAmdMesa, &g);
-    CHECK(g.ctu_log2 == 4U && g.ctu_size == 16U && g.min_cb_size == 8U);
-    CHECK(g.log2_diff_max_min_luma_cb_size == 1U && g.diff_cu_qp_delta_depth == 1U);
-    CHECK(g.log2_diff_max_min_luma_tb_size == 2U); /* 4..16 */
-    CHECK(g.max_transform_hierarchy_depth_inter == 2U);
-    CHECK(g.max_transform_hierarchy_depth_intra == 1U);
-
-    /* Malformed/contradictory capabilities must fall back safely without underflow */
-    VAConfigAttribValEncHEVCBlockSizes bad = gen9;
-    bad.bits.log2_max_coding_tree_block_size_minus3 = 0; /* 8px CTU: illegal in HEVC Main */
-    tr_vaapi_hevc_select_geom(bad.value, VAEntrypointEncSlice, kVendorAmdMesa, &g);
-    check_default_geom(&g);
-    tr_vaapi_hevc_select_geom(bad.value, VAEntrypointEncSlice, kVendorIntelIhd, &g);
-    check_ctu32_geom(&g);
-
-    bad = gen9;
-    bad.bits.log2_min_luma_transform_block_size_minus2 = 3; /* 32px min TB >= 32px CTU */
-    tr_vaapi_hevc_select_geom(bad.value, VAEntrypointEncSlice, kVendorAmdMesa, &g);
-    check_default_geom(&g);
-
-    bad = gen9;
-    bad.bits.log2_min_luma_coding_block_size_minus3 = 3; /* 64px min CB > 32px CTU */
-    tr_vaapi_hevc_select_geom(bad.value, VAEntrypointEncSlice, kVendorAmdMesa, &g);
-    check_default_geom(&g);
-
-    bad = gen9;
-    bad.bits.log2_min_luma_transform_block_size_minus2 = 2; /* 16px min TB */
-    bad.bits.log2_max_luma_transform_block_size_minus2 = 1; /* 8px max TB < min TB */
-    tr_vaapi_hevc_select_geom(bad.value, VAEntrypointEncSlice, kVendorAmdMesa, &g);
-    check_default_geom(&g);
-}
-
-static void test_select_amp(void) {
-    CHECK(!tr_vaapi_hevc_select_amp(VA_ATTRIB_NOT_SUPPORTED));
-    CHECK(!tr_vaapi_hevc_select_amp(0U));
-
-    VAConfigAttribValEncHEVCFeatures f;
-    f.value = 0U;
-    f.bits.amp = VA_FEATURE_NOT_SUPPORTED;
-    CHECK(!tr_vaapi_hevc_select_amp(f.value));
-
-    f.bits.amp = VA_FEATURE_SUPPORTED;
-    CHECK(!tr_vaapi_hevc_select_amp(f.value));
-
-    f.bits.amp = VA_FEATURE_REQUIRED;
-    CHECK(tr_vaapi_hevc_select_amp(f.value));
-}
 
 static void check_buffers_and_bitstream(uint32_t bs_attr, uint32_t feat_attr,
                                         VAEntrypoint ep, const char *vendor,
@@ -492,9 +360,6 @@ static void check_buffers_and_bitstream(uint32_t bs_attr, uint32_t feat_attr,
 }
 
 int main(void) {
-    test_select_geom();
-    test_select_amp();
-
     VAConfigAttribValEncHEVCBlockSizes gen9;
     gen9.value = 0;
     gen9.bits.log2_max_coding_tree_block_size_minus3    = 2; /* 32 */

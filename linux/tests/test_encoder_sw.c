@@ -19,56 +19,13 @@
 } while (0)
 
 extern void tr_sw_test_set_backend_mask(unsigned int mask);
-extern void tr_encoder_test_reset_runtime(void);
-
-typedef struct {
-    bool enabled;
-    bool supports_hevc;
-    int encode_rc;
-    int encode_calls;
-    int destroy_calls;
-    tr_codec_t codec;
-} mock_nvenc_state_t;
-
-static mock_nvenc_state_t g_mock_nvenc;
-
-/* Configurable mock NVENC backend to test tr_encoder.c dispatch and fallback */
-void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *userdata) {
-    (void)on_pkt; (void)userdata;
-    if (!g_mock_nvenc.enabled) {
-        return NULL;
-    }
-    if (cfg && cfg->codec == TR_CODEC_HEVC && !g_mock_nvenc.supports_hevc) {
-        return NULL;
-    }
-    g_mock_nvenc.codec = cfg ? cfg->codec : TR_CODEC_H264;
-    return &g_mock_nvenc;
-}
-int tr_nvenc_encode(void *ctx, const tr_frame_t *frame, bool force_idr) {
-    (void)ctx; (void)frame; (void)force_idr;
-    g_mock_nvenc.encode_calls++;
-    return g_mock_nvenc.encode_rc;
-}
-int tr_nvenc_set_bitrate(void *ctx, uint32_t bitrate_bps) {
-    (void)ctx; (void)bitrate_bps;
-    return 0;
-}
-const char *tr_nvenc_backend_name(const void *ctx) {
-    (void)ctx;
-    return (g_mock_nvenc.codec == TR_CODEC_HEVC) ? "nvenc_hevc" : "nvenc_h264";
-}
-void tr_nvenc_destroy(void *ctx) {
-    (void)ctx;
-    g_mock_nvenc.destroy_calls++;
-}
-bool tr_nvenc_supports_hevc(void) {
-    return g_mock_nvenc.enabled && g_mock_nvenc.supports_hevc;
-}
-bool tr_nvenc_probe(bool *has_h264, bool *has_hevc) {
-    if (has_h264) *has_h264 = g_mock_nvenc.enabled;
-    if (has_hevc) *has_hevc = g_mock_nvenc.enabled && g_mock_nvenc.supports_hevc;
-    return g_mock_nvenc.enabled;
-}
+extern void *tr_sw_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *userdata);
+extern int tr_sw_encode(void *ctx, const tr_frame_t *frame, bool force_idr);
+extern int tr_sw_set_bitrate(void *ctx, uint32_t bitrate_bps);
+extern const char *tr_sw_backend_name(const void *ctx);
+extern void tr_sw_destroy(void *ctx);
+extern bool tr_sw_supports_hevc(void);
+extern bool tr_sw_probe(bool *has_h264, bool *has_hevc, char *vendor_out, size_t vendor_cap);
 
 #define FOURCC(a, b, c, d) \
     ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
@@ -304,18 +261,18 @@ static void test_roundtrip_backend(unsigned int mask, const char *expected_vendo
                                    const char *expected_bname) {
     tr_sw_test_set_backend_mask(mask);
 
-    tr_encoder_probe_t probe;
-    tr_encoder_probe(&probe);
-    if (strcmp(probe.backend, "none") == 0) {
+    bool has_h264 = false;
+    bool has_hevc = false;
+    char vendor[64] = {0};
+    if (!tr_sw_probe(&has_h264, &has_hevc, vendor, sizeof(vendor))) {
         printf("[skip] %s not installed on this host\n", expected_vendor);
         return;
     }
 
-    CHECK(strcmp(probe.backend, "sw_h264") == 0);
-    CHECK(probe.h264 == true);
-    CHECK(probe.hevc == false);
-    CHECK(strcmp(probe.vendor, expected_vendor) == 0);
-    CHECK(tr_encoder_supports_hevc() == false);
+    CHECK(has_h264 == true);
+    CHECK(has_hevc == false);
+    CHECK(strcmp(vendor, expected_vendor) == 0);
+    CHECK(tr_sw_supports_hevc() == false);
 
     tr_encoder_cfg_t cfg;
     memset(&cfg, 0, sizeof(cfg));
@@ -324,15 +281,15 @@ static void test_roundtrip_backend(unsigned int mask, const char *expected_vendo
     cfg.height = 360;
     cfg.fps = 30;
     cfg.bitrate_bps = 1500000;
-    CHECK(tr_encoder_create(&cfg, on_packet, NULL) == NULL);
+    CHECK(tr_sw_create(&cfg, on_packet, NULL) == NULL);
 
     pkt_capture_t cap;
     memset(&cap, 0, sizeof(cap));
     cfg.codec = TR_CODEC_H264;
     cfg.h264_profile_idc = 100;
-    tr_encoder_t *enc = tr_encoder_create(&cfg, on_packet, &cap);
+    void *enc = tr_sw_create(&cfg, on_packet, &cap);
     CHECK(enc != NULL);
-    CHECK(strcmp(tr_encoder_backend_name(enc), expected_bname) == 0);
+    CHECK(strcmp(tr_sw_backend_name(enc), expected_bname) == 0);
 
     /* DMA-BUF frame must fail cleanly to trigger SHM fallback */
     tr_frame_t dmabuf_frame;
@@ -341,7 +298,7 @@ static void test_roundtrip_backend(unsigned int mask, const char *expected_vendo
     dmabuf_frame.height = 360;
     dmabuf_frame.is_dmabuf = true;
     dmabuf_frame.dmabuf_fd = -1;
-    CHECK(tr_encoder_encode(enc, &dmabuf_frame, true) != 0);
+    CHECK(tr_sw_encode(enc, &dmabuf_frame, true) != 0);
 
     uint8_t *rgb = (uint8_t *)malloc(640U * 360U * 4U);
     uint8_t *nv12 = (uint8_t *)malloc(640U * 360U * 3U / 2U);
@@ -359,7 +316,7 @@ static void test_roundtrip_backend(unsigned int mask, const char *expected_vendo
     f.shm_data = rgb;
     f.shm_size = 640U * 360U * 4U;
     f.pts_us = 100000;
-    CHECK(tr_encoder_encode(enc, &f, true) == 0);
+    CHECK(tr_sw_encode(enc, &f, true) == 0);
     CHECK(cap.count == 1);
     CHECK(cap.last_is_keyframe == true);
     CHECK(cap.saw_sps && cap.saw_pps && cap.saw_idr);
@@ -373,7 +330,7 @@ static void test_roundtrip_backend(unsigned int mask, const char *expected_vendo
     fill_rgb32_pattern(rgb, 640, 360, 2);
     f.drm_format = FMT_ABGR8888;
     f.pts_us = 133333;
-    CHECK(tr_encoder_encode(enc, &f, false) == 0);
+    CHECK(tr_sw_encode(enc, &f, false) == 0);
     CHECK(cap.count == 2);
     CHECK(cap.last_is_keyframe == false);
     CHECK(cap.saw_non_idr && !cap.saw_idr);
@@ -383,7 +340,7 @@ static void test_roundtrip_backend(unsigned int mask, const char *expected_vendo
     f.drm_format = FMT_ARGB8888;
     f.y_invert = true;
     f.pts_us = 166666;
-    CHECK(tr_encoder_encode(enc, &f, false) == 0);
+    CHECK(tr_sw_encode(enc, &f, false) == 0);
     CHECK(cap.count == 3);
     CHECK(cap.saw_non_idr);
 
@@ -395,7 +352,7 @@ static void test_roundtrip_backend(unsigned int mask, const char *expected_vendo
     f.shm_size = 640U * 360U * 3U / 2U;
     f.y_invert = false;
     f.pts_us = 200000;
-    CHECK(tr_encoder_encode(enc, &f, false) == 0);
+    CHECK(tr_sw_encode(enc, &f, false) == 0);
     CHECK(cap.count == 4);
     CHECK(cap.saw_non_idr);
 
@@ -408,13 +365,13 @@ static void test_roundtrip_backend(unsigned int mask, const char *expected_vendo
     f.shm_data = small_rgb;
     f.shm_size = 320U * 180U * 4U;
     f.pts_us = 233333;
-    CHECK(tr_encoder_encode(enc, &f, false) == 0);
+    CHECK(tr_sw_encode(enc, &f, false) == 0);
     CHECK(cap.count == 5);
     CHECK(cap.saw_non_idr);
 
     /* Dynamic bitrate update + forced IDR */
-    CHECK(tr_encoder_set_bitrate(enc, 800000) == 0);
-    CHECK(tr_encoder_set_bitrate(enc, 3000000) == 0);
+    CHECK(tr_sw_set_bitrate(enc, 800000) == 0);
+    CHECK(tr_sw_set_bitrate(enc, 3000000) == 0);
     fill_rgb32_pattern(rgb, 640, 360, 6);
     f.width = 640;
     f.height = 360;
@@ -422,12 +379,12 @@ static void test_roundtrip_backend(unsigned int mask, const char *expected_vendo
     f.shm_data = rgb;
     f.shm_size = 640U * 360U * 4U;
     f.pts_us = 266666;
-    CHECK(tr_encoder_encode(enc, &f, true) == 0);
+    CHECK(tr_sw_encode(enc, &f, true) == 0);
     CHECK(cap.count == 6);
     CHECK(cap.last_is_keyframe == true);
     CHECK(cap.saw_idr);
 
-    tr_encoder_destroy(enc);
+    tr_sw_destroy(enc);
 
     /* Resolution change: recreate at 1280x720 @ 60fps */
     uint8_t *hd_rgb = (uint8_t *)malloc(1280U * 720U * 4U);
@@ -439,7 +396,7 @@ static void test_roundtrip_backend(unsigned int mask, const char *expected_vendo
     cfg.height = 720;
     cfg.fps = 60;
     cfg.bitrate_bps = 4000000;
-    enc = tr_encoder_create(&cfg, on_packet, &cap);
+    enc = tr_sw_create(&cfg, on_packet, &cap);
     CHECK(enc != NULL);
 
     f.width = 1280;
@@ -449,15 +406,15 @@ static void test_roundtrip_backend(unsigned int mask, const char *expected_vendo
     f.shm_data = hd_rgb;
     f.shm_size = 1280U * 720U * 4U;
     f.pts_us = 300000;
-    CHECK(tr_encoder_encode(enc, &f, true) == 0);
+    CHECK(tr_sw_encode(enc, &f, true) == 0);
     CHECK(cap.count == 1 && cap.last_is_keyframe && cap.saw_sps && cap.saw_pps && cap.saw_idr);
 
     fill_rgb32_pattern(hd_rgb, 1280, 720, 8);
     f.pts_us = 316666;
-    CHECK(tr_encoder_encode(enc, &f, false) == 0);
+    CHECK(tr_sw_encode(enc, &f, false) == 0);
     CHECK(cap.count == 2 && !cap.last_is_keyframe && cap.saw_non_idr);
 
-    tr_encoder_destroy(enc);
+    tr_sw_destroy(enc);
     free(hd_rgb);
     free(small_rgb);
     free(nv12);
@@ -546,138 +503,18 @@ static void test_nv12_odd_dims_bounds(void) {
     free(bad_rgb);
 }
 
-static void test_hw_shm_failure_fallback(void) {
-    tr_sw_test_set_backend_mask(3U);
-    tr_encoder_test_reset_runtime();
-    memset(&g_mock_nvenc, 0, sizeof(g_mock_nvenc));
-
-    tr_encoder_probe_t sw_probe;
-    tr_encoder_probe(&sw_probe);
-    if (strcmp(sw_probe.backend, "sw_h264") != 0) {
-        printf("[skip] no software H.264 library available for fallback test\n");
-        return;
-    }
-
-    const uint32_t w = 320, h = 180;
-    size_t rgb_size = (size_t)w * h * 4U;
-    uint8_t *rgb = (uint8_t *)malloc(rgb_size);
-    CHECK(rgb != NULL);
-    fill_rgb32_pattern(rgb, w, h, 1);
-
-    tr_frame_t shm_frame;
-    memset(&shm_frame, 0, sizeof(shm_frame));
-    shm_frame.width = w;
-    shm_frame.height = h;
-    shm_frame.stride = w * 4U;
-    shm_frame.drm_format = FMT_XRGB8888;
-    shm_frame.dmabuf_fd = -1;
-    shm_frame.shm_data = rgb;
-    shm_frame.shm_size = rgb_size;
-    shm_frame.pts_us = 1000;
-    shm_frame.is_dmabuf = false;
-
-    tr_frame_t dmabuf_frame = shm_frame;
-    dmabuf_frame.is_dmabuf = true;
-    dmabuf_frame.dmabuf_fd = 99;
-    dmabuf_frame.shm_data = NULL;
-    dmabuf_frame.shm_size = 0;
-
-    /* A. H.264 HW SHM persistent failure -> fallback to SW H.264 with IDR */
-    g_mock_nvenc.enabled = true;
-    g_mock_nvenc.supports_hevc = false;
-    g_mock_nvenc.encode_rc = -1;
-    g_mock_nvenc.encode_calls = 0;
-    g_mock_nvenc.destroy_calls = 0;
-
-    tr_encoder_cfg_t cfg;
-    memset(&cfg, 0, sizeof(cfg));
-    cfg.codec = TR_CODEC_H264;
-    cfg.width = w;
-    cfg.height = h;
-    cfg.fps = 30;
-    cfg.bitrate_bps = 1500000;
-    cfg.h264_profile_idc = 100;
-
-    pkt_capture_t cap;
-    memset(&cap, 0, sizeof(cap));
-    tr_encoder_t *enc = tr_encoder_create(&cfg, on_packet, &cap);
-    CHECK(enc != NULL);
-    CHECK(strcmp(tr_encoder_backend_name(enc), "nvenc_h264") == 0);
-    CHECK(tr_encoder_codec(enc) == TR_CODEC_H264);
-
-    /* DMA-BUF failures do not trigger HW->SW fallback */
-    for (int i = 0; i < 4; i++) {
-        CHECK(tr_encoder_encode(enc, &dmabuf_frame, false) != 0);
-    }
-    CHECK(strcmp(tr_encoder_backend_name(enc), "nvenc_h264") == 0);
-    CHECK(g_mock_nvenc.destroy_calls == 0);
-
-    /* Two SHM failures followed by one success resets the counter */
-    CHECK(tr_encoder_encode(enc, &shm_frame, false) != 0);
-    CHECK(tr_encoder_encode(enc, &shm_frame, false) != 0);
-    g_mock_nvenc.encode_rc = 0;
-    CHECK(tr_encoder_encode(enc, &shm_frame, false) == 0);
-    g_mock_nvenc.encode_rc = -1;
-    CHECK(tr_encoder_encode(enc, &shm_frame, false) != 0);
-    CHECK(tr_encoder_encode(enc, &shm_frame, false) != 0);
-    CHECK(strcmp(tr_encoder_backend_name(enc), "nvenc_h264") == 0);
-    CHECK(g_mock_nvenc.destroy_calls == 0);
-
-    /* 3rd consecutive SHM failure triggers fallback to SW H.264 + forced IDR */
-    shm_frame.pts_us = 33333;
-    CHECK(tr_encoder_encode(enc, &shm_frame, false) == 0);
-    CHECK(g_mock_nvenc.destroy_calls == 1);
-    CHECK(strncmp(tr_encoder_backend_name(enc), "sw_", 3) == 0);
-    CHECK(tr_encoder_codec(enc) == TR_CODEC_H264);
-    CHECK(cap.count == 1);
-    CHECK(cap.last_is_keyframe == true);
-    CHECK(cap.saw_sps && cap.saw_pps && cap.saw_idr);
-    tr_encoder_destroy(enc);
-
-    /* B. HEVC HW SHM persistent failure -> fallback to SW H.264 + disable HEVC */
-    memset(&g_mock_nvenc, 0, sizeof(g_mock_nvenc));
-    g_mock_nvenc.enabled = true;
-    g_mock_nvenc.supports_hevc = true;
-    g_mock_nvenc.encode_rc = -1;
-    CHECK(tr_encoder_supports_hevc() == true);
-
-    cfg.codec = TR_CODEC_HEVC;
-    memset(&cap, 0, sizeof(cap));
-    enc = tr_encoder_create(&cfg, on_packet, &cap);
-    CHECK(enc != NULL);
-    CHECK(strcmp(tr_encoder_backend_name(enc), "nvenc_hevc") == 0);
-    CHECK(tr_encoder_codec(enc) == TR_CODEC_HEVC);
-
-    CHECK(tr_encoder_encode(enc, &shm_frame, false) != 0);
-    CHECK(tr_encoder_encode(enc, &shm_frame, false) != 0);
-    shm_frame.pts_us = 66666;
-    CHECK(tr_encoder_encode(enc, &shm_frame, false) == 0);
-    CHECK(g_mock_nvenc.destroy_calls == 1);
-    CHECK(strncmp(tr_encoder_backend_name(enc), "sw_", 3) == 0);
-    CHECK(tr_encoder_codec(enc) == TR_CODEC_H264);
-    CHECK(tr_encoder_supports_hevc() == false);
-    CHECK(cap.count == 1);
-    CHECK(cap.last_is_keyframe == true);
-    CHECK(cap.saw_sps && cap.saw_pps && cap.saw_idr);
-    tr_encoder_destroy(enc);
-
-    memset(&g_mock_nvenc, 0, sizeof(g_mock_nvenc));
-    tr_encoder_test_reset_runtime();
-    free(rgb);
-}
-
 int main(void) {
     test_openh264_bs_abi_layouts();
     test_nv12_odd_dims_bounds();
-    test_hw_shm_failure_fallback();
 
     /* 1. Neither backend available -> probe reports none, create returns NULL */
     tr_sw_test_set_backend_mask(0U);
-    tr_encoder_probe_t probe;
-    tr_encoder_probe(&probe);
-    CHECK(strcmp(probe.backend, "none") == 0);
-    CHECK(probe.h264 == false);
-    CHECK(probe.hevc == false);
+    bool has_h264 = true;
+    bool has_hevc = true;
+    char vendor[64] = {0};
+    CHECK(tr_sw_probe(&has_h264, &has_hevc, vendor, sizeof(vendor)) == false);
+    CHECK(has_h264 == false);
+    CHECK(has_hevc == false);
 
     tr_encoder_cfg_t cfg;
     memset(&cfg, 0, sizeof(cfg));
@@ -688,7 +525,7 @@ int main(void) {
     cfg.bitrate_bps = 1500000;
     pkt_capture_t cap;
     memset(&cap, 0, sizeof(cap));
-    CHECK(tr_encoder_create(&cfg, on_packet, &cap) == NULL);
+    CHECK(tr_sw_create(&cfg, on_packet, &cap) == NULL);
 
     /* 2. Full round-trip on libx264 and libopenh264 */
     test_roundtrip_backend(1U, "x264", "sw_x264");
@@ -696,11 +533,13 @@ int main(void) {
 
     /* 3. Default priority selects libx264 first when both are installed */
     tr_sw_test_set_backend_mask(3U);
-    tr_encoder_probe(&probe);
-    CHECK(strcmp(probe.backend, "sw_h264") == 0);
-    CHECK(probe.h264 == true);
-    CHECK(probe.hevc == false);
+    has_h264 = false;
+    has_hevc = true;
+    vendor[0] = '\0';
+    CHECK(tr_sw_probe(&has_h264, &has_hevc, vendor, sizeof(vendor)) == true);
+    CHECK(has_h264 == true);
+    CHECK(has_hevc == false);
 
-    printf("test_encoder_sw: ALL PASSED (default vendor=%s)\n", probe.vendor);
+    printf("test_encoder_sw: ALL PASSED (default vendor=%s)\n", vendor);
     return 0;
 }

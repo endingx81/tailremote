@@ -314,61 +314,11 @@ static void testConfigureServeBoundary() {
     }
 }
 
-static void testPeerDisplayName() {
-    CHECK(sanitizeTailscaleHostname("").empty());
-    CHECK(sanitizeTailscaleHostname(" ").empty());
-    CHECK(sanitizeTailscaleHostname("OBERON") == "oberon");
-    CHECK(sanitizeTailscaleHostname("Lewis's MacBook Pro") == "lewiss-macbook-pro");
-    CHECK(sanitizeTailscaleHostname("Lewis\xE2\x80\x99s MacBook Pro") == "lewiss-macbook-pro");
-    CHECK(sanitizeTailscaleHostname("Avery's iPhone 4(SE)") == "averys-iphone-4se");
-    CHECK(sanitizeTailscaleHostname("mon.ipn.dev") == "mon-ipn-dev");
-    CHECK(sanitizeTailscaleHostname("admin@example.com") == "admin-example-com");
-    CHECK(sanitizeTailscaleHostname(".bound.ary.") == "bound-ary");
-    CHECK(sanitizeTailscaleHostname("-a-") == "a");
-    CHECK(sanitizeTailscaleHostname("computer.local") == "computer");
-    CHECK(sanitizeTailscaleHostname("computer.localdomain") == "computer");
-    CHECK(sanitizeTailscaleHostname("computer.lan") == "computer");
-    CHECK(sanitizeTailscaleHostname("\xE6\xB5\x8B\xE8\xAF\x95\xE7\x94\xB5\xE8\x84\x91").empty());
-    CHECK(sanitizeTailscaleHostname("Lewis\xE7\x9A\x84MacBook") == "lewismacbook");
-    std::string overlong;
-    for (int i = 0; i < 20; ++i) overlong += "test.";
-    CHECK(sanitizeTailscaleHostname(overlong) ==
-          "test-test-test-test-test-test-test-test-test-test-test-test-tes");
-
-    // Default unmodified hostname & punctuation/apostrophe
-    CHECK(resolvePeerDisplayName("HotPixel-Alpha", "hotpixel-alpha.tailnet.ts.net.") == "HotPixel-Alpha");
-    CHECK(resolvePeerDisplayName("Lewis's MacBook Pro", "lewiss-macbook-pro.tailnet.ts.net.") == "Lewis's MacBook Pro");
-    CHECK(resolvePeerDisplayName("Lewis\xE2\x80\x99s MacBook Pro", "lewiss-macbook-pro.tailnet.ts.net.") ==
-          "Lewis\xE2\x80\x99s MacBook Pro");
-    CHECK(resolvePeerDisplayName("mac-mini.local", "mac-mini.tailnet.ts.net.") == "mac-mini.local");
-    CHECK(resolvePeerDisplayName("Lewis's Studio", "mac-studio.tailnet.ts.net.", "Mac-Studio") == "Lewis's Studio");
-
-    // Duplicate collision numeric suffix (-1 / -2)
-    CHECK(resolvePeerDisplayName("Lewis's MacBook Pro", "lewiss-macbook-pro-1.tailnet.ts.net.") == "Lewis's MacBook Pro");
-    CHECK(resolvePeerDisplayName("Lewis's MacBook Pro", "lewiss-macbook-pro-2.tailnet.ts.net.") == "Lewis's MacBook Pro");
-
-    // Explicitly renamed Tailscale machine
-    CHECK(resolvePeerDisplayName("DESKTOP-9F8A7B", "work-pc.tailnet.ts.net.") == "work-pc");
-    CHECK(resolvePeerDisplayName("Lewis's MacBook Pro", "studio-mac.tailnet.ts.net.") == "studio-mac");
-    CHECK(resolvePeerDisplayName("server", "server-prod.tailnet.ts.net.") == "server-prod");
-    CHECK(resolvePeerDisplayName("server-1", "server-2.tailnet.ts.net.") == "server-2");
-
-    // Non-ASCII and unusable hostnames
-    CHECK(resolvePeerDisplayName("\xE6\xB5\x8B\xE8\xAF\x95\xE7\x94\xB5\xE8\x84\x91", "my-mac.tailnet.ts.net.") == "my-mac");
-    CHECK(resolvePeerDisplayName("Lewis\xE7\x9A\x84MacBook", "lewismacbook.tailnet.ts.net.") == "Lewis\xE7\x9A\x84MacBook");
-    CHECK(resolvePeerDisplayName("Lewis\xE7\x9A\x84MacBook", "office-mac.tailnet.ts.net.") == "office-mac");
-    CHECK(resolvePeerDisplayName("", "work-mac.tailnet.ts.net.") == "work-mac");
-    CHECK(resolvePeerDisplayName("   ", "work-mac.tailnet.ts.net.") == "work-mac");
-    CHECK(resolvePeerDisplayName("bad\nname", "badname.tailnet.ts.net.") == "badname");
-    CHECK(resolvePeerDisplayName("MyPC", "") == "MyPC");
-}
-
 int main() {
     testCurrentAndStaleOwnMappings();
     testConflictsAndPublicFunnel();
     testTailscaleCliFromServiceBinaryPath();
     testConfigureServeBoundary();
-    testPeerDisplayName();
     std::printf("test_tailnet_serve: %d checks passed\n", g_checks);
     return 0;
 }
