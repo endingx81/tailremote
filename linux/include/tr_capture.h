@@ -21,6 +21,8 @@ typedef struct {
     bool headless;
 } tr_display_t;
 
+#define TR_FRAME_MAX_PLANES 4
+
 typedef struct {
     uint32_t width;
     uint32_t height;
@@ -29,6 +31,10 @@ typedef struct {
     uint64_t drm_modifier;
     uint64_t dmabuf_id;
     int dmabuf_fd;          /* >= 0 if is_dmabuf == true, owned by caller during callback */
+    uint32_t dmabuf_num_planes;
+    int dmabuf_plane_fds[TR_FRAME_MAX_PLANES];
+    uint32_t dmabuf_plane_offsets[TR_FRAME_MAX_PLANES];
+    uint32_t dmabuf_plane_strides[TR_FRAME_MAX_PLANES];
     const uint8_t *shm_data;/* non-NULL if is_dmabuf == false (XRGB8888 / ARGB8888) */
     size_t shm_size;
     int64_t pts_us;         /* monotonic microseconds */

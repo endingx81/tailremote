@@ -19,34 +19,55 @@
 } while (0)
 
 extern void tr_sw_test_set_backend_mask(unsigned int mask);
+extern void tr_encoder_test_reset_runtime(void);
 
-/* Stub unavailable NVENC backend to test tr_encoder.c software fallback dispatch */
+typedef struct {
+    bool enabled;
+    bool supports_hevc;
+    int encode_rc;
+    int encode_calls;
+    int destroy_calls;
+    tr_codec_t codec;
+} mock_nvenc_state_t;
+
+static mock_nvenc_state_t g_mock_nvenc;
+
+/* Configurable mock NVENC backend to test tr_encoder.c dispatch and fallback */
 void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *userdata) {
-    (void)cfg; (void)on_pkt; (void)userdata;
-    return NULL;
+    (void)on_pkt; (void)userdata;
+    if (!g_mock_nvenc.enabled) {
+        return NULL;
+    }
+    if (cfg && cfg->codec == TR_CODEC_HEVC && !g_mock_nvenc.supports_hevc) {
+        return NULL;
+    }
+    g_mock_nvenc.codec = cfg ? cfg->codec : TR_CODEC_H264;
+    return &g_mock_nvenc;
 }
 int tr_nvenc_encode(void *ctx, const tr_frame_t *frame, bool force_idr) {
     (void)ctx; (void)frame; (void)force_idr;
-    return -1;
+    g_mock_nvenc.encode_calls++;
+    return g_mock_nvenc.encode_rc;
 }
 int tr_nvenc_set_bitrate(void *ctx, uint32_t bitrate_bps) {
     (void)ctx; (void)bitrate_bps;
-    return -1;
+    return 0;
 }
 const char *tr_nvenc_backend_name(const void *ctx) {
     (void)ctx;
-    return "nvenc_h264";
+    return (g_mock_nvenc.codec == TR_CODEC_HEVC) ? "nvenc_hevc" : "nvenc_h264";
 }
 void tr_nvenc_destroy(void *ctx) {
     (void)ctx;
+    g_mock_nvenc.destroy_calls++;
 }
 bool tr_nvenc_supports_hevc(void) {
-    return false;
+    return g_mock_nvenc.enabled && g_mock_nvenc.supports_hevc;
 }
 bool tr_nvenc_probe(bool *has_h264, bool *has_hevc) {
-    if (has_h264) *has_h264 = false;
-    if (has_hevc) *has_hevc = false;
-    return false;
+    if (has_h264) *has_h264 = g_mock_nvenc.enabled;
+    if (has_hevc) *has_hevc = g_mock_nvenc.enabled && g_mock_nvenc.supports_hevc;
+    return g_mock_nvenc.enabled;
 }
 
 #define FOURCC(a, b, c, d) \
@@ -525,9 +546,130 @@ static void test_nv12_odd_dims_bounds(void) {
     free(bad_rgb);
 }
 
+static void test_hw_shm_failure_fallback(void) {
+    tr_sw_test_set_backend_mask(3U);
+    tr_encoder_test_reset_runtime();
+    memset(&g_mock_nvenc, 0, sizeof(g_mock_nvenc));
+
+    tr_encoder_probe_t sw_probe;
+    tr_encoder_probe(&sw_probe);
+    if (strcmp(sw_probe.backend, "sw_h264") != 0) {
+        printf("[skip] no software H.264 library available for fallback test\n");
+        return;
+    }
+
+    const uint32_t w = 320, h = 180;
+    size_t rgb_size = (size_t)w * h * 4U;
+    uint8_t *rgb = (uint8_t *)malloc(rgb_size);
+    CHECK(rgb != NULL);
+    fill_rgb32_pattern(rgb, w, h, 1);
+
+    tr_frame_t shm_frame;
+    memset(&shm_frame, 0, sizeof(shm_frame));
+    shm_frame.width = w;
+    shm_frame.height = h;
+    shm_frame.stride = w * 4U;
+    shm_frame.drm_format = FMT_XRGB8888;
+    shm_frame.dmabuf_fd = -1;
+    shm_frame.shm_data = rgb;
+    shm_frame.shm_size = rgb_size;
+    shm_frame.pts_us = 1000;
+    shm_frame.is_dmabuf = false;
+
+    tr_frame_t dmabuf_frame = shm_frame;
+    dmabuf_frame.is_dmabuf = true;
+    dmabuf_frame.dmabuf_fd = 99;
+    dmabuf_frame.shm_data = NULL;
+    dmabuf_frame.shm_size = 0;
+
+    /* A. H.264 HW SHM persistent failure -> fallback to SW H.264 with IDR */
+    g_mock_nvenc.enabled = true;
+    g_mock_nvenc.supports_hevc = false;
+    g_mock_nvenc.encode_rc = -1;
+    g_mock_nvenc.encode_calls = 0;
+    g_mock_nvenc.destroy_calls = 0;
+
+    tr_encoder_cfg_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.codec = TR_CODEC_H264;
+    cfg.width = w;
+    cfg.height = h;
+    cfg.fps = 30;
+    cfg.bitrate_bps = 1500000;
+    cfg.h264_profile_idc = 100;
+
+    pkt_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    tr_encoder_t *enc = tr_encoder_create(&cfg, on_packet, &cap);
+    CHECK(enc != NULL);
+    CHECK(strcmp(tr_encoder_backend_name(enc), "nvenc_h264") == 0);
+    CHECK(tr_encoder_codec(enc) == TR_CODEC_H264);
+
+    /* DMA-BUF failures do not trigger HW->SW fallback */
+    for (int i = 0; i < 4; i++) {
+        CHECK(tr_encoder_encode(enc, &dmabuf_frame, false) != 0);
+    }
+    CHECK(strcmp(tr_encoder_backend_name(enc), "nvenc_h264") == 0);
+    CHECK(g_mock_nvenc.destroy_calls == 0);
+
+    /* Two SHM failures followed by one success resets the counter */
+    CHECK(tr_encoder_encode(enc, &shm_frame, false) != 0);
+    CHECK(tr_encoder_encode(enc, &shm_frame, false) != 0);
+    g_mock_nvenc.encode_rc = 0;
+    CHECK(tr_encoder_encode(enc, &shm_frame, false) == 0);
+    g_mock_nvenc.encode_rc = -1;
+    CHECK(tr_encoder_encode(enc, &shm_frame, false) != 0);
+    CHECK(tr_encoder_encode(enc, &shm_frame, false) != 0);
+    CHECK(strcmp(tr_encoder_backend_name(enc), "nvenc_h264") == 0);
+    CHECK(g_mock_nvenc.destroy_calls == 0);
+
+    /* 3rd consecutive SHM failure triggers fallback to SW H.264 + forced IDR */
+    shm_frame.pts_us = 33333;
+    CHECK(tr_encoder_encode(enc, &shm_frame, false) == 0);
+    CHECK(g_mock_nvenc.destroy_calls == 1);
+    CHECK(strncmp(tr_encoder_backend_name(enc), "sw_", 3) == 0);
+    CHECK(tr_encoder_codec(enc) == TR_CODEC_H264);
+    CHECK(cap.count == 1);
+    CHECK(cap.last_is_keyframe == true);
+    CHECK(cap.saw_sps && cap.saw_pps && cap.saw_idr);
+    tr_encoder_destroy(enc);
+
+    /* B. HEVC HW SHM persistent failure -> fallback to SW H.264 + disable HEVC */
+    memset(&g_mock_nvenc, 0, sizeof(g_mock_nvenc));
+    g_mock_nvenc.enabled = true;
+    g_mock_nvenc.supports_hevc = true;
+    g_mock_nvenc.encode_rc = -1;
+    CHECK(tr_encoder_supports_hevc() == true);
+
+    cfg.codec = TR_CODEC_HEVC;
+    memset(&cap, 0, sizeof(cap));
+    enc = tr_encoder_create(&cfg, on_packet, &cap);
+    CHECK(enc != NULL);
+    CHECK(strcmp(tr_encoder_backend_name(enc), "nvenc_hevc") == 0);
+    CHECK(tr_encoder_codec(enc) == TR_CODEC_HEVC);
+
+    CHECK(tr_encoder_encode(enc, &shm_frame, false) != 0);
+    CHECK(tr_encoder_encode(enc, &shm_frame, false) != 0);
+    shm_frame.pts_us = 66666;
+    CHECK(tr_encoder_encode(enc, &shm_frame, false) == 0);
+    CHECK(g_mock_nvenc.destroy_calls == 1);
+    CHECK(strncmp(tr_encoder_backend_name(enc), "sw_", 3) == 0);
+    CHECK(tr_encoder_codec(enc) == TR_CODEC_H264);
+    CHECK(tr_encoder_supports_hevc() == false);
+    CHECK(cap.count == 1);
+    CHECK(cap.last_is_keyframe == true);
+    CHECK(cap.saw_sps && cap.saw_pps && cap.saw_idr);
+    tr_encoder_destroy(enc);
+
+    memset(&g_mock_nvenc, 0, sizeof(g_mock_nvenc));
+    tr_encoder_test_reset_runtime();
+    free(rgb);
+}
+
 int main(void) {
     test_openh264_bs_abi_layouts();
     test_nv12_odd_dims_bounds();
+    test_hw_shm_failure_fallback();
 
     /* 1. Neither backend available -> probe reports none, create returns NULL */
     tr_sw_test_set_backend_mask(0U);

@@ -358,12 +358,112 @@ static void test_portal_cursor_visibility_toggle(void) {
     tr_pw_cursor_state_destroy(&cs);
 }
 
+static void test_portal_cursor_hide_and_empty_sprite(void) {
+    tr_pw_cursor_state_t cs;
+    tr_pw_cursor_state_init(&cs, true);
+    TR_CHECK(tr_pw_cursor_state_visible(&cs));
+    TR_CHECK(!tr_pw_cursor_state_is_cursor_visible(&cs));
+
+    uint8_t frame[4 * 4 * 4];
+    memset(frame, 0x10, sizeof(frame));
+    uint8_t cursor[2 * 2 * 4] = {
+        0x00, 0x00, 0xff, 0xff,  0x00, 0xff, 0x00, 0xff,
+        0xff, 0x00, 0x00, 0xff,  0x00, 0x00, 0x00, 0x00,
+    };
+
+    int32_t cx = 0, cy = 0;
+    bool has_pos = false;
+
+    /* Valid cursor arrives -> visible and composited */
+    tr_pw_cursor_state_handle_meta(
+        &cs, 1u, 1, 1, true, TR_PW_SPA_FMT_BGRA, 2u, 2u, 8u, 16u, 0, 0,
+        cursor, sizeof(cursor), &cx, &cy, &has_pos);
+    TR_CHECK(has_pos && cx == 1 && cy == 1);
+    TR_CHECK(tr_pw_cursor_state_is_cursor_visible(&cs));
+    const uint8_t *out = tr_pw_cursor_state_apply(
+        &cs, frame, sizeof(frame), 4u, 4u, 16u, TR_DRM_FORMAT_XRGB8888, cx, cy);
+    TR_CHECK(out != frame);
+
+    /* Pointer leaves monitor / hides (cursor->id == 0) -> hidden, sprite retained */
+    tr_pw_cursor_state_handle_meta(
+        &cs, 0u, 2, 2, false, 0u, 0u, 0u, 0u, 0u, 0, 0,
+        NULL, 0u, &cx, &cy, &has_pos);
+    TR_CHECK(!tr_pw_cursor_state_is_cursor_visible(&cs));
+    TR_CHECK(cs.has_bitmap);
+    out = tr_pw_cursor_state_apply(
+        &cs, frame, sizeof(frame), 4u, 4u, 16u, TR_DRM_FORMAT_XRGB8888, cx, cy);
+    TR_CHECK(out == frame);
+
+    /* Pointer returns with position-only update (cursor->id != 0) -> restored */
+    tr_pw_cursor_state_handle_meta(
+        &cs, 2u, 2, 2, false, 0u, 0u, 0u, 0u, 0u, 0, 0,
+        NULL, 0u, &cx, &cy, &has_pos);
+    TR_CHECK(cx == 2 && cy == 2);
+    TR_CHECK(tr_pw_cursor_state_is_cursor_visible(&cs));
+    out = tr_pw_cursor_state_apply(
+        &cs, frame, sizeof(frame), 4u, 4u, 16u, TR_DRM_FORMAT_XRGB8888, cx, cy);
+    TR_CHECK(out != frame);
+
+    /* Zeroed empty-sprite update (format == 0) -> clears visibility and cached bitmap */
+    tr_pw_cursor_state_handle_meta(
+        &cs, 3u, 2, 2, true, 0u, 0u, 0u, 0u, 0u, 0, 0,
+        NULL, 0u, &cx, &cy, &has_pos);
+    TR_CHECK(!tr_pw_cursor_state_is_cursor_visible(&cs));
+    TR_CHECK(!cs.has_bitmap);
+    out = tr_pw_cursor_state_apply(
+        &cs, frame, sizeof(frame), 4u, 4u, 16u, TR_DRM_FORMAT_XRGB8888, cx, cy);
+    TR_CHECK(out == frame);
+
+    /* Position-only update after empty sprite stays hidden until new bitmap arrives */
+    tr_pw_cursor_state_handle_meta(
+        &cs, 4u, 1, 1, false, 0u, 0u, 0u, 0u, 0u, 0, 0,
+        NULL, 0u, &cx, &cy, &has_pos);
+    TR_CHECK(!tr_pw_cursor_state_is_cursor_visible(&cs));
+    out = tr_pw_cursor_state_apply(
+        &cs, frame, sizeof(frame), 4u, 4u, 16u, TR_DRM_FORMAT_XRGB8888, cx, cy);
+    TR_CHECK(out == frame);
+
+    /* New valid sprite restores visibility */
+    tr_pw_cursor_state_handle_meta(
+        &cs, 5u, 0, 0, true, TR_PW_SPA_FMT_BGRA, 2u, 2u, 8u, 16u, 0, 0,
+        cursor, sizeof(cursor), &cx, &cy, &has_pos);
+    TR_CHECK(tr_pw_cursor_state_is_cursor_visible(&cs));
+    TR_CHECK(cs.has_bitmap);
+    out = tr_pw_cursor_state_apply(
+        &cs, frame, sizeof(frame), 4u, 4u, 16u, TR_DRM_FORMAT_XRGB8888, cx, cy);
+    TR_CHECK(out != frame);
+
+    /* Zero-size sprite update also clears visibility and bitmap */
+    tr_pw_cursor_state_handle_meta(
+        &cs, 6u, 0, 0, true, TR_PW_SPA_FMT_BGRA, 0u, 0u, 0u, 16u, 0, 0,
+        NULL, 0u, &cx, &cy, &has_pos);
+    TR_CHECK(!tr_pw_cursor_state_is_cursor_visible(&cs));
+    TR_CHECK(!cs.has_bitmap);
+
+    tr_pw_cursor_state_destroy(&cs);
+}
+
+static void test_pipewire_dmabuf_modifier_selection(void) {
+    const uint64_t tiled = 0x0100000000000001ULL;
+    const uint64_t list_with_linear[] = { TR_DRM_FORMAT_MOD_INVALID, tiled, TR_DRM_FORMAT_MOD_LINEAR };
+    TR_CHECK(tr_pw_select_dmabuf_modifier(list_with_linear, 3u) == TR_DRM_FORMAT_MOD_LINEAR);
+
+    const uint64_t list_tiled_only[] = { TR_DRM_FORMAT_MOD_INVALID, tiled };
+    TR_CHECK(tr_pw_select_dmabuf_modifier(list_tiled_only, 2u) == tiled);
+
+    const uint64_t list_invalid_only[] = { TR_DRM_FORMAT_MOD_INVALID };
+    TR_CHECK(tr_pw_select_dmabuf_modifier(list_invalid_only, 1u) == TR_DRM_FORMAT_MOD_INVALID);
+    TR_CHECK(tr_pw_select_dmabuf_modifier(NULL, 0u) == TR_DRM_FORMAT_MOD_INVALID);
+}
+
 int main(void) {
     test_backend_selection();
     test_restore_token_persistence();
     test_pipewire_format_and_layout();
+    test_pipewire_dmabuf_modifier_selection();
     test_portal_input_and_release();
     test_portal_cursor_visibility_toggle();
+    test_portal_cursor_hide_and_empty_sprite();
     printf("test_portal_pipewire: OK\n");
     return 0;
 }

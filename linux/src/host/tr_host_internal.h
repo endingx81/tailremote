@@ -69,6 +69,7 @@ typedef struct tr_session {
     atomic_bool pacer_active;
     atomic_bool tearing_down;
     atomic_bool capture_dmabuf;
+    atomic_bool codec_mismatch;
     atomic_uint_fast64_t frames_encoded;
     atomic_uint_fast64_t disconnected_ms;
     uint64_t created_ms;
@@ -78,6 +79,7 @@ typedef struct tr_session {
     uint32_t target_bitrate_bps;
     char backend[64];
     char last_error[128];
+    bool codec_renegotiate_sent;
     int64_t first_video_pts_us;
     int64_t first_audio_pts_us;
     uint32_t last_pointer_seq;

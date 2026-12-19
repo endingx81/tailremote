@@ -24,6 +24,7 @@ static float read_le_f32(const uint8_t *p) {
 static void on_encoded_packet(const tr_encoded_pkt_t *pkt, void *userdata) {
     tr_session_t *s = (tr_session_t *)userdata;
     if (!s || !s->rtc || !pkt || !pkt->data || pkt->size == 0) return;
+    if (s->enc && tr_encoder_codec(s->enc) != s->codec) return;
 
     if (s->first_video_pts_us == 0) s->first_video_pts_us = pkt->pts_us;
     int64_t delta_us = pkt->pts_us - s->first_video_pts_us;
@@ -87,7 +88,21 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
     }
 
     bool idr = atomic_exchange(&s->force_idr, false);
-    if (tr_encoder_encode(s->enc, frame, idr) != 0) {
+    int enc_rc = tr_encoder_encode(s->enc, frame, idr);
+    const char *cur_backend = tr_encoder_backend_name(s->enc);
+    if (cur_backend && strcmp(s->backend, cur_backend) != 0) {
+        snprintf(s->backend, sizeof(s->backend), "%s", cur_backend);
+    }
+    if (tr_encoder_codec(s->enc) != s->codec) {
+        atomic_store(&s->codec_mismatch, true);
+        if (!s->codec_renegotiate_sent && s->rtc) {
+            static const char k_reneg[] = "display-configuration-changed";
+            if (tailrtc_send_datachannel(s->rtc, k_reneg, sizeof(k_reneg) - 1u) == 0) {
+                s->codec_renegotiate_sent = true;
+            }
+        }
+    }
+    if (enc_rc != 0) {
         if (frame->is_dmabuf && s->cap) {
             atomic_store(&s->capture_dmabuf, false);
             tr_capture_disable_dmabuf(s->cap);
@@ -95,6 +110,7 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
             snprintf(s->last_error, sizeof(s->last_error), "Frame encode error");
         }
     } else {
+        s->last_error[0] = '\0';
         atomic_store(&s->capture_dmabuf, frame->is_dmabuf);
     }
     pthread_mutex_unlock(&s->media_mu);
@@ -187,6 +203,15 @@ static void on_rtc_datachannel_open(void *userdata, const char *label) {
     if (strcmp(label, "input") == 0) {
         const char *msg = "{\"type\":\"cursor-embedded\",\"embedded\":false}";
         tailrtc_send_datachannel(s->rtc, msg, strlen(msg));
+        if (atomic_load(&s->codec_mismatch)) {
+            static const char k_reneg[] = "display-configuration-changed";
+            pthread_mutex_lock(&s->media_mu);
+            if (!s->codec_renegotiate_sent &&
+                tailrtc_send_datachannel(s->rtc, k_reneg, sizeof(k_reneg) - 1u) == 0) {
+                s->codec_renegotiate_sent = true;
+            }
+            pthread_mutex_unlock(&s->media_mu);
+        }
     }
 }
 

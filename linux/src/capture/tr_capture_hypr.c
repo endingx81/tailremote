@@ -37,13 +37,17 @@ static void emit_slot(tr_capture_t *cap, int slot_idx, bool is_dmabuf,
         if (db->fd < 0 || db->width == 0 || db->height == 0) {
             return;
         }
-        f.width        = db->width;
-        f.height       = db->height;
-        f.stride       = db->stride;
-        f.drm_format   = db->drm_format;
-        f.drm_modifier = db->modifier;
-        f.dmabuf_id    = db->id;
-        f.dmabuf_fd    = db->fd;
+        f.width                   = db->width;
+        f.height                  = db->height;
+        f.stride                  = db->stride;
+        f.drm_format              = db->drm_format;
+        f.drm_modifier            = db->modifier;
+        f.dmabuf_id               = db->id;
+        f.dmabuf_fd               = db->fd;
+        f.dmabuf_num_planes       = 1u;
+        f.dmabuf_plane_fds[0]     = db->fd;
+        f.dmabuf_plane_offsets[0] = db->offset;
+        f.dmabuf_plane_strides[0] = db->stride;
         f.shm_data     = NULL;
         f.shm_size     = 0;
         f.pts_us       = pts_us;
@@ -179,7 +183,7 @@ static void *capture_thread_main(void *arg) {
         if (cap->frame_done || cap->frame_failed) {
             next_wake_us = now;
         }
-        if (!cap->active_frame && next_capture_us < next_wake_us) {
+        if (cap->target_output && !cap->active_frame && next_capture_us < next_wake_us) {
             next_wake_us = next_capture_us;
         }
         if (settle_remaining > 0 && has_any_frame) {

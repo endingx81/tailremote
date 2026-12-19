@@ -50,6 +50,9 @@ int tr_encoder_set_bitrate(tr_encoder_t *enc, uint32_t bitrate_bps);
 /* Human-readable backend tag for diagnostics ("nvenc_h264", "vaapi_h264", "sw_x264", "sw_openh264"). */
 const char *tr_encoder_backend_name(const tr_encoder_t *enc);
 
+/* Active codec currently produced by the encoder instance. */
+tr_codec_t tr_encoder_codec(const tr_encoder_t *enc);
+
 /* Probe whether a hardware HEVC encoder is available on this machine. */
 bool tr_encoder_supports_hevc(void);
 

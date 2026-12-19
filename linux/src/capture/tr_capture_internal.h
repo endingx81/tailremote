@@ -37,6 +37,7 @@ typedef struct {
 } gbm_libs_t;
 
 typedef struct {
+    struct tr_capture     *cap;
     struct wl_output      *output;
     struct zxdg_output_v1 *xdg_output;
     uint32_t               global_name;
@@ -109,6 +110,8 @@ struct tr_capture {
     wl_output_entry_t outputs[TR_MAX_OUTPUTS];
     int               output_count;
     struct wl_output *target_output;
+    char              target_output_name[64];
+    bool              wayland_initialized;
     int               monitor_hz;
 
     shm_buf_t    bufs[TR_BUF_SLOTS];
@@ -164,3 +167,9 @@ bool tr_capture_open_wayland(tr_capture_t *cap);
 void tr_capture_close_wayland(tr_capture_t *cap);
 void tr_capture_start_frame(tr_capture_t *cap);
 void tr_capture_release_dmabufs(tr_capture_t *cap);
+
+bool tr_capture_is_supported_dmabuf_format(uint32_t fmt);
+bool tr_capture_gbm_init(tr_capture_t *cap);
+void tr_capture_gbm_destroy(tr_capture_t *cap);
+int  tr_capture_dmabuf_ensure(tr_capture_t *cap, dmabuf_buf_t *b,
+                              uint32_t w, uint32_t h, uint32_t drm_fmt);

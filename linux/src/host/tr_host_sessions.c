@@ -248,6 +248,12 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
             tailhttp_send_error(conn, 404, "Session closed", NULL, false);
             return;
         }
+        if (atomic_load(&s->codec_mismatch)) {
+            pthread_mutex_unlock(&host->mu);
+            tr_json_free(body);
+            tailhttp_send_error(conn, 409, "Video codec changed", NULL, false);
+            return;
+        }
         int new_fps = 0;
         const tr_jv_t *fv = tr_jv_get(body, "fps");
         bool has_fps = fv && tr_host_parse_valid_fps(fv, &new_fps);
@@ -304,6 +310,12 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
             pthread_mutex_unlock(&host->mu);
             tr_json_free(body);
             tailhttp_send_error(conn, 404, "Session closed", NULL, false);
+            return;
+        }
+        if (atomic_load(&s->codec_mismatch)) {
+            pthread_mutex_unlock(&host->mu);
+            tr_json_free(body);
+            tailhttp_send_error(conn, 409, "Video codec changed", NULL, false);
             return;
         }
         int new_fps = 0;

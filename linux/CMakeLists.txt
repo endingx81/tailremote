@@ -120,9 +120,11 @@ set(TR_LINUX_SOURCES
   src/capture/tr_capture_hypr.c
   src/capture/tr_capture_displays.c
   src/capture/tr_capture_wayland.c
+  src/capture/tr_capture_wayland_dmabuf.c
   src/capture/tr_portal_session.c
   src/capture/tr_portal_dbus_input.c
   src/capture/tr_capture_pipewire.c
+  src/capture/tr_capture_pipewire_cursor.c
   src/encoder/tr_encoder_nvenc.c
   src/encoder/tr_encoder_nvenc_probe.c
   src/encoder/tr_encoder_vaapi.c
@@ -320,6 +322,53 @@ if(BUILD_TESTING)
       m
     )
     add_test(NAME test_wl_displays COMMAND test_wl_displays)
+
+    set(_sc_srv_hdr "${CMAKE_CURRENT_BINARY_DIR}/wlr-screencopy-unstable-v1-server-protocol.h")
+    add_custom_command(
+      OUTPUT "${_sc_srv_hdr}"
+      COMMAND ${WAYLAND_SCANNER} server-header
+        "${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-screencopy-unstable-v1.xml"
+        "${_sc_srv_hdr}"
+      DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-screencopy-unstable-v1.xml"
+      COMMENT "Generating wlr-screencopy-unstable-v1-server-protocol.h"
+    )
+    add_executable(test_wl_capture_hotplug
+      tests/test_wl_capture_hotplug.c
+      src/capture/tr_capture_wayland.c
+      src/capture/tr_capture_wayland_dmabuf.c
+      src/capture/tr_capture_displays.c
+      src/util/tr_hypr.c
+      src/tr_json.c
+      src/tr_proc.c
+      src/util/tr_proc_spawn.c
+      "${CMAKE_CURRENT_BINARY_DIR}/wlr-screencopy-unstable-v1-protocol.c"
+      "${CMAKE_CURRENT_BINARY_DIR}/wlr-screencopy-unstable-v1-client-protocol.h"
+      "${CMAKE_CURRENT_BINARY_DIR}/linux-dmabuf-unstable-v1-protocol.c"
+      "${CMAKE_CURRENT_BINARY_DIR}/linux-dmabuf-unstable-v1-client-protocol.h"
+      "${CMAKE_CURRENT_BINARY_DIR}/idle-inhibit-unstable-v1-protocol.c"
+      "${CMAKE_CURRENT_BINARY_DIR}/idle-inhibit-unstable-v1-client-protocol.h"
+      "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-protocol.c"
+      "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-client-protocol.h"
+      "${_sc_srv_hdr}"
+    )
+    target_include_directories(test_wl_capture_hotplug PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/include"
+      "${CMAKE_CURRENT_SOURCE_DIR}/src"
+      "${CMAKE_CURRENT_BINARY_DIR}"
+    )
+    target_compile_definitions(test_wl_capture_hotplug PRIVATE _GNU_SOURCE)
+    target_compile_options(test_wl_capture_hotplug PRIVATE
+      -Wall -Wextra -Werror
+      $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+    )
+    target_link_libraries(test_wl_capture_hotplug PRIVATE
+      PkgConfig::WAYLAND_CLIENT
+      PkgConfig::WAYLAND_SERVER
+      dl
+      pthread
+      m
+    )
+    add_test(NAME test_wl_capture_hotplug COMMAND test_wl_capture_hotplug)
 
     set(_vptr_srv_hdr "${CMAKE_CURRENT_BINARY_DIR}/wlr-virtual-pointer-unstable-v1-server-protocol.h")
     add_custom_command(
@@ -649,6 +698,7 @@ if(BUILD_TESTING)
     src/capture/tr_portal_session.c
     src/capture/tr_portal_dbus_input.c
     src/capture/tr_capture_pipewire.c
+  src/capture/tr_capture_pipewire_cursor.c
     src/input/tr_input_portal.c
     src/input/tr_input_xkb.c
     src/tr_settings.c

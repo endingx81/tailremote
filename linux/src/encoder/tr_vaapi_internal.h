@@ -15,6 +15,10 @@ typedef struct {
     uint32_t    stride;
     uint32_t    drm_format;
     uint64_t    drm_modifier;
+    uint32_t    num_planes;
+    int         plane_fds[TR_FRAME_MAX_PLANES];
+    uint32_t    plane_offsets[TR_FRAME_MAX_PLANES];
+    uint32_t    plane_strides[TR_FRAME_MAX_PLANES];
     VASurfaceID surface;
     uint64_t    last_used;
 } va_dmabuf_cache_entry_t;

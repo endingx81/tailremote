@@ -19,8 +19,12 @@ enum {
     TR_PW_SPA_FMT_NV12 = 23u,
 };
 
+#define TR_DRM_FORMAT_MOD_LINEAR  0ULL
+#define TR_DRM_FORMAT_MOD_INVALID 0x00ffffffffffffffULL
+
 typedef struct tr_pw_cursor_state {
     bool show_cursor;
+    bool cursor_visible;
     bool has_bitmap;
     uint32_t drm_format;
     uint32_t width;
@@ -38,6 +42,8 @@ typedef struct tr_capture_pw tr_capture_pw_t;
 
 uint32_t tr_pw_spa_format_to_drm(uint32_t spa_video_format);
 
+uint64_t tr_pw_select_dmabuf_modifier(const uint64_t *mods, size_t count);
+
 bool tr_pw_calc_frame_layout(uint32_t drm_format,
                              uint32_t width,
                              uint32_t height,
@@ -52,6 +58,8 @@ void tr_pw_cursor_state_init(tr_pw_cursor_state_t *cs, bool show_cursor);
 void tr_pw_cursor_state_destroy(tr_pw_cursor_state_t *cs);
 void tr_pw_cursor_state_set_visible(tr_pw_cursor_state_t *cs, bool show);
 bool tr_pw_cursor_state_visible(const tr_pw_cursor_state_t *cs);
+void tr_pw_cursor_state_set_cursor_visible(tr_pw_cursor_state_t *cs, bool visible);
+bool tr_pw_cursor_state_is_cursor_visible(const tr_pw_cursor_state_t *cs);
 bool tr_pw_cursor_state_update_bitmap(tr_pw_cursor_state_t *cs,
                                       uint32_t drm_format,
                                       uint32_t width,
@@ -62,6 +70,23 @@ bool tr_pw_cursor_state_update_bitmap(tr_pw_cursor_state_t *cs,
                                       const uint8_t *pixels,
                                       size_t pixels_size);
 void tr_pw_cursor_state_clear_bitmap(tr_pw_cursor_state_t *cs);
+void tr_pw_cursor_state_handle_meta(tr_pw_cursor_state_t *cs,
+                                    uint32_t cursor_id,
+                                    int32_t pos_x,
+                                    int32_t pos_y,
+                                    bool has_bitmap_hdr,
+                                    uint32_t spa_bitmap_fmt,
+                                    uint32_t bmp_w,
+                                    uint32_t bmp_h,
+                                    uint32_t bmp_stride,
+                                    uint32_t bmp_offset,
+                                    int32_t hot_x,
+                                    int32_t hot_y,
+                                    const uint8_t *pixels,
+                                    size_t pixels_size,
+                                    int32_t *out_x,
+                                    int32_t *out_y,
+                                    bool *out_has_pos);
 const uint8_t *tr_pw_cursor_state_apply(tr_pw_cursor_state_t *cs,
                                         const uint8_t *src_frame,
                                         size_t src_size,
