@@ -584,7 +584,10 @@ enum PrivilegedInputDaemon {
         acceptQueue.async {
             while true {
                 let clientFD = Darwin.accept(serverFD, nil, nil)
-                guard clientFD >= 0 else { continue }
+                if clientFD < 0 {
+                    if errno == EBADF || errno == EINVAL { return }
+                    continue
+                }
                 if refreshIfBinaryReplaced(clientFD) {
                     return
                 }

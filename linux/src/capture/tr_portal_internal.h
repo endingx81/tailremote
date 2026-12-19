@@ -21,6 +21,7 @@ struct tr_portal_session {
     atomic_int refcount;
     pthread_mutex_t mu;
     pthread_mutex_t cb_mu;
+    pthread_mutex_t monitor_join_mu;
     atomic_bool open;
     bool revoked;
     bool closed_notified;

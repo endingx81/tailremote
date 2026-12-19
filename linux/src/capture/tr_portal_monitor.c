@@ -554,16 +554,10 @@ void tr_portal_monitor_stop(tr_portal_session_t *ps) {
         uint64_t one = 1;
         (void)write(ps->monitor_wake_fd, &one, sizeof(one));
     }
-    bool do_join = false;
-    pthread_t tid;
-    pthread_mutex_lock(&ps->mu);
+    pthread_mutex_lock(&ps->monitor_join_mu);
     if (ps->monitor_started && !ps->monitor_joined) {
+        pthread_join(ps->monitor_thread, NULL);
         ps->monitor_joined = true;
-        tid = ps->monitor_thread;
-        do_join = true;
     }
-    pthread_mutex_unlock(&ps->mu);
-    if (do_join) {
-        pthread_join(tid, NULL);
-    }
+    pthread_mutex_unlock(&ps->monitor_join_mu);
 }

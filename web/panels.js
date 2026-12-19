@@ -163,6 +163,7 @@ export function installPanels({
         try {
           const result = await api('/api/update/install', 'POST');
           onHostUpdate(result.update);
+          if (result?.ok && result.update?.state === 'available') closePanel();
         } catch (error) {
           onHostUpdate({ ...update, state: 'error', error: error.message });
         }

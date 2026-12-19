@@ -617,6 +617,7 @@ tr_portal_session_t *tr_portal_session_open(bool show_cursor) {
     atomic_init(&ps->refcount, 1);
     pthread_mutex_init(&ps->mu, NULL);
     pthread_mutex_init(&ps->cb_mu, NULL);
+    pthread_mutex_init(&ps->monitor_join_mu, NULL);
     atomic_init(&ps->open, true);
     atomic_init(&ps->monitor_stop, false);
     ps->monitor_wake_fd = -1;
@@ -700,6 +701,7 @@ void tr_portal_session_unref(tr_portal_session_t *ps) {
         close(ps->monitor_wake_fd);
         ps->monitor_wake_fd = -1;
     }
+    pthread_mutex_destroy(&ps->monitor_join_mu);
     pthread_mutex_destroy(&ps->cb_mu);
     pthread_mutex_destroy(&ps->mu);
     free(ps);
