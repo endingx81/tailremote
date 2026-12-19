@@ -451,8 +451,9 @@ static void test_openh264_bs_abi_layouts(void) {
         CHECK(sizeof(tr_wels_layer_bs_v24_t) == 56U);
     }
     CHECK(tr_wels_version_has_psnr(2U, 1U) == false);
-    CHECK(tr_wels_version_has_psnr(2U, 3U) == false);
-    CHECK(tr_wels_version_has_psnr(2U, 4U) == true);
+    CHECK(tr_wels_version_has_psnr(2U, 4U) == false);
+    CHECK(tr_wels_version_has_psnr(2U, 5U) == false);
+    CHECK(tr_wels_version_has_psnr(2U, 6U) == true);
     CHECK(tr_wels_version_has_psnr(2U, 7U) == true);
     CHECK(tr_wels_version_has_psnr(3U, 0U) == true);
 

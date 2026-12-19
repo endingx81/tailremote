@@ -235,7 +235,7 @@ typedef union {
 } tr_wels_frame_bs_buf_t;
 
 static inline bool tr_wels_version_has_psnr(unsigned int major, unsigned int minor) {
-    return (major > 2U) || (major == 2U && minor >= 4U);
+    return (major > 2U) || (major == 2U && minor >= 6U);
 }
 
 typedef struct {
