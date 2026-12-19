@@ -425,3 +425,118 @@ test('indeterminate native drag response (pending: true) does not show manual pa
     clock.restore();
   }
 });
+
+function makeFileEntry(name, { size = 128, error = null } = {}) {
+  return {
+    isFile: true,
+    isDirectory: false,
+    name,
+    file(resolve, reject) {
+      if (error) reject(error);
+      else resolve({ name, size, lastModified: 1 });
+    },
+  };
+}
+
+function makeDirEntry(name, children, { readError = null } = {}) {
+  return {
+    isFile: false,
+    isDirectory: true,
+    name,
+    createReader() {
+      let done = false;
+      return {
+        readEntries(resolve, reject) {
+          if (readError) {
+            reject(readError);
+            return;
+          }
+          if (done) {
+            resolve([]);
+            return;
+          }
+          done = true;
+          resolve(children);
+        },
+      };
+    },
+  };
+}
+
+async function runDroppedEntries(entries, sessionId) {
+  const h = createClipboardHarness({ session: { id: sessionId } });
+  let xhrCount = 0;
+  h.setXhrHandler((_rec, complete) => {
+    xhrCount += 1;
+    complete({ status: 200, body: JSON.stringify({ ok: true }) });
+  });
+  h.emitWindow('drop', {
+    preventDefault() {},
+    clientX: 400,
+    clientY: 300,
+    target: null,
+    dataTransfer: {
+      types: ['Files'],
+      items: entries.map((entry) => ({ webkitGetAsEntry: () => entry })),
+      files: [],
+    },
+  });
+  await flushMicrotasks(24);
+  return {
+    xhrCount,
+    toastText: h.els.get('transferToastText')?.textContent || '',
+  };
+}
+
+test('folder drop uploads all files when readable and fails without partial upload on mid-folder read error', async () => {
+  const clock = createFakeClock();
+  try {
+    const control = await runDroppedEntries([makeDirEntry('photos', [
+      makeFileEntry('a.jpg'),
+      makeFileEntry('b.jpg'),
+      makeFileEntry('c.jpg'),
+    ])], 'sess-folder');
+    assert.equal(control.xhrCount, 3);
+    assert.equal(control.toastText, 'Saved to Downloads · photos/');
+
+    let thirdRead = false;
+    const thirdEntry = {
+      isFile: true,
+      isDirectory: false,
+      name: 'c.jpg',
+      file(resolve) {
+        thirdRead = true;
+        resolve({ name: 'c.jpg', size: 128, lastModified: 1 });
+      },
+    };
+    const notFound = Object.assign(new Error('File not found'), { name: 'NotFoundError' });
+    const failed = await runDroppedEntries([makeDirEntry('photos', [
+      makeFileEntry('a.jpg'),
+      makeFileEntry('b.jpg', { error: notFound }),
+      thirdEntry,
+    ])], 'sess-folder-err');
+    assert.equal(failed.xhrCount, 0);
+    assert.equal(thirdRead, false);
+    assert.equal(failed.toastText, 'Upload failed.');
+  } finally {
+    clock.restore();
+  }
+});
+
+test('folder drop reports upload failure on directory read error and still uploads valid empty folders', async () => {
+  const clock = createFakeClock();
+  try {
+    const failed = await runDroppedEntries([
+      makeFileEntry('ok.txt'),
+      makeDirEntry('broken', [], { readError: new Error('NotReadableError') }),
+    ], 'sess-dir-err');
+    assert.equal(failed.xhrCount, 0);
+    assert.equal(failed.toastText, 'Upload failed.');
+
+    const empty = await runDroppedEntries([makeDirEntry('empty-dir', [])], 'sess-empty-dir');
+    assert.equal(empty.xhrCount, 1);
+    assert.equal(empty.toastText, 'Saved to Downloads · empty-dir/');
+  } finally {
+    clock.restore();
+  }
+});

@@ -68,9 +68,7 @@ async function collectDroppedItems(entries, fallbackFiles) {
       const name = entry.name || 'file';
       const isDir = Boolean(entry.isDirectory);
       topLevelNames.push({ name, isDir });
-      try {
-        await walkEntry(entry, '', name, isDir, items);
-      } catch {}
+      await walkEntry(entry, '', name, isDir, items);
     }
     return { items, topLevelNames };
   }
@@ -587,12 +585,20 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
       dropDist <= DROP_STALE_PX
     );
 
-    const [{ items, topLevelNames }, freshTarget] = await Promise.all([
-      collectDroppedItems(entries, fallbackFiles),
-      !zone && dropNorm
-        ? (targetIsFresh ? Promise.resolve(cachedTarget) : probeDropTargetOnce(dropNorm, displayId))
-        : Promise.resolve(null),
-    ]);
+    let items;
+    let topLevelNames;
+    let freshTarget;
+    try {
+      [{ items, topLevelNames }, freshTarget] = await Promise.all([
+        collectDroppedItems(entries, fallbackFiles),
+        !zone && dropNorm
+          ? (targetIsFresh ? Promise.resolve(cachedTarget) : probeDropTargetOnce(dropNorm, displayId))
+          : Promise.resolve(null),
+      ]);
+    } catch {
+      showTransferToast(t('transfer.uploadFailed'), { autoHideMs: 3000 });
+      return;
+    }
 
     if (items.length === 0) {
       if (topLevelNames.length > 0) {
