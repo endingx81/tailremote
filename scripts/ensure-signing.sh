@@ -53,24 +53,41 @@ APPLE_TEAM_ID="$(printf '%s\n' "$SIGN_IDENTITY" | sed -n 's/.*(\([A-Z0-9]\{10\}\
 # ---- Notarization profile ----
 _profile_works() { xcrun notarytool history --keychain-profile "$1" >/dev/null 2>&1; }
 
+# Profiles that notarytool has stored in the keychain. It keeps each one as a generic
+# password whose account ends in the profile name; listing them shows no secrets.
+_stored_profiles() {
+  security dump-keychain 2>/dev/null |
+    sed -n 's/.*"acct"<blob>="com\.apple\.gke\.notary\.tool\.saved-creds\.\(.*\)"$/\1/p' | sort -u
+}
+
 if [[ -z "$NOTARY_PROFILE" ]] || ! _profile_works "$NOTARY_PROFILE"; then
   if [[ -n "$NOTARY_PROFILE" ]]; then
     echo "The notarization profile '$NOTARY_PROFILE' did not work."
   fi
+  NOTARY_PROFILE=""
+  # Use credentials that are already there, without asking: the profile named for this
+  # app first, then any other stored profile that works (for example one created for
+  # another app with the same Apple ID).
+  while IFS= read -r _candidate; do
+    [[ -n "$_candidate" ]] || continue
+    if _profile_works "$_candidate"; then
+      NOTARY_PROFILE="$_candidate"
+      echo "Using the stored notarization profile '$NOTARY_PROFILE'."
+      break
+    fi
+  done < <(printf '%s\n' cokacremote-notary; _stored_profiles | grep -Fxv cokacremote-notary || true)
+fi
+
+if [[ -z "$NOTARY_PROFILE" ]]; then
   [[ -t 0 ]] || _signing_fail "no working notarization profile. Run scripts/make-dmg.sh in a terminal once so it can set one up, or set NOTARY_PROFILE."
-  echo "Notarization needs credentials stored in the keychain under a profile name."
-  echo "If you already stored one for another app with the same Apple ID and team, type its name."
-  read -r -p "Profile name [cokacremote-notary]: " _name
-  NOTARY_PROFILE="${_name:-cokacremote-notary}"
-  if ! _profile_works "$NOTARY_PROFILE"; then
-    echo "Creating the profile '$NOTARY_PROFILE' for team $APPLE_TEAM_ID."
-    echo "The password asked for next is an app-specific password from account.apple.com,"
-    echo "not your Apple ID password."
-    read -r -p "Apple ID (email): " _apple_id
-    [[ -n "$_apple_id" ]] || _signing_fail "no Apple ID given"
-    xcrun notarytool store-credentials "$NOTARY_PROFILE" --apple-id "$_apple_id" --team-id "$APPLE_TEAM_ID"
-    _profile_works "$NOTARY_PROFILE" || _signing_fail "the profile '$NOTARY_PROFILE' still does not work"
-  fi
+  NOTARY_PROFILE=cokacremote-notary
+  echo "No stored notarization credentials were found; creating the profile '$NOTARY_PROFILE' for team $APPLE_TEAM_ID."
+  echo "The password asked for next is an app-specific password from account.apple.com,"
+  echo "not your Apple ID password."
+  read -r -p "Apple ID (email): " _apple_id
+  [[ -n "$_apple_id" ]] || _signing_fail "no Apple ID given"
+  xcrun notarytool store-credentials "$NOTARY_PROFILE" --apple-id "$_apple_id" --team-id "$APPLE_TEAM_ID"
+  _profile_works "$NOTARY_PROFILE" || _signing_fail "the profile '$NOTARY_PROFILE' still does not work"
 fi
 
 # ---- Remember ----
@@ -84,4 +101,4 @@ if [[ "$SIGN_IDENTITY" != "$_saved_identity" || "$NOTARY_PROFILE" != "$_saved_pr
 fi
 
 export SIGN_IDENTITY NOTARY_PROFILE APPLE_TEAM_ID
-unset _signing_env _cli_identity _cli_profile _saved_identity _saved_profile _identities _developer_ids _count _pick _name _apple_id
+unset _signing_env _cli_identity _cli_profile _saved_identity _saved_profile _identities _developer_ids _count _pick _candidate _apple_id
