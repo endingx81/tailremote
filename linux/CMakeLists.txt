@@ -126,6 +126,8 @@ set(TR_LINUX_SOURCES
   src/encoder/tr_vaapi_upload.c
   src/encoder/tr_vaapi_bitstream.c
   src/encoder/tr_vaapi_buffers.c
+  src/encoder/tr_sw_csc.c
+  src/encoder/tr_encoder_sw.c
   src/encoder/tr_encoder.c
   src/tr_input_wayland.c
   src/tr_input_keyboard.c
@@ -516,6 +518,24 @@ if(BUILD_TESTING)
   target_compile_definitions(test_vaapi_hevc_geom PRIVATE _GNU_SOURCE)
   target_compile_options(test_vaapi_hevc_geom PRIVATE -Wall -Wextra -Werror)
   add_test(NAME test_vaapi_hevc_geom COMMAND test_vaapi_hevc_geom)
+
+  add_executable(test_encoder_sw
+    tests/test_encoder_sw.c
+    src/encoder/tr_encoder.c
+    src/encoder/tr_sw_csc.c
+    src/encoder/tr_encoder_sw.c
+  )
+  target_include_directories(test_encoder_sw PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_encoder_sw PRIVATE _GNU_SOURCE TR_SW_TEST_HOOKS=1)
+  target_compile_options(test_encoder_sw PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_encoder_sw PRIVATE dl)
+  add_test(NAME test_encoder_sw COMMAND test_encoder_sw)
 
   add_executable(tailhttp_test_host
     tests/tailhttp_test_host.c

@@ -74,7 +74,7 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
 
         s->enc = tr_encoder_create(&ecfg, on_encoded_packet, s);
         if (!s->enc) {
-            snprintf(s->last_error, sizeof(s->last_error), "Hardware encoder initialization failed");
+            snprintf(s->last_error, sizeof(s->last_error), "Video encoder initialization failed");
             pthread_mutex_unlock(&s->media_mu);
             return;
         }
@@ -82,7 +82,7 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         s->frame_height = enc_h;
         s->enc_fps = cur_fps;
         const char *bname = tr_encoder_backend_name(s->enc);
-        snprintf(s->backend, sizeof(s->backend), "%s", bname ? bname : "hw");
+        snprintf(s->backend, sizeof(s->backend), "%s", bname ? bname : "sw_h264");
         atomic_store(&s->force_idr, true);
     }
 
