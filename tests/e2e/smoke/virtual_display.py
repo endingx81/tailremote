@@ -34,12 +34,20 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
           let vdispId = existing?.id || null;
           let created = false;
           let origSpec = null;
+          let expectedHz = 0;
 
           if (existing) {
             const ew = Number(existing.width) || 1280;
             const eh = Number(existing.height) || 720;
             const epw = Number(existing.pixelWidth) || ew;
-            origSpec = { width: ew, height: eh, hiDPI: epw / Math.max(1, ew) >= 1.5 };
+            const origHz = Number(existing.refreshRate ?? existing.refreshHz ?? 0);
+            origSpec = {
+              width: ew,
+              height: eh,
+              hiDPI: epw / Math.max(1, ew) >= 1.5,
+              ...(origHz > 0 ? { refreshRate: origHz } : {}),
+            };
+            if (origHz > 0) expectedHz = origHz;
           } else {
             const createResp = await fetch('/api/displays', {
               method: 'POST',
@@ -55,6 +63,8 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
             const createdRow = await createResp.json().catch(() => ({}));
             vdispId = createdRow?.id || 'virtual';
             created = true;
+            const createdHz = Number(createdRow?.refreshRate ?? createdRow?.refreshHz ?? 0);
+            if (createdHz > 0) expectedHz = createdHz;
           }
 
           let result = null;
@@ -82,6 +92,16 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
               const h = Number(row?.height || row?.pixelHeight || 0);
               const portraitOk = w > 0 && h > 0 && h > w;
               const floorOk = platform !== 'macos' || (w >= 640 && h >= 600);
+              let appliedHz = Number(row?.refreshRate ?? row?.refreshHz ?? 0);
+              if (expectedHz > 0 && !(appliedHz > 0)) {
+                const postResp = await fetch('/api/status', { cache: 'no-store' }).catch(() => null);
+                if (postResp?.ok) {
+                  const postStatus = await postResp.json().catch(() => null);
+                  const postDisp = (postStatus?.displays || []).find((d) => d && d.id === vdispId);
+                  appliedHz = Number(postDisp?.refreshRate ?? postDisp?.refreshHz ?? 0);
+                }
+              }
+              const hzOk = !(expectedHz > 0) || (appliedHz > 0 && Math.abs(appliedHz - expectedHz) <= 1.0);
 
               await new Promise((r) => setTimeout(r, 350));
               const connAfter = s?.peer?.connectionState || 'missing';
@@ -92,10 +112,13 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
                 connAfter === 'connected' && inputAfter === 'open' && newErrors === 0 && newCloses === 0;
 
               result = {
-                ok: portraitOk && floorOk && sessionAlive,
+                ok: portraitOk && floorOk && hzOk && sessionAlive,
                 platform,
                 requested: reqBody.width + 'x' + reqBody.height,
                 applied: w + 'x' + h,
+                expectedHz,
+                appliedHz,
+                hzOk,
                 portraitOk,
                 floorOk,
                 connState: connAfter,
@@ -148,9 +171,14 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
     if "reason" in res:
         detail = str(res["reason"])
     else:
+        hz_part = (
+            f", hz={res.get('appliedHz')}/{res.get('expectedHz')}"
+            if (res.get("expectedHz") or 0) > 0
+            else ""
+        )
         detail = (
             f"platform={res.get('platform')}, req={res.get('requested')}, "
-            f"applied={res.get('applied')}, conn={res.get('connState')}, "
+            f"applied={res.get('applied')}{hz_part}, conn={res.get('connState')}, "
             f"input={res.get('inputState')}, errors={res.get('errors')}"
         )
     if res.get("cleanupError"):

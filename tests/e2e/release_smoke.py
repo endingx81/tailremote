@@ -483,7 +483,7 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
                 })()""",
                 session_id,
             ) or {}
-            if dc_state.get("input") == "open":
+            if dc_state.get("input") == "open" and dc_state.get("mouse") == "open":
                 break
             time.sleep(0.15)
 
@@ -494,9 +494,13 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
               if (!ch || ch.readyState !== 'open') {
                 return { ok: false, reason: 'input DataChannel not open: ' + (ch?.readyState || 'missing') };
               }
+              const mouseCh = s?.channels?.mouse || null;
+              if (!mouseCh || mouseCh.readyState !== 'open') {
+                return { ok: false, reason: 'mouse DataChannel not open: ' + (mouseCh?.readyState || 'missing') };
+              }
               const errBefore = s.channelErrors.length;
               const closeBefore = s.channelCloses.length;
-              const sendMove = (x, y, seq) => {
+              const sendMove = (target, x, y, seq) => {
                 const buf = new ArrayBuffer(10);
                 const view = new DataView(buf);
                 view.setUint8(0, 0x01);
@@ -504,7 +508,7 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
                 view.setUint16(2, x, true);
                 view.setUint16(4, y, true);
                 view.setUint32(6, seq, true);
-                ch.send(buf);
+                target.send(buf);
               };
               const readCursor = () => {
                 const st = document.getElementById('stage');
@@ -513,7 +517,7 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
                 return { embedded, css, visible: !!st && (embedded || css !== 'none') };
               };
               try {
-                sendMove(32768, 32768, 1);
+                sendMove(ch, 32768, 32768, 1);
               } catch (e) {
                 return { ok: false, reason: 'send threw: ' + (e?.message || String(e)) };
               }
@@ -521,22 +525,36 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
               let cur = readCursor();
               if (!cur.visible) {
                 try {
-                  sendMove(6553, 6553, 2);
+                  sendMove(ch, 6553, 6553, 2);
                 } catch (e) {
                   return { ok: false, reason: 'send threw: ' + (e?.message || String(e)) };
                 }
                 await new Promise(r => setTimeout(r, 350));
                 cur = readCursor();
               }
+              let mouseBurstSent = 0;
+              try {
+                sendMove(mouseCh, 32768, 32768, 10);
+                sendMove(mouseCh, 36000, 32768, 11);
+                sendMove(mouseCh, 32768, 36000, 12);
+                mouseBurstSent = 3;
+              } catch (e) {
+                return { ok: false, reason: 'mouse burst threw: ' + (e?.message || String(e)) };
+              }
+              await new Promise(r => setTimeout(r, 150));
               const newErrors = s.channelErrors.slice(errBefore);
               const newCloses = s.channelCloses.slice(closeBefore);
               const connAfter = s.peer?.connectionState || 'missing';
               const readyAfter = ch.readyState;
+              const mouseAfter = mouseCh.readyState;
+              const mouseOk = mouseAfter === 'open' && mouseBurstSent === 3;
               return {
-                ok: readyAfter === 'open' && connAfter === 'connected' && newErrors.length === 0 && newCloses.length === 0 && cur.visible,
+                ok: readyAfter === 'open' && mouseOk && connAfter === 'connected' && newErrors.length === 0 && newCloses.length === 0 && cur.visible,
                 bytesSent: 10,
                 opcode: '0x01',
                 channelState: readyAfter,
+                mouseState: mouseAfter,
+                mouseBurstSent,
                 connState: connAfter,
                 errors: newErrors.length,
                 closes: newCloses.length,
@@ -552,8 +570,13 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
             c4_detail = str(input_res["reason"])
         else:
             cursor_desc = "embedded" if input_res.get("cursorEmbedded") else str(input_res.get("computedCursor") or "missing")
+            mouse_part = (
+                f", mouse={input_res.get('mouseState')} (burst={input_res.get('mouseBurstSent')})"
+                if input_res.get("mouseState") != "missing"
+                else ""
+            )
             c4_detail = (
-                f"channel=input ({input_res.get('channelState')}), "
+                f"channel=input ({input_res.get('channelState')}){mouse_part}, "
                 f"frame={input_res.get('bytesSent')}B ({input_res.get('opcode')}), "
                 f"errors={input_res.get('errors')}, conn={input_res.get('connState')}, "
                 f"cursor={cursor_desc}"

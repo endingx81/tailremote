@@ -393,3 +393,150 @@ def run_touch_cursor_pulse_check(
             cdp.call("Target.closeTarget", {"targetId": target_id})
         except Exception:
             pass
+
+
+def _desktop_status(display_id: str) -> dict[str, Any]:
+    return {
+        "name": "smoke-host",
+        "platform": "macos",
+        "codecs": ["H264"],
+        "screenRecording": True,
+        "accessibility": True,
+        "virtualDisplays": True,
+        "sameDevice": False,
+        "displays": [
+            {
+                "id": display_id,
+                "name": "Main",
+                "width": 1920,
+                "height": 1080,
+                "pixelWidth": 1920,
+                "pixelHeight": 1080,
+                "isMain": True,
+                "isVirtual": False,
+                "canRestore": False,
+            }
+        ],
+        "language": "en",
+        "update": None,
+    }
+
+
+def _open_check_target(cdp: Any) -> tuple[str, str]:
+    target_id = cdp.call("Target.createTarget", {"url": "about:blank"})["targetId"]
+    sid = cdp.call("Target.attachToTarget", {"targetId": target_id, "flatten": True})["sessionId"]
+    cdp.call("Page.enable", session_id=sid)
+    cdp.call("Runtime.enable", session_id=sid)
+    cdp.call("Network.enable", session_id=sid)
+    return target_id, sid
+
+
+def run_folder_drop_error_check(
+    cdp: Any,
+    base_url: str,
+    status_state: dict[str, Any],
+    wait_until: Any,
+) -> None:
+    """Verify folder drag-and-drop mid-traversal read error aborts with 0 uploads and error toast."""
+    prev_status = dict(status_state)
+    status_state.clear()
+    status_state.update(_desktop_status("drop-1"))
+    target_id, sid = _open_check_target(cdp)
+    try:
+        cdp.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            {
+                "source": """(() => {
+                  window.__dropUploadCount = 0;
+                  window.__dropSessionReady = false;
+                  RTCPeerConnection.prototype.createOffer = () => {
+                    window.__dropSessionReady = true;
+                    return new Promise(() => {});
+                  };
+                  const origFetch = window.fetch;
+                  window.fetch = (...args) => {
+                    const url = typeof args[0] === 'string' ? args[0] : args[0]?.url || '';
+                    if (url.includes('/api/files/upload')) window.__dropUploadCount += 1;
+                    if (url.includes('/api/drop-target')) {
+                      return Promise.resolve(new Response(JSON.stringify({ kind: 'downloads' }), {
+                        status: 200, headers: { 'Content-Type': 'application/json' },
+                      }));
+                    }
+                    return origFetch.apply(window, args);
+                  };
+                  const origXhrOpen = XMLHttpRequest.prototype.open;
+                  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+                    if (String(url || '').includes('/api/files/upload')) window.__dropUploadCount += 1;
+                    return origXhrOpen.call(this, method, url, ...rest);
+                  };
+                })()""",
+            },
+            session_id=sid,
+        )
+        cdp.call("Page.navigate", {"url": f"{base_url}/display/drop-1"}, session_id=sid)
+        wait_until(
+            lambda: cdp.evaluate(
+                "window.__dropSessionReady === true && !!document.getElementById('stage') && !!document.getElementById('transferToast')",
+                sid,
+            ),
+            "Timed out loading drop-1 for folder drag-and-drop error check",
+        )
+        cdp.evaluate(
+            """(() => {
+              window.__dropReadCalls = 0;
+              const dirEntry = {
+                isFile: false, isDirectory: true, name: 'broken-folder',
+                createReader() {
+                  return {
+                    readEntries(onSuccess, onError) {
+                      window.__dropReadCalls += 1;
+                      if (window.__dropReadCalls === 1) {
+                        onSuccess([{
+                          isFile: true, isDirectory: false, name: 'first.txt',
+                          file(cb) { cb(new File(['hello'], 'first.txt', { type: 'text/plain' })); },
+                        }]);
+                        return;
+                      }
+                      onError(new DOMException('Simulated read error', 'NotReadableError'));
+                    },
+                  };
+                },
+              };
+              const ev = new Event('drop', { bubbles: true, cancelable: true });
+              Object.defineProperty(ev, 'dataTransfer', {
+                value: { types: ['Files'], items: [{ webkitGetAsEntry: () => dirEntry }], files: [] },
+              });
+              document.getElementById('stage').dispatchEvent(ev);
+            })()""",
+            sid,
+        )
+        wait_until(
+            lambda: cdp.evaluate(
+                "(() => { const el = document.getElementById('transferToast'); return Boolean(el && !el.hidden && el.classList.contains('visible')); })()",
+                sid,
+            ),
+            "Timed out waiting for #transferToast error state on folder drop read error",
+            timeout=5.0,
+        )
+        time.sleep(0.1)
+        state = cdp.evaluate(
+            """(() => {
+              const el = document.getElementById('transferToast');
+              return {
+                uploads: window.__dropUploadCount,
+                reads: window.__dropReadCalls,
+                visible: Boolean(el && !el.hidden && el.classList.contains('visible')),
+                text: document.getElementById('transferToastText')?.textContent?.trim() || '',
+              };
+            })()""",
+            sid,
+        )
+        if state.get("uploads") != 0 or state.get("reads") != 2 or not state.get("visible") or "failed" not in state.get("text", "").lower():
+            raise RuntimeError(f"Folder drop mid-traversal error check failed: {state!r}")
+    finally:
+        status_state.clear()
+        status_state.update(prev_status)
+        try:
+            cdp.call("Target.closeTarget", {"targetId": target_id})
+        except Exception:
+            pass
