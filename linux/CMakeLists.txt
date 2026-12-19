@@ -148,6 +148,7 @@ set(TR_LINUX_SOURCES
   src/tr_omarchy.c
   src/panel/tr_panel_state.c
   src/panel/tr_panel_peers.c
+  src/panel/tr_panel_theme.c
   src/panel/tr_panel_runtime.c
   src/panel/tr_panel_layout.c
   src/panel/tr_panel_draw.c
@@ -398,6 +399,7 @@ if(BUILD_TESTING)
       src/panel/tr_panel_browser.c
       src/panel/tr_panel_peer_actions.c
       src/panel/tr_panel_peers.c
+      src/panel/tr_panel_theme.c
       src/panel/tr_panel_runtime.c
       src/panel/tr_panel_state.c
       src/panel/tr_panel_layout.c
@@ -445,6 +447,10 @@ if(BUILD_TESTING)
       pthread
       m
     )
+    if(SYSTEMD_FOUND)
+      target_compile_definitions(test_wl_panel_csd PRIVATE TAILREMOTE_HAS_SDBUS=1)
+      target_link_libraries(test_wl_panel_csd PRIVATE PkgConfig::SYSTEMD)
+    endif()
     add_test(NAME test_wl_panel_csd COMMAND test_wl_panel_csd)
   endif()
 

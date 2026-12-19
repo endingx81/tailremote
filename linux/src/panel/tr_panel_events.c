@@ -107,17 +107,68 @@ const struct xdg_surface_listener tr_panel_xdg_surface_listener = {
     .configure = on_xdg_surface_configure,
 };
 
+void tr_panel_sync_size_limits(tr_wl_panel_t *p) {
+    if (!p) return;
+    int pw = TR_PANEL_DEFAULT_W, ph = TR_PANEL_DEFAULT_H;
+    tr_panel_preferred_size(&p->state, &pw, &ph);
+    if (pw == p->pref_w && ph == p->pref_h) return;
+    p->pref_w = pw;
+    p->pref_h = ph;
+    if (p->xdg_toplevel) {
+        xdg_toplevel_set_min_size(p->xdg_toplevel, pw, ph);
+        xdg_toplevel_set_max_size(p->xdg_toplevel, pw, ph);
+    }
+    if (!p->compositor_sized) {
+        p->width = pw;
+        p->height = ph;
+    }
+}
+
+static bool toplevel_states_constrained(struct wl_array *states) {
+    if (!states) return false;
+    uint32_t *s;
+    wl_array_for_each(s, states) {
+        switch (*s) {
+        case XDG_TOPLEVEL_STATE_MAXIMIZED:
+        case XDG_TOPLEVEL_STATE_FULLSCREEN:
+        case XDG_TOPLEVEL_STATE_TILED_LEFT:
+        case XDG_TOPLEVEL_STATE_TILED_RIGHT:
+        case XDG_TOPLEVEL_STATE_TILED_TOP:
+        case XDG_TOPLEVEL_STATE_TILED_BOTTOM:
+            return true;
+        default:
+            break;
+        }
+    }
+    return false;
+}
+
 static void on_xdg_toplevel_configure(void *data, struct xdg_toplevel *toplevel,
                                       int32_t width, int32_t height, struct wl_array *states) {
     (void)toplevel;
-    (void)states;
     tr_wl_panel_t *p = (tr_wl_panel_t *)data;
-    if (width > 0 && height > 0) {
-        int nw = (width < TR_PANEL_MIN_W) ? TR_PANEL_MIN_W : (width > TR_PANEL_MAX_W ? TR_PANEL_MAX_W : width);
-        int nh = (height < TR_PANEL_MIN_H) ? TR_PANEL_MIN_H : height;
+    if (width > 0 || height > 0) {
+        int nw = p->width;
+        int nh = p->height;
+        if (width > 0) {
+            nw = (width < TR_PANEL_MIN_W) ? TR_PANEL_MIN_W : (width > 4096 ? 4096 : width);
+        }
+        if (height > 0) {
+            nh = (height < TR_PANEL_MIN_H) ? TR_PANEL_MIN_H : (height > 4096 ? 4096 : height);
+        }
+        p->compositor_sized = toplevel_states_constrained(states) ||
+                              (width > TR_PANEL_MAX_W || height > TR_PANEL_MAX_H);
         if (nw != p->width || nh != p->height) {
             p->width = nw;
             p->height = nh;
+            tr_panel_relayout(p);
+        }
+    } else {
+        p->compositor_sized = false;
+        if (p->pref_w > 0 && p->pref_h > 0 &&
+            (p->width != p->pref_w || p->height != p->pref_h)) {
+            p->width = p->pref_w;
+            p->height = p->pref_h;
             tr_panel_relayout(p);
         }
     }

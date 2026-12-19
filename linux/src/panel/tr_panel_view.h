@@ -2,6 +2,7 @@
 
 #include "tr_omarchy.h"
 #include "tr_panel_state.h"
+#include "tr_panel_theme.h"
 
 struct wl_shm;
 
@@ -232,6 +233,10 @@ typedef struct {
 typedef struct {
     int width;
     int height;
+    double content_x;
+    double content_y;
+    double content_w;
+    double content_h;
     tr_rect_t header;
     tr_rect_t seg_track;
     tr_rect_t tab_tailscale;
@@ -272,6 +277,7 @@ tr_rgba_t tr_panel_rgba_make(double r, double g, double b, double a);
 tr_rgba_t tr_panel_rgba_with_alpha(tr_rgba_t c, double a);
 tr_rgba_t tr_panel_pick_wcag_button_fg(tr_rgba_t button_bg);
 void tr_panel_build_palette(const tr_omarchy_theme_t *theme, tr_palette_t *p);
+void tr_panel_preferred_size(const tr_panel_state_t *st, int *out_w, int *out_h);
 void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout_t *l);
 tr_rect_t tr_panel_peer_row_rect(const tr_layout_t *l, size_t idx, double scroll_y);
 tr_rect_t tr_panel_peer_action_btn_rect(const tr_rect_t *row);

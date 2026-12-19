@@ -54,6 +54,9 @@ typedef struct {
     tr_shm_buf_t bufs[2];
     int width;
     int height;
+    int pref_w;
+    int pref_h;
+    bool compositor_sized;
     bool configured;
     bool running;
     bool dirty;
@@ -163,6 +166,7 @@ void tr_panel_cleanup_update(tr_wl_panel_t *p);
 void tr_panel_action_copy_url(tr_wl_panel_t *p);
 void tr_panel_action_copy_direct_url(tr_wl_panel_t *p);
 void tr_panel_relayout(tr_wl_panel_t *p);
+void tr_panel_sync_size_limits(tr_wl_panel_t *p);
 void tr_panel_action_commit_port_edit(tr_wl_panel_t *p);
 void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit);
 

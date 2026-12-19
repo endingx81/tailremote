@@ -119,9 +119,6 @@ python3 "${SOURCE_DIR}/scripts/minify-web.py" "${STAGE_DIR}/usr/share/tailremote
 install -dm755 "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps"
 ln -s /usr/share/tailremote/web/icon.svg \
     "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps/tailremote.svg"
-install -dm755 "${STAGE_DIR}/usr/share/icons/hicolor/180x180/apps"
-ln -s /usr/share/tailremote/web/icon-180.png \
-    "${STAGE_DIR}/usr/share/icons/hicolor/180x180/apps/tailremote.png"
 
 install -dm755 "${STAGE_DIR}/usr/share/doc/tailremote"
 cat > "${STAGE_DIR}/usr/share/doc/tailremote/copyright" <<'EOF'

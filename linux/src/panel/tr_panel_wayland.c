@@ -141,6 +141,9 @@ static void init_omarchy_watch(tr_wl_panel_t *p) {
     p->inotify_fd = -1;
     p->wd_current = -1;
     p->wd_theme = -1;
+    if (!tr_panel_is_omarchy_session() || (p->cfg.theme_path && p->cfg.theme_path[0])) {
+        return;
+    }
 
     if (!tr_omarchy_resolve_base(p->config_base, sizeof(p->config_base))) {
         return;
@@ -172,12 +175,7 @@ static void handle_omarchy_inotify(tr_wl_panel_t *p) {
     }
     rearm_theme_watch(p);
     tr_omarchy_theme_t next;
-    memset(&next, 0, sizeof(next));
-    if (p->cfg.theme_path && p->cfg.theme_path[0]) {
-        (void)tr_omarchy_read_theme_file(p->cfg.theme_path, NULL, &next);
-    } else {
-        (void)tr_omarchy_read_theme(&next);
-    }
+    tr_panel_load_theme(p->cfg.theme_path, &next);
     p->theme = next;
     tr_panel_build_palette(&p->theme, &p->pal);
     p->dirty = true;
@@ -380,8 +378,12 @@ bool tr_panel_wayland_create_window(tr_wl_panel_t *p) {
     xdg_toplevel_add_listener(p->xdg_toplevel, &tr_panel_xdg_toplevel_listener, p);
     xdg_toplevel_set_title(p->xdg_toplevel, "TailRemote");
     xdg_toplevel_set_app_id(p->xdg_toplevel, "tailremote");
-    xdg_toplevel_set_min_size(p->xdg_toplevel, TR_PANEL_MIN_W, TR_PANEL_MIN_H);
-    xdg_toplevel_set_max_size(p->xdg_toplevel, TR_PANEL_MAX_W, TR_PANEL_MAX_H);
+    p->pref_w = 0;
+    p->pref_h = 0;
+    tr_panel_sync_size_limits(p);
+    if (p->layout.width != p->width || p->layout.height != p->height) {
+        tr_panel_compute_layout(p->width, p->height, &p->state, &p->layout);
+    }
 
     if (p->decoration_mgr) {
         p->toplevel_decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(
@@ -504,12 +506,7 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
         goto cleanup;
     }
 
-    /* Load initial theme + state */
-    if (p.cfg.theme_path && p.cfg.theme_path[0]) {
-        (void)tr_omarchy_read_theme_file(p.cfg.theme_path, NULL, &p.theme);
-    } else {
-        (void)tr_omarchy_read_theme(&p.theme);
-    }
+    tr_panel_load_theme(p.cfg.theme_path, &p.theme);
     tr_panel_build_palette(&p.theme, &p.pal);
     p.state.has_ai_cli = tr_omarchy_detect_ai_cli(p.state.ai_cli_name, sizeof(p.state.ai_cli_name));
     if (p.cfg.fuzz_steps == 0 && tr_settings_load_share_tab_is_direct()) {
@@ -540,6 +537,7 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
     } else {
         tr_panel_init_state_defaults(&p.state);
     }
+    tr_panel_preferred_size(&p.state, &p.width, &p.height);
     tr_panel_compute_layout(p.width, p.height, &p.state, &p.layout);
     p.last_refresh_ms = tr_panel_monotonic_ms();
     if (p.cfg.fuzz_steps == 0) {

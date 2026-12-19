@@ -122,14 +122,10 @@ int tr_panel_render_preview(const tr_panel_config_t *cfg) {
     int h = TR_PANEL_DEFAULT_H;
 
     tr_omarchy_theme_t theme;
-    memset(&theme, 0, sizeof(theme));
-    if (cfg->theme_path && cfg->theme_path[0]) {
-        if (!tr_omarchy_read_theme_file(cfg->theme_path, NULL, &theme)) {
-            fprintf(stderr, "Warning: failed to parse theme file '%s', using default dark palette.\n",
-                    cfg->theme_path);
-        }
-    } else {
-        (void)tr_omarchy_read_theme(&theme);
+    tr_panel_load_theme(cfg->theme_path, &theme);
+    if (cfg->theme_path && cfg->theme_path[0] && !theme.detected) {
+        fprintf(stderr, "Warning: failed to parse theme file '%s', using default dark palette.\n",
+                cfg->theme_path);
     }
 
     tr_palette_t pal;

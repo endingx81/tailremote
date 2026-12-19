@@ -249,6 +249,7 @@ void tr_panel_action_copy_direct_url(tr_wl_panel_t *p) {
 }
 
 void tr_panel_relayout(tr_wl_panel_t *p) {
+    tr_panel_sync_size_limits(p);
     tr_panel_compute_layout(p->width, p->height, &p->state, &p->layout);
     double max_sc = tr_panel_max_peers_scroll(&p->layout, p->state.peer_count);
     if (p->scroll_y > max_sc) p->scroll_y = max_sc;

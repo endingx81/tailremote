@@ -35,6 +35,8 @@ typedef struct {
     pthread_t thread;
     bool advertise_decoration;
     uint32_t configure_mode;
+    int32_t configure_w;
+    int32_t configure_h;
     char sock_name[128];
 
     pthread_mutex_t mu;
@@ -53,6 +55,11 @@ typedef struct {
     int set_mode_calls;
     uint32_t last_requested_mode;
     int ack_configure_calls;
+    int32_t last_min_w;
+    int32_t last_min_h;
+    int32_t last_max_w;
+    int32_t last_max_h;
+    char last_app_id[64];
     int deco_destroy_seq;
     int toplevel_destroy_seq;
     int deco_mgr_destroy_seq;
@@ -104,7 +111,7 @@ static void surf_commit(struct wl_client *c, struct wl_resource *r) {
         srv->initial_configure_sent = true;
         struct wl_array states;
         wl_array_init(&states);
-        xdg_toplevel_send_configure(srv->toplevel_res, 0, 0, &states);
+        xdg_toplevel_send_configure(srv->toplevel_res, srv->configure_w, srv->configure_h, &states);
         wl_array_release(&states);
         xdg_surface_send_configure(srv->xdg_surface_res, 1);
     }
@@ -183,7 +190,11 @@ static void toplevel_set_title(struct wl_client *c, struct wl_resource *r, const
     (void)c; (void)r; (void)t;
 }
 static void toplevel_set_app_id(struct wl_client *c, struct wl_resource *r, const char *id) {
-    (void)c; (void)r; (void)id;
+    (void)c;
+    mock_panel_server_t *srv = (mock_panel_server_t *)wl_resource_get_user_data(r);
+    pthread_mutex_lock(&srv->mu);
+    snprintf(srv->last_app_id, sizeof(srv->last_app_id), "%s", id ? id : "");
+    pthread_mutex_unlock(&srv->mu);
 }
 static void toplevel_show_window_menu(struct wl_client *c, struct wl_resource *r,
                                       struct wl_resource *s, uint32_t ser, int32_t x, int32_t y) {
@@ -197,10 +208,20 @@ static void toplevel_resize(struct wl_client *c, struct wl_resource *r,
     (void)c; (void)r; (void)s; (void)ser; (void)edges;
 }
 static void toplevel_set_max_size(struct wl_client *c, struct wl_resource *r, int32_t w, int32_t h) {
-    (void)c; (void)r; (void)w; (void)h;
+    (void)c;
+    mock_panel_server_t *srv = (mock_panel_server_t *)wl_resource_get_user_data(r);
+    pthread_mutex_lock(&srv->mu);
+    srv->last_max_w = w;
+    srv->last_max_h = h;
+    pthread_mutex_unlock(&srv->mu);
 }
 static void toplevel_set_min_size(struct wl_client *c, struct wl_resource *r, int32_t w, int32_t h) {
-    (void)c; (void)r; (void)w; (void)h;
+    (void)c;
+    mock_panel_server_t *srv = (mock_panel_server_t *)wl_resource_get_user_data(r);
+    pthread_mutex_lock(&srv->mu);
+    srv->last_min_w = w;
+    srv->last_min_h = h;
+    pthread_mutex_unlock(&srv->mu);
 }
 static void toplevel_set_maximized(struct wl_client *c, struct wl_resource *r) { (void)c; (void)r; }
 static void toplevel_unset_maximized(struct wl_client *c, struct wl_resource *r) { (void)c; (void)r; }
@@ -480,6 +501,8 @@ static void test_panel_requests_client_side_decoration(void) {
     CHECK(wl_display_roundtrip(p.display) >= 0);
     CHECK(wl_display_get_error(p.display) == 0);
     CHECK(p.configured == true);
+    CHECK(p.layout.width == p.width && p.layout.height == p.height);
+    CHECK(p.layout.footer.y + p.layout.footer.h <= (double)p.height);
     CHECK(p.state.server_decorations == false);
     CHECK(p.has_pending_decoration_mode == false);
     CHECK(p.layout.close_btn.w > 0.0 && p.layout.close_btn.h > 0.0);
@@ -607,6 +630,150 @@ static void test_panel_without_decoration_manager(void) {
     mock_panel_server_stop(&srv);
 }
 
+static void test_panel_fixed_size_and_oversized_configure(void) {
+    mock_panel_server_t srv;
+    memset(&srv, 0, sizeof(srv));
+    srv.advertise_decoration = false;
+    srv.configure_w = 1280;
+    srv.configure_h = 800;
+    mock_panel_server_start(&srv);
+
+    CHECK(setenv("WAYLAND_DISPLAY", srv.sock_name, 1) == 0);
+
+    tr_wl_panel_t p;
+    memset(&p, 0, sizeof(p));
+    CHECK(tr_panel_wayland_connect(&p));
+    CHECK(tr_panel_wayland_create_window(&p));
+    CHECK(wl_display_roundtrip(p.display) >= 0);
+    CHECK(wl_display_roundtrip(p.display) >= 0);
+    CHECK(wl_display_get_error(p.display) == 0);
+
+    int expected_w = 0, expected_h = 0;
+    tr_panel_preferred_size(&p.state, &expected_w, &expected_h);
+    pthread_mutex_lock(&srv.mu);
+    CHECK(strcmp(srv.last_app_id, "tailremote") == 0);
+    CHECK(srv.last_min_w == expected_w && srv.last_max_w == expected_w);
+    CHECK(srv.last_min_h == expected_h && srv.last_max_h == expected_h);
+    pthread_mutex_unlock(&srv.mu);
+
+    CHECK(p.width == 1280 && p.height == 800);
+    CHECK(p.layout.width == 1280 && p.layout.height == 800);
+    CHECK(p.layout.content_w == (double)TR_PANEL_MAX_W);
+    CHECK(p.layout.content_h == (double)TR_PANEL_MAX_H);
+    CHECK(p.layout.content_x > 0.0 && p.layout.content_y > 0.0);
+    CHECK(tr_panel_hit_test(&p.layout, &p.state, 0.0,
+                            p.layout.tab_direct.x + p.layout.tab_direct.w * 0.5,
+                            p.layout.tab_direct.y + p.layout.tab_direct.h * 0.5).kind == TR_HIT_TAB_DIRECT);
+
+    p.state.peer_count = 5;
+    tr_panel_relayout(&p);
+    CHECK(wl_display_roundtrip(p.display) >= 0);
+    int grown_w = 0, grown_h = 0;
+    tr_panel_preferred_size(&p.state, &grown_w, &grown_h);
+    CHECK(grown_h > expected_h);
+    pthread_mutex_lock(&srv.mu);
+    CHECK(srv.last_min_w == grown_w && srv.last_max_w == grown_w);
+    CHECK(srv.last_min_h == grown_h && srv.last_max_h == grown_h);
+    pthread_mutex_unlock(&srv.mu);
+
+    tr_panel_wayland_disconnect(&p);
+    mock_panel_server_wait_disconnect(&srv);
+    mock_panel_server_stop(&srv);
+}
+
+static void test_panel_floating_resize_with_content(void) {
+    mock_panel_server_t srv;
+    memset(&srv, 0, sizeof(srv));
+    srv.configure_w = TR_PANEL_DEFAULT_W;
+    srv.configure_h = TR_PANEL_MIN_H;
+    mock_panel_server_start(&srv);
+
+    CHECK(setenv("WAYLAND_DISPLAY", srv.sock_name, 1) == 0);
+
+    tr_wl_panel_t p;
+    memset(&p, 0, sizeof(p));
+    CHECK(tr_panel_wayland_connect(&p));
+    CHECK(tr_panel_wayland_create_window(&p));
+    CHECK(wl_display_roundtrip(p.display) >= 0);
+    CHECK(wl_display_roundtrip(p.display) >= 0);
+    CHECK(!p.compositor_sized);
+    CHECK(p.width == TR_PANEL_DEFAULT_W && p.height == TR_PANEL_MIN_H);
+    CHECK(p.layout.height == p.height);
+    CHECK(p.layout.footer.y + p.layout.footer.h <= (double)p.height);
+
+    p.state.share_tab = TR_TAB_DIRECT;
+    p.state.direct_enabled = true;
+    p.state.peer_count = 4;
+    tr_panel_relayout(&p);
+    CHECK(wl_display_roundtrip(p.display) >= 0);
+    int want_w = 0, want_h = 0;
+    tr_panel_preferred_size(&p.state, &want_w, &want_h);
+    CHECK(want_h > TR_PANEL_MIN_H);
+    CHECK(p.width == want_w && p.height == want_h);
+    CHECK(p.layout.height == want_h);
+    CHECK(p.layout.footer.y + p.layout.footer.h <= (double)p.height);
+
+    tr_panel_wayland_disconnect(&p);
+    mock_panel_server_wait_disconnect(&srv);
+    mock_panel_server_stop(&srv);
+}
+
+static void test_panel_portal_theme_selection(void) {
+    CHECK(tr_panel_detect_desktop_env("KDE", NULL) == TR_DESKTOP_KDE);
+    CHECK(tr_panel_detect_desktop_env("KDE", "stale-hypr") == TR_DESKTOP_KDE);
+    CHECK(tr_panel_detect_desktop_env("ubuntu:GNOME", NULL) == TR_DESKTOP_GNOME);
+    CHECK(tr_panel_detect_desktop_env("Hyprland", NULL) == TR_DESKTOP_OMARCHY_HYPR);
+    CHECK(tr_panel_detect_desktop_env("sway", NULL) == TR_DESKTOP_OTHER);
+    CHECK(tr_panel_detect_desktop_env(NULL, "hypr-sig") == TR_DESKTOP_OMARCHY_HYPR);
+
+    tr_omarchy_theme_t t;
+    tr_palette_t pal;
+    tr_portal_appearance_t portal;
+
+    memset(&portal, 0, sizeof(portal));
+    portal.has_color_scheme = true;
+    portal.color_scheme = 2u;
+    portal.has_accent = true;
+    portal.accent_r = 0.20;
+    portal.accent_g = 0.45;
+    portal.accent_b = 0.85;
+    tr_panel_theme_from_portal(TR_DESKTOP_KDE, &portal, &t);
+    tr_panel_build_palette(&t, &pal);
+    CHECK(t.detected && pal.is_light);
+    CHECK(strcmp(t.bg, "#F5F6F8") == 0);
+    CHECK(strcmp(t.accent, "#3373D9") == 0);
+
+    memset(&portal, 0, sizeof(portal));
+    portal.has_color_scheme = true;
+    portal.color_scheme = 0u;
+    tr_panel_theme_from_portal(TR_DESKTOP_GNOME, &portal, &t);
+    tr_panel_build_palette(&t, &pal);
+    CHECK(t.detected && pal.is_light);
+
+    tr_panel_theme_from_portal(TR_DESKTOP_OTHER, &portal, &t);
+    tr_panel_build_palette(&t, &pal);
+    CHECK(!t.detected && !pal.is_light);
+
+    memset(&portal, 0, sizeof(portal));
+    portal.has_color_scheme = true;
+    portal.color_scheme = 1u;
+    portal.has_accent = true;
+    portal.accent_r = 0.24;
+    portal.accent_g = 0.68;
+    portal.accent_b = 0.91;
+    tr_panel_theme_from_portal(TR_DESKTOP_KDE, &portal, &t);
+    tr_panel_build_palette(&t, &pal);
+    CHECK(t.detected && !pal.is_light);
+    CHECK(strcmp(t.accent, "#3DADE8") == 0);
+
+    portal.color_scheme = 2u;
+    portal.accent_r = 1.0;
+    portal.accent_g = 1.0;
+    portal.accent_b = 1.0;
+    tr_panel_theme_from_portal(TR_DESKTOP_KDE, &portal, &t);
+    CHECK(strcmp(t.accent, "#1D6CE0") == 0);
+}
+
 int main(void) {
     char tmpdir[] = "/tmp/tr_wl_panel_csd_XXXXXX";
     CHECK(mkdtemp(tmpdir) != NULL);
@@ -615,6 +782,9 @@ int main(void) {
     test_panel_requests_client_side_decoration();
     test_panel_server_enforced_ssd_mode();
     test_panel_without_decoration_manager();
+    test_panel_fixed_size_and_oversized_configure();
+    test_panel_floating_resize_with_content();
+    test_panel_portal_theme_selection();
 
     rmdir(tmpdir);
     printf("test_wl_panel_csd: PASS\n");
