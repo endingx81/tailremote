@@ -7,7 +7,7 @@
 #include "wol/tr_wol.h"
 
 #ifndef COKACREMOTE_VERSION
-#define COKACREMOTE_VERSION "1.0.1"
+#define COKACREMOTE_VERSION "1.1.0"
 #endif
 
 typedef enum {

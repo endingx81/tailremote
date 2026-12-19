@@ -162,7 +162,7 @@ target_include_directories(cokacremote PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}"
 )
 if(NOT DEFINED COKACREMOTE_VERSION)
-  set(COKACREMOTE_VERSION "1.0.1")
+  set(COKACREMOTE_VERSION "1.1.0")
 endif()
 target_compile_definitions(cokacremote PRIVATE
   COKACREMOTE_VERSION="${COKACREMOTE_VERSION}"

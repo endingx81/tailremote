@@ -26,7 +26,7 @@
 #include <unistd.h>
 
 #ifndef COKACREMOTE_VERSION
-#define COKACREMOTE_VERSION "1.0.1"
+#define COKACREMOTE_VERSION "1.1.0"
 #endif
 
 static volatile sig_atomic_t g_stop = 0;
