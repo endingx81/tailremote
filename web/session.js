@@ -11,6 +11,7 @@ import {
   resolveSlowConnectActions,
   setTouchCursorShape,
 } from './overlay.js';
+import { createPresentationWatchdog } from './presentation-watchdog.js';
 
 const AUTO_RECONNECT_DELAYS = [250, 500, 1000, 2000, 3500, 5000];
 const AUTO_RECONNECT_STEADY_DELAY_MS = 5000;
@@ -224,6 +225,7 @@ export function initSession({
   function retire(session, pageExit = false) {
     if (!session) return;
     session.stopJb?.();
+    session.stopPresentationWatchdog?.();
     clearFirstFrameWatchdog(session, false);
     session.sendInput?.cancelPending?.();
     if (session === current) {
@@ -333,6 +335,8 @@ export function initSession({
         clearFirstFrameWatchdog(session, true);
         ++version;
         current = null;
+        session.stopJb?.();
+        session.stopPresentationWatchdog?.();
         session.sendInput?.cancelPending?.();
         getInput().releaseAll();
         getTransfer?.()?.resetSession?.();
@@ -523,6 +527,22 @@ export function initSession({
       };
       const jb = createJitterBufferController(pc, () => current === session);
       session.stopJb = jb.stop;
+      const presentationWatchdog = createPresentationWatchdog({
+        video,
+        isSessionActive: () => current === session && session.pc?.connectionState === 'connected',
+        isSuppressed: () => Boolean(ov()?.hostUpdating || suppressAutoReconnect),
+        readDiag: () => readInboundVideoDiag(pc),
+        onResumeVideo: () => session.resumeVideo?.(),
+        onRequestKeyframe: () => session.sendRaw('request-keyframe'),
+        onReconnect: () => {
+          clearAutoReconnect(true);
+          connect();
+        },
+      });
+      session.stopPresentationWatchdog = presentationWatchdog.stop;
+      session.resetPresentationWatchdog = presentationWatchdog.reset;
+      session.onPresentationPause = presentationWatchdog.onPause;
+      session.onPresentationPlaying = presentationWatchdog.onPlaying;
       pc.ontrack = ({ track, receiver }) => {
         if (current !== session) return;
         stream.addTrack(track);
@@ -551,8 +571,10 @@ export function initSession({
           scheduleFirstFrameWatchdog();
           scheduleHide();
           jb.start();
+          presentationWatchdog.start();
         } else if (pc.connectionState === 'disconnected') {
           jb.stop();
+          presentationWatchdog.stop();
           snapshotRtcStats(pc);
           if (ov()?.hostUpdating) return;
           clearTimeout(disconnectTimer);
@@ -562,6 +584,7 @@ export function initSession({
           }, 1500);
         } else if (pc.connectionState === 'failed') {
           jb.stop();
+          presentationWatchdog.stop();
           snapshotRtcStats(pc);
           if (ov()?.hostUpdating) return;
           if (!scheduleAutoReconnect(t('conn.lost'))) {
@@ -668,6 +691,7 @@ export function initSession({
   window.addEventListener('keydown', unlockAutoplayAudio, { capture: true, passive: true });
   video.addEventListener('pause', () => {
     const session = current;
+    session?.onPresentationPause?.();
     clearTimeout(pauseResumeTimer);
     if (!session || session.pc?.connectionState !== 'connected' || document.visibilityState !== 'visible' || !video.srcObject || ov()?.hostUpdating || suppressAutoReconnect || pauseResumeAttempts >= 2) return;
     pauseResumeTimer = setTimeout(() => {
@@ -686,6 +710,7 @@ export function initSession({
     }
     if (ov()?.hostUpdating) return;
     current?.onFirstFrame?.();
+    current?.onPresentationPlaying?.();
     clearAutoReconnect(true);
     const updatedVersion = ov()?.completedUpdateVersion ?? null;
     if (updatedVersion !== null) {
@@ -701,6 +726,7 @@ export function initSession({
   };
 
   const recoverConnection = (event) => {
+    if (event?.type === 'visibilitychange') current?.resetPresentationWatchdog?.();
     if (document.visibilityState !== 'visible' || ov()?.hostUpdating || suppressAutoReconnect || !getDisplay()) return;
     const state = current?.pc?.connectionState;
     if (pendingReconnect || !current || state === 'disconnected' || state === 'failed' || state === 'closed') {

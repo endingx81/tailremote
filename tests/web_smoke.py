@@ -30,6 +30,7 @@ if __package__:
         SmokeHTTPHandler,
         find_chrome,
         launch_chrome,
+        run_presentation_watchdog_check,
         run_swap_ctrl_cmd_check,
     )
 else:
@@ -40,6 +41,7 @@ else:
         SmokeHTTPHandler,
         find_chrome,
         launch_chrome,
+        run_presentation_watchdog_check,
         run_swap_ctrl_cmd_check,
     )
 
@@ -742,6 +744,9 @@ def main() -> int:
 
             # 7) Cross-OS Swap Ctrl / Cmd toggles and swaps ControlLeft <-> MetaLeft in binary DataChannel frames
             run_swap_ctrl_cmd_check(cdp, session_id, status_state, wait_until)
+
+            # 8) Real-browser rVFC + srcObject rebind recovery check
+            run_presentation_watchdog_check(cdp, session_id)
 
             time.sleep(0.15)
 

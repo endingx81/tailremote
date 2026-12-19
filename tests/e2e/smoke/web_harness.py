@@ -229,6 +229,19 @@ class SmokeHTTPHandler(http.server.SimpleHTTPRequestHandler):
         if path.startswith("/api/displays/") and path.endswith("/modes"):
             self._send_json(self.win_modes)
             return
+        if path.startswith("/api/sessions/") and path.endswith("/stats"):
+            self._send_json({})
+            return
+        if path == "/presentation-watchdog.js":
+            src = Path(__file__).resolve().parents[3] / "web" / "presentation-watchdog.js"
+            body = src.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path == "/favicon.ico":
             self.send_response(204)
             self.end_headers()
@@ -430,3 +443,150 @@ def run_swap_ctrl_cmd_check(
             })()""",
             session_id,
         )
+
+
+def run_presentation_watchdog_check(cdp: CDPClient, session_id: str) -> None:
+    res = cdp.evaluate(
+        """(async () => {
+          const { createPresentationWatchdog } = await import('/presentation-watchdog.js');
+          const canvas = document.createElement('canvas');
+          canvas.width = 64;
+          canvas.height = 64;
+          const ctx = canvas.getContext('2d');
+          let tick = 0;
+          let drawing = true;
+          const draw = () => {
+            if (!drawing) return;
+            ctx.fillStyle = tick % 2 === 0 ? '#1188ff' : '#ff6622';
+            ctx.fillRect(0, 0, 64, 64);
+            tick++;
+          };
+          draw();
+          const drawTimer = setInterval(draw, 33);
+          const stream = canvas.captureStream(30);
+          const video = document.createElement('video');
+          video.muted = true;
+          video.playsInline = true;
+          video.style.cssText = 'position:fixed;width:64px;height:64px;opacity:0.01;pointer-events:none';
+          document.body.appendChild(video);
+
+          const waitFor = async (pred, timeoutMs = 3000) => {
+            const deadline = performance.now() + timeoutMs;
+            while (performance.now() < deadline) {
+              if (pred()) return true;
+              await new Promise((r) => setTimeout(r, 25));
+            }
+            return pred();
+          };
+
+          let watchdog = null;
+          let onPause = null;
+          let onPlaying = null;
+          try {
+            if (typeof video.requestVideoFrameCallback !== 'function') {
+              return { error: 'requestVideoFrameCallback missing' };
+            }
+            video.srcObject = stream;
+            await video.play();
+
+            let active = true;
+            let decoded = 0;
+            let resumeCalls = 0;
+            let keyframeCalls = 0;
+            let reconnectCalls = 0;
+            let srcClearedObserved = false;
+            let blockRvfc = false;
+
+            const origRvfc = video.requestVideoFrameCallback.bind(video);
+            video.requestVideoFrameCallback = (cb) => origRvfc((...args) => {
+              if (!blockRvfc) cb(...args);
+            });
+
+            const origSrcDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'srcObject');
+            Object.defineProperty(video, 'srcObject', {
+              configurable: true,
+              get() { return origSrcDesc.get.call(this); },
+              set(v) {
+                if (v === null) srcClearedObserved = true;
+                origSrcDesc.set.call(this, v);
+              },
+            });
+
+            watchdog = createPresentationWatchdog({
+              video,
+              isSessionActive: () => active,
+              readDiag: async () => {
+                decoded += 15;
+                return { framesDecoded: decoded };
+              },
+              onResumeVideo: () => {
+                resumeCalls++;
+                video.play().catch(() => {});
+              },
+              onRequestKeyframe: () => { keyframeCalls++; },
+              onReconnect: () => { reconnectCalls++; },
+              checkIntervalMs: 80,
+            });
+            onPause = () => watchdog.onPause();
+            onPlaying = () => watchdog.onPlaying();
+            video.addEventListener('pause', onPause);
+            video.addEventListener('playing', onPlaying);
+
+            watchdog.start();
+            // 1) Healthy playback with live canvas frames must not trigger recovery
+            await new Promise((r) => setTimeout(r, 200));
+            const healthyNoTrigger = keyframeCalls === 0 && resumeCalls === 0 && reconnectCalls === 0;
+
+            // 2) Stalled presentation triggers Stage 1 rebind; resuming frames recovers rVFC without Stage 2
+            drawing = false;
+            const stage1Ok = await waitFor(() => keyframeCalls >= 1 && resumeCalls >= 1 && video.srcObject === stream);
+            drawing = true;
+            await new Promise((r) => setTimeout(r, 200));
+            const recoveredNoEscalation = reconnectCalls === 0 && video.srcObject === stream && !video.paused;
+
+            // 3) Persistent compositor stall (rVFC never delivers even after rebind) escalates to Stage 2 once
+            keyframeCalls = 0;
+            resumeCalls = 0;
+            reconnectCalls = 0;
+            blockRvfc = true;
+            const stage1Persistent = await waitFor(() => keyframeCalls >= 1 && resumeCalls >= 1 && video.srcObject === stream);
+            const stage2Ok = await waitFor(() => reconnectCalls === 1);
+            await new Promise((r) => setTimeout(r, 180));
+            const boundedReconnect = reconnectCalls === 1;
+
+            return {
+              healthyNoTrigger,
+              srcClearedObserved,
+              stage1Ok,
+              recoveredNoEscalation,
+              stage1Persistent,
+              stage2Ok,
+              boundedReconnect,
+            };
+          } finally {
+            watchdog?.stop();
+            if (onPause) video.removeEventListener('pause', onPause);
+            if (onPlaying) video.removeEventListener('playing', onPlaying);
+            delete video.requestVideoFrameCallback;
+            delete video.srcObject;
+            clearInterval(drawTimer);
+            video.srcObject = null;
+            video.remove();
+            for (const track of stream.getTracks()) track.stop();
+          }
+        })()""",
+        session_id,
+    )
+    if (
+        not isinstance(res, dict)
+        or res.get("error")
+        or not res.get("healthyNoTrigger")
+        or not res.get("srcClearedObserved")
+        or not res.get("stage1Ok")
+        or not res.get("recoveredNoEscalation")
+        or not res.get("stage1Persistent")
+        or not res.get("stage2Ok")
+        or not res.get("boundedReconnect")
+    ):
+        raise RuntimeError(f"Real-browser presentation watchdog check failed: {res!r}")
+
