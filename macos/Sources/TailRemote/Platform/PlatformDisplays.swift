@@ -200,7 +200,7 @@ final class PlatformDisplays {
         guard (1...limit).contains(spec.width), (1...limit).contains(spec.height) else {
             throw PlatformError("Display dimensions must be between 1 and \(limit) pixels per side.")
         }
-        let desktop = NSScreen.screens.compactMap(\.platformDisplayID).filter { $0 != monitor?.displayID }
+        let desktop = enumeratedDisplayIDs().filter { $0 != monitor?.displayID }
         var bounds: [CGDirectDisplayID: CGRect] = [:]
         var savedModes: [CGDirectDisplayID: CGDisplayMode] = [:]
         var rightEdge: CGFloat = 0
@@ -290,12 +290,45 @@ final class PlatformDisplays {
         return prepared.appliedRefreshRate
     }
 
+    private func activeDisplays() -> [CGDirectDisplayID] {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [] }
+        return Array(ids.prefix(Int(count)))
+    }
+
     private func onlineDisplays() -> [CGDirectDisplayID] {
         var count: UInt32 = 0
         guard CGGetOnlineDisplayList(0, nil, &count) == .success else { return [] }
         var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
         guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return [] }
         return Array(ids.prefix(Int(count)))
+    }
+
+    private func enumeratedDisplayIDs() -> [CGDirectDisplayID] {
+        var ids: [CGDirectDisplayID] = []
+        var seen: Set<CGDirectDisplayID> = []
+        for id in activeDisplays() where CGDisplayMirrorsDisplay(id) == kCGNullDirectDisplay {
+            if seen.insert(id).inserted {
+                ids.append(id)
+            }
+        }
+        if ids.isEmpty {
+            for id in NSScreen.screens.compactMap(\.platformDisplayID) where seen.insert(id).inserted {
+                ids.append(id)
+            }
+        }
+        let mainID = CGMainDisplayID()
+        if let mainIndex = ids.firstIndex(of: mainID), mainIndex > 0 {
+            ids.remove(at: mainIndex)
+            ids.insert(mainID, at: 0)
+        }
+        if let virtualID = activeVirtualDisplayID, !seen.contains(virtualID),
+           onlineDisplays().contains(virtualID) || displayModeProvider?(virtualID) != nil {
+            ids.append(virtualID)
+        }
+        return ids
     }
 
     private func publishedMode(for spec: VirtualSpec, on id: CGDirectDisplayID) async throws -> CGDisplayMode {
@@ -345,22 +378,25 @@ final class PlatformDisplays {
         settings = next
     }
 
-    private func stableID(_ id: CGDirectDisplayID) -> String? {
+    func stableID(_ id: CGDirectDisplayID) -> String {
         if id == activeVirtualDisplayID { return "virtual" }
-        guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
-        return (CFUUIDCreateString(nil, uuid) as String).lowercased()
+        if let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() {
+            return (CFUUIDCreateString(nil, uuid) as String).lowercased()
+        }
+        return "display-\(id)"
     }
 
     func resolve(_ id: String) -> CGDirectDisplayID? {
-        if id == "main" { return CGMainDisplayID() }
+        if id == "main" {
+            let main = CGMainDisplayID()
+            return main != kCGNullDirectDisplay ? main : enumeratedDisplayIDs().first
+        }
         if id == "virtual" { return activeVirtualDisplayID }
-        return NSScreen.screens.compactMap(\.platformDisplayID).first { stableID($0) == id }
+        return enumeratedDisplayIDs().first { stableID($0) == id }
     }
 
     func match(_ id: CGDirectDisplayID, width: Int, height: Int, hiDPI: Bool, refreshRate: Double? = nil) async throws {
-        guard let key = stableID(id) else {
-            throw PlatformError("This display is unavailable.", status: 404)
-        }
+        let key = stableID(id)
         guard width > 0, height > 0 else { throw PlatformError("The display size must be positive.", status: 400) }
         if id == activeVirtualDisplayID {
             let normalized = try Self.validatedVirtualLogicalSize(width: width, height: height, hiDPI: hiDPI)
@@ -436,7 +472,8 @@ final class PlatformDisplays {
     }
 
     func restoreMode(_ id: CGDirectDisplayID, onlyIfUnchanged: Bool = false) async throws {
-        guard let key = stableID(id), let current = currentMode(for: id) else {
+        let key = stableID(id)
+        guard let current = currentMode(for: id) else {
             throw PlatformError("This display is unavailable.", status: 404)
         }
         guard let original = settings.originalModes?[key] else { return }
@@ -478,7 +515,8 @@ final class PlatformDisplays {
     }
 
     func row(_ id: CGDirectDisplayID, name: String? = nil) -> [String: Any]? {
-        guard let key = stableID(id), let mode = currentMode(for: id) else { return nil }
+        guard let mode = currentMode(for: id) else { return nil }
+        let key = stableID(id)
         let virtual = id == activeVirtualDisplayID
         let name = name ?? NSScreen.screens.first { $0.platformDisplayID == id }?.localizedName
         let cgMode = CGDisplayCopyDisplayMode(id)
@@ -498,13 +536,15 @@ final class PlatformDisplays {
     }
 
     func list() -> [[String: Any]] {
-        var rows = NSScreen.screens.compactMap { screen in
-            screen.platformDisplayID.flatMap { row($0, name: screen.localizedName) }
+        var screenNames: [CGDirectDisplayID: String] = [:]
+        for screen in NSScreen.screens {
+            if let displayID = screen.platformDisplayID {
+                screenNames[displayID] = screen.localizedName
+            }
         }
-        if let id = activeVirtualDisplayID, !rows.contains(where: { $0["isVirtual"] as? Bool == true }), let pending = row(id) {
-            rows.append(pending)
+        return enumeratedDisplayIDs().compactMap { id in
+            row(id, name: screenNames[id])
         }
-        return rows
     }
 }
 
