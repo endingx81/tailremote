@@ -5,13 +5,15 @@ Verifies release-blocking invariants against a running TailRemote host
 using Headless Chrome over CDP (zero third-party Python dependencies):
 
   1. Page & Assets  - 0 JS console.error / pageerror and 0 HTTP >= 400 responses
-  2. Video WebRTC   - inbound-rtp video framesDecoded >= 15 and
-                      frameWidth >= min(1280, expected_pixel_width)
+  2. Video WebRTC   - inbound-rtp video framesDecoded >= 15,
+                      frameWidth >= min(1280, expected_pixel_width), and
+                      /api/status displays has >= 1 display with positive dimensions
   3. Audio 440Hz    - inbound-rtp audio delta packets >= 20, bytes >= 1000,
                       energy > 0.001 (or audioLevel > 0.01), and Web Audio
                       AnalyserNode FFT peak within 440 Hz +/- 35 Hz
-  4. Binary Input   - DataChannel opens and sends a 10-byte 0x01 mouse-move frame
-                      cleanly without DataChannel error or session drop
+  4. Binary Input   - DataChannel opens, sends a 10-byte 0x01 mouse-move frame
+                      cleanly without DataChannel error or session drop, and
+                      keeps the stage cursor visible (embedded or CSS != none)
   5. CLI 0-JSON     - `tailremote status` exits 0 with human-readable output
                       (local host or `--cli <path>`)
   6. Virtual /mode  - Phone-aspect virtual display `/mode` request succeeds
@@ -408,6 +410,8 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
 
         # ---- Check 2: Video WebRTC ----
         expected_pixel_width = 1280
+        display_count = 0
+        valid_display_count = 0
         try:
             display_info = cdp.evaluate(
                 """(async () => {
@@ -415,15 +419,27 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
                   if (!resp.ok) return null;
                   const data = await resp.json();
                   const displays = Array.isArray(data?.displays) ? data.displays : [];
+                  const validDisplays = displays.filter(d =>
+                    Number(d?.width) > 0 &&
+                    Number(d?.height) > 0 &&
+                    Number(d?.pixelWidth) > 0 &&
+                    Number(d?.pixelHeight) > 0
+                  );
                   const parts = location.pathname.split('/');
                   const routeId = parts[1] === 'display' ? decodeURIComponent(parts[2] || '') : null;
                   const active = (routeId && displays.find(d => d.id === routeId))
                     || displays.find(d => d.primary)
                     || displays[0];
-                  return active ? { pixelWidth: active.pixelWidth || active.width || 0 } : null;
+                  return {
+                    displayCount: displays.length,
+                    validDisplayCount: validDisplays.length,
+                    pixelWidth: active ? (active.pixelWidth || active.width || 0) : 0,
+                  };
                 })()""",
                 session_id,
             ) or {}
+            display_count = int(display_info.get("displayCount") or 0)
+            valid_display_count = int(display_info.get("validDisplayCount") or 0)
             pw = int(display_info.get("pixelWidth") or 0)
             if pw > 0:
                 expected_pixel_width = pw
@@ -436,10 +452,16 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
         frame_h = int(video_stats.get("frameHeight") or 0)
         conn_state = str(video_stats.get("state") or "unknown")
         codec = str(video_stats.get("codec") or "unknown")
-        c2_ok = conn_state == "connected" and frames_decoded >= 15 and frame_w >= min_width
+        c2_ok = (
+            conn_state == "connected"
+            and frames_decoded >= 15
+            and frame_w >= min_width
+            and valid_display_count >= 1
+        )
         c2_detail = (
             f"state={conn_state}, framesDecoded={frames_decoded}, "
-            f"resolution={frame_w}x{frame_h} (minWidth>={min_width}), codec={codec}"
+            f"resolution={frame_w}x{frame_h} (minWidth>={min_width}), codec={codec}, "
+            f"displays={valid_display_count}/{display_count}"
         )
         results.append(CheckResult("2. Video WebRTC", c2_ok, c2_detail))
 
@@ -474,32 +496,52 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
               }
               const errBefore = s.channelErrors.length;
               const closeBefore = s.channelCloses.length;
-              // 10-byte binary mouse-move frame (0x01): type(u8), mods(u8), x(u16LE), y(u16LE), seq(u32LE)
-              const buf = new ArrayBuffer(10);
-              const view = new DataView(buf);
-              view.setUint8(0, 0x01);
-              view.setUint8(1, 0x00);
-              view.setUint16(2, 32768, true);
-              view.setUint16(4, 32768, true);
-              view.setUint32(6, 1, true);
-              try {
+              const sendMove = (x, y, seq) => {
+                const buf = new ArrayBuffer(10);
+                const view = new DataView(buf);
+                view.setUint8(0, 0x01);
+                view.setUint8(1, 0x00);
+                view.setUint16(2, x, true);
+                view.setUint16(4, y, true);
+                view.setUint32(6, seq, true);
                 ch.send(buf);
+              };
+              const readCursor = () => {
+                const st = document.getElementById('stage');
+                const embedded = !!st?.classList.contains('cursor-embedded');
+                const css = st ? getComputedStyle(st).cursor : 'missing';
+                return { embedded, css, visible: !!st && (embedded || css !== 'none') };
+              };
+              try {
+                sendMove(32768, 32768, 1);
               } catch (e) {
                 return { ok: false, reason: 'send threw: ' + (e?.message || String(e)) };
               }
               await new Promise(r => setTimeout(r, 350));
+              let cur = readCursor();
+              if (!cur.visible) {
+                try {
+                  sendMove(6553, 6553, 2);
+                } catch (e) {
+                  return { ok: false, reason: 'send threw: ' + (e?.message || String(e)) };
+                }
+                await new Promise(r => setTimeout(r, 350));
+                cur = readCursor();
+              }
               const newErrors = s.channelErrors.slice(errBefore);
               const newCloses = s.channelCloses.slice(closeBefore);
               const connAfter = s.peer?.connectionState || 'missing';
               const readyAfter = ch.readyState;
               return {
-                ok: readyAfter === 'open' && connAfter === 'connected' && newErrors.length === 0 && newCloses.length === 0,
-                bytesSent: buf.byteLength,
+                ok: readyAfter === 'open' && connAfter === 'connected' && newErrors.length === 0 && newCloses.length === 0 && cur.visible,
+                bytesSent: 10,
                 opcode: '0x01',
                 channelState: readyAfter,
                 connState: connAfter,
                 errors: newErrors.length,
                 closes: newCloses.length,
+                cursorEmbedded: cur.embedded,
+                computedCursor: cur.css,
               };
             })()""",
             session_id,
@@ -509,10 +551,12 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
         if "reason" in input_res:
             c4_detail = str(input_res["reason"])
         else:
+            cursor_desc = "embedded" if input_res.get("cursorEmbedded") else str(input_res.get("computedCursor") or "missing")
             c4_detail = (
                 f"channel=input ({input_res.get('channelState')}), "
                 f"frame={input_res.get('bytesSent')}B ({input_res.get('opcode')}), "
-                f"errors={input_res.get('errors')}, conn={input_res.get('connState')}"
+                f"errors={input_res.get('errors')}, conn={input_res.get('connState')}, "
+                f"cursor={cursor_desc}"
             )
         results.append(CheckResult("4. Binary Input", c4_ok, c4_detail))
 
