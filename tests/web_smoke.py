@@ -24,6 +24,7 @@ from typing import Any
 
 if __package__:
     from .e2e.smoke.cdp import CDPClient
+    from .e2e.smoke.web_checks import run_display_panel_scroll_check, run_touch_cursor_pulse_check
     from .e2e.smoke.web_harness import (
         MOCK_STATUS,
         Diagnostics,
@@ -36,6 +37,7 @@ if __package__:
     )
 else:
     from e2e.smoke.cdp import CDPClient
+    from e2e.smoke.web_checks import run_display_panel_scroll_check, run_touch_cursor_pulse_check
     from e2e.smoke.web_harness import (
         MOCK_STATUS,
         Diagnostics,
@@ -752,6 +754,12 @@ def main() -> int:
 
             # 9) Real-browser iOS WebKit Auto H.265 selection with stale cache
             run_ios_auto_hevc_check(cdp, session_id, status_state, offer_requests, wait_until)
+
+            # 10) Opening Display & resolution and focus refresh preserve 1:1 scroll
+            run_display_panel_scroll_check(cdp, session_id, status_state, wait_until)
+
+            # 11) Touch trackpad tap pulse restores cursor scale to 1 and holds stay pressed
+            run_touch_cursor_pulse_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
 
             time.sleep(0.15)
 

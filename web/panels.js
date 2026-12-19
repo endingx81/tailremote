@@ -359,13 +359,17 @@ export function installPanels({
 
     const showModes = hostSnapshot.displayModes !== false;
     let modeHost = null;
+    const geometryChanged = (a, b) =>
+      !a || !b || a.width !== b.width || a.height !== b.height || a.pixelWidth !== b.pixelWidth || a.pixelHeight !== b.pixelHeight;
     const renderModeControls = (hostData) => {
       if (!modeHost || !showModes) return;
       disposeModes();
       modeHost.replaceChildren();
       const generation = getSelectionGeneration();
       const modeChanged = (updated, applied) => {
-        if (!isSelectionCurrent(generation) || getDisplay()?.id !== updated.id) return;
+        const prevDisplay = getDisplay();
+        if (!isSelectionCurrent(generation) || prevDisplay?.id !== updated.id) return;
+        const resized = geometryChanged(prevDisplay, updated);
         const currentHost = getHost();
         if (currentHost?.displays) {
           setHost({
@@ -375,7 +379,7 @@ export function installPanels({
         }
         setDisplay(updated);
         refreshBadges();
-        if (!touchViewer && getPrefs()) zoom.setViewMode(getPrefs().view);
+        if (!touchViewer && getPrefs() && (applied || resized)) zoom.setViewMode(getPrefs().view);
         if (listBox.isConnected) {
           const activeMeta = listBox.querySelector('.displayRow.active .rowMeta');
           if (activeMeta) {
@@ -419,7 +423,7 @@ export function installPanels({
           zoom.viewMode,
           (mode) => {
             const prefs = getPrefs();
-            if (!prefs) return;
+            if (!prefs || (prefs.view === mode && zoom.viewMode === mode)) return;
             prefs.view = mode;
             save();
             zoom.setViewMode(mode);
@@ -454,18 +458,16 @@ export function installPanels({
     const prevDisplay = getDisplay();
     if (!prevDisplay) return;
     const latestDisplay = (latestHost.displays || []).find((d) => d.id === prevDisplay.id);
+    const resized = Boolean(latestDisplay && geometryChanged(prevDisplay, latestDisplay));
     const displayChanged =
-      latestDisplay &&
-      (latestDisplay.width !== prevDisplay.width ||
-        latestDisplay.height !== prevDisplay.height ||
-        latestDisplay.pixelWidth !== prevDisplay.pixelWidth ||
-        latestDisplay.pixelHeight !== prevDisplay.pixelHeight ||
-        Boolean(latestDisplay.canRestore) !== Boolean(prevDisplay.canRestore) ||
-        Boolean(latestDisplay.isVirtual) !== Boolean(prevDisplay.isVirtual));
+      resized ||
+      (latestDisplay &&
+        (Boolean(latestDisplay.canRestore) !== Boolean(prevDisplay.canRestore) ||
+          Boolean(latestDisplay.isVirtual) !== Boolean(prevDisplay.isVirtual)));
     if (displayChanged) {
       setDisplay(latestDisplay);
       refreshBadges();
-      if (!touchViewer) zoom.setViewMode(getPrefs().view);
+      if (!touchViewer && resized && getPrefs()) zoom.setViewMode(getPrefs().view);
     }
     if (listSignature(latestHost) !== initialSignature) {
       renderDisplayList(latestHost);

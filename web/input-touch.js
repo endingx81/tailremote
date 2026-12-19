@@ -124,7 +124,6 @@ export function installTouchInput({
     }
     updateHudAvoidance(viewport.left + x, viewport.top + y);
     if (state.buttons !== 0) {
-      clearTimeout(clickPulseTimer);
       touchCursor.classList.add('pressed');
     } else if (!clickPulseTimer) {
       touchCursor.classList.remove('pressed');

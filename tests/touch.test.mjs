@@ -161,13 +161,15 @@ function createTouchHarness({
     };
   }
 
+  let touch;
   function pointer(action, button, mods) {
     if (action === 'down') state.buttons |= 1 << button;
     else if (action === 'up') state.buttons &= ~(1 << button);
     pointerEvents.push({ action, button, mods, pos: { ...state.pos } });
+    touch?.renderCursor();
   }
 
-  const touch = installTouchInput({
+  touch = installTouchInput({
     stage,
     zoom,
     touchViewer,
@@ -695,4 +697,64 @@ test('createDesktopView preserves physical pixel alignment across DPR, odd gutte
   stage.offsetHeight = stage.clientHeight = 0;
   resizeCb();
   assert.equal(view.frame, null);
+});
+
+test('trackpad tap pulse restores cursor after 95ms and preserves held-button pressed state', () => {
+  const clock = createFakeClock();
+  try {
+    const h = createTouchHarness({ initialMode: 'trackpad', initialPos: { x: 0.5, y: 0.5 } });
+    const tapAt = (x, y) => {
+      h.dispatchTouch('touchstart', [[x, y]]);
+      clock.advance(20);
+      h.dispatchTouch('touchend', []);
+    };
+
+    assert.equal(h.touchCursor.classList.contains('pressed'), false);
+    tapAt(200, 300);
+    assert.equal(h.touchCursor.classList.contains('pressed'), true);
+    clock.advance(100);
+    assert.equal(h.touchCursor.classList.contains('pressed'), false);
+
+    // Second separated tap pulses again and clears cleanly
+    tapAt(200, 300);
+    assert.equal(h.touchCursor.classList.contains('pressed'), true);
+    clock.advance(100);
+    assert.equal(h.touchCursor.classList.contains('pressed'), false);
+
+    // Two-finger right-click tap pulses and clears
+    h.dispatchTouch('touchstart', [[200, 300], [230, 300]]);
+    clock.advance(20);
+    h.dispatchTouch('touchend', []);
+    assert.equal(h.touchCursor.classList.contains('pressed'), true);
+    clock.advance(100);
+    assert.equal(h.touchCursor.classList.contains('pressed'), false);
+
+    // Rapid double-tap (< 95ms) extends pulse until 95ms after second tap
+    tapAt(200, 300);
+    clock.advance(40);
+    tapAt(200, 300);
+    clock.advance(60);
+    assert.equal(h.touchCursor.classList.contains('pressed'), true);
+    clock.advance(40);
+    assert.equal(h.touchCursor.classList.contains('pressed'), false);
+
+    // Hold started during an active tap pulse stays pressed past 95ms, clears on release
+    tapAt(200, 300);
+    assert.equal(h.touchCursor.classList.contains('pressed'), true);
+    clock.advance(30);
+    h.state.buttons = 1;
+    h.touch.renderCursor();
+    clock.advance(100);
+    assert.equal(h.touchCursor.classList.contains('pressed'), true);
+    h.state.buttons = 0;
+    h.touch.renderCursor();
+    assert.equal(h.touchCursor.classList.contains('pressed'), false);
+
+    const downs = h.pointerEvents.filter((e) => e.action === 'down');
+    const ups = h.pointerEvents.filter((e) => e.action === 'up');
+    assert.equal(downs.length, 6);
+    assert.equal(ups.length, 6);
+  } finally {
+    clock.restore();
+  }
 });
