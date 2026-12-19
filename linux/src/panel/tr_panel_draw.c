@@ -450,17 +450,22 @@ static void path_one_corner_rect(const tr_gfx_t *g, cairo_t *cr,
 void tr_panel_draw_qr_badge(const tr_gfx_t *g, cairo_t *cr, tr_rect_t badge,
                             const uint8_t qr_buf[MINIQR_BUF_LEN], bool qr_valid,
                             bool hovered, const tr_palette_t *pal) {
-    tr_rgba_t badge_bg = tr_panel_rgba_make(1.0, 1.0, 1.0, 1.0);
-    tr_rgba_t badge_border = hovered ? pal->accent
-                                     : (pal->is_light ? pal->border : tr_panel_rgba_make(1.0, 1.0, 1.0, 0.12));
-    tr_panel_fill_stroke_rounded_rect(g, cr, badge.x, badge.y, badge.w, badge.h, 8.0,
-                                      badge_bg, badge_border, hovered ? 1.5 : 1.0);
+    if (!pal->is_light) {
+        tr_rgba_t badge_bg = tr_panel_rgba_make(1.0, 1.0, 1.0, 1.0);
+        tr_rgba_t badge_border = hovered ? pal->accent : tr_panel_rgba_make(0.0, 0.0, 0.0, 0.0);
+        tr_panel_fill_stroke_rounded_rect(g, cr, badge.x, badge.y, badge.w, badge.h, 8.0,
+                                          badge_bg, badge_border, hovered ? 1.5 : 0.0);
+    } else if (hovered) {
+        tr_panel_fill_stroke_rounded_rect(g, cr, badge.x - 2.0, badge.y - 2.0,
+                                          badge.w + 4.0, badge.h + 4.0, 8.0,
+                                          tr_panel_rgba_make(0.0, 0.0, 0.0, 0.0), pal->accent, 1.5);
+    }
 
     if (!qr_valid) return;
     int n = miniqr_getSize(qr_buf);
     if (n < 21) return;
 
-    double inset = 5.0;
+    double inset = pal->is_light ? 0.0 : 4.0;
     double avail = badge.w - inset * 2.0;
     double m = avail / (double)n;
     double qx = badge.x + inset;
