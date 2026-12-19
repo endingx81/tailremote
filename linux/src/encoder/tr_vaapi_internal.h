@@ -120,6 +120,7 @@ typedef struct tr_vaapi_ctx {
     uint8_t      h264_profile_idc;
     uint8_t      level_idc;
     tr_vaapi_hevc_geom_t hevc_geom;
+    bool         hevc_amp_enabled;
     char         backend_tag[24];
 
     uint32_t     frame_num;
@@ -152,6 +153,7 @@ void tr_vaapi_dmabuf_cache_clear(tr_vaapi_ctx_t *enc);
 
 void tr_vaapi_hevc_select_geom(uint32_t block_sizes_attr, VAEntrypoint entrypoint,
                                const char *vendor, tr_vaapi_hevc_geom_t *out);
+bool tr_vaapi_hevc_select_amp(uint32_t features_attr);
 
 int tr_vaapi_build_h264_buffers(tr_vaapi_ctx_t *enc, bool is_idr,
                                 VABufferID *bufs, int *nbufs, int max_bufs);
