@@ -3,6 +3,14 @@
 All notable changes are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## CokacRemote 1.0.1 (2026-12-19)
+
+No change to how the app behaves. This release rebuilds the macOS app from the cleaned-up repository.
+
+- Removed upstream's release workflow, which this repository cannot run; releases are made with `scripts/make-dmg.sh`.
+- The Windows build workflow now runs only when started by hand, because Windows is not a supported platform.
+- Removed the last places that still showed upstream's version number.
+
 ## CokacRemote 1.0.0 (2026-12-19)
 
 The first release of CokacRemote, a fork of TailRemote v2.3.1. Version numbers start again at 1.0.0 and are unrelated to upstream's; release tags are named `cokacremote-v<version>`.

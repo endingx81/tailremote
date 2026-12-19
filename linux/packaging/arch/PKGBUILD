@@ -1,5 +1,5 @@
 pkgname=cokacremote
-pkgver=1.0.0
+pkgver=1.0.1
 pkgrel=1
 pkgdesc="Pure-C11 remote desktop host for Hyprland, Omarchy & Wayland over Tailscale"
 arch=('x86_64' 'aarch64')
