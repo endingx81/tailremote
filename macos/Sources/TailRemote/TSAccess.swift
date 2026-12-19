@@ -104,6 +104,7 @@ struct TSAccess: Sendable {
 
     struct Node: Sendable {
         let ID: String
+        let HostName: String?
         let DNSName: String
         let OS: String
         let Online: Bool
@@ -119,6 +120,7 @@ struct TSAccess: Sendable {
                   let os = dict["OS"] as? String,
                   let online = JSONObject.bool(dict, "Online") else { return nil }
             self.ID = id
+            self.HostName = dict["HostName"] as? String
             self.DNSName = dns
             self.OS = os
             self.Online = online
