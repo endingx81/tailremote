@@ -249,11 +249,11 @@ void tailrtc_fire_target_bitrate(tailrtc_t *rtc, uint32_t bitrate_bps)
     rtc->config.on_target_bitrate(rtc->config.user_data, bitrate_bps);
 }
 
-void tailrtc_fire_request_keyframe(tailrtc_t *rtc)
+int tailrtc_fire_request_keyframe(tailrtc_t *rtc)
 {
     if (!rtc->config.on_request_keyframe ||
         atomic_load_explicit(&rtc->stop_flag, memory_order_acquire)) {
-        return;
+        return -1;
     }
     uint64_t now = tailrtc_now_ms();
     uint64_t prev = atomic_load_explicit(&rtc->last_kf_req_ms, memory_order_relaxed);
@@ -263,9 +263,10 @@ void tailrtc_fire_request_keyframe(tailrtc_t *rtc)
                 &rtc->last_kf_req_ms, &prev, next,
                 memory_order_acq_rel, memory_order_relaxed)) {
             fire_cb_void(rtc, rtc->config.on_request_keyframe);
-            return;
+            return 1;
         }
     }
+    return 0;
 }
 
 static void notify_disconnected_once(tailrtc_t *rtc)

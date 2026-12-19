@@ -510,6 +510,8 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
         }
         rtc->has_protected_slot = 0;
         rtc->tx_mid_frame = 0;
+        atomic_store_explicit(&rtc->slab_kf_pending, 0, memory_order_release);
+        atomic_store_explicit(&rtc->slab_oversized_stepdown, 0, memory_order_release);
         return 0;
     }
 
@@ -545,39 +547,18 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
                 const uint64_t stale_ms = in_overuse ? 180ULL : 250ULL;
                 if (now_ms > slot->enqueue_ms && (now_ms - slot->enqueue_ms) > stale_ms) {
                     uint64_t dropped = 0;
-                    uint32_t drop_ts = (slot->len >= 12u) ? rtp_header_ts(slot->data) : 0u;
-                    int has_drop_ts = (slot->len >= 12u);
                     do {
                         tailrtc_slab_release_read(&rtc->tx_slab, idx);
                         rtc->has_protected_slot = 0;
                         dropped++;
-                        slot = tailrtc_slab_peek_slot(&rtc->tx_slab, &idx);
-                        if (!slot) {
-                            break;
-                        }
-                        int same_frame = (has_drop_ts && slot->len >= 12u &&
-                                          rtp_header_ts(slot->data) == drop_ts);
-                        int still_stale = (now_ms > slot->enqueue_ms &&
-                                           (now_ms - slot->enqueue_ms) > stale_ms);
-                        if (!same_frame && !still_stale) {
-                            break;
-                        }
-                        if (!same_frame) {
-                            has_drop_ts = (slot->len >= 12u);
-                            drop_ts = has_drop_ts ? rtp_header_ts(slot->data) : 0u;
-                        }
-                    } while (1);
+                    } while ((slot = tailrtc_slab_peek_slot(&rtc->tx_slab, &idx)) != NULL);
                     rtc->tx_mid_frame = 0;
                     if (rtc->pacer_tokens_bytes < 0.0) {
                         rtc->pacer_tokens_bytes = clean_lan ? max_burst_bytes : 0.0;
                     }
                     atomic_fetch_add_explicit(&rtc->tx_slab.drops, dropped, memory_order_relaxed);
-                    if (rtc->last_slab_flush_ms == 0 ||
-                        (now_ms >= rtc->last_slab_flush_ms &&
-                         now_ms - rtc->last_slab_flush_ms >= 500ULL)) {
-                        rtc->last_slab_flush_ms = now_ms;
-                        request_keyframe = 1;
-                    }
+                    rtc->last_slab_flush_ms = now_ms;
+                    atomic_store_explicit(&rtc->slab_kf_pending, 1, memory_order_release);
                     if (!slot) {
                         break;
                     }
@@ -732,8 +713,39 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
         tailrtc_mutex_unlock(&rtc->stats_lock);
     }
 
-    if (request_keyframe) {
-        tailrtc_fire_request_keyframe(rtc);
+    if (atomic_exchange_explicit(&rtc->slab_oversized_stepdown, 0, memory_order_acq_rel)) {
+        uint32_t cur_bps = rtc->bwe.target_bps;
+        uint32_t stepped = (uint32_t)((uint64_t)cur_bps * 3u / 4u);
+        if (stepped < rtc->bwe.min_bps) {
+            stepped = rtc->bwe.min_bps;
+        }
+        if (stepped < cur_bps) {
+            rtc->bwe.target_bps = stepped;
+            if (rtc->bwe.delay_target_bps > stepped) {
+                rtc->bwe.delay_target_bps = stepped;
+            }
+            if (rtc->bwe.loss_target_bps > stepped) {
+                rtc->bwe.loss_target_bps = stepped;
+            }
+            rtc->bwe.last_notified_bps = stepped;
+            rtc->bwe.last_notify_us = (int64_t)tailrtc_now_us();
+            tailrtc_mutex_lock(&rtc->stats_lock);
+            rtc->available_outgoing_bitrate_bps = stepped;
+            rtc->target_bitrate_bps = stepped;
+            tailrtc_mutex_unlock(&rtc->stats_lock);
+            tailrtc_fire_target_bitrate(rtc, stepped);
+        }
+    }
+
+    int slab_recovery = (!request_keyframe &&
+                         atomic_load_explicit(&rtc->slab_kf_pending, memory_order_acquire) &&
+                         tailrtc_slab_used(&rtc->tx_slab) <= (TAILRTC_SLAB_SLOTS / 2u));
+    if (request_keyframe || slab_recovery) {
+        (void)atomic_exchange_explicit(&rtc->slab_kf_pending, 0, memory_order_acq_rel);
+        int fired = tailrtc_fire_request_keyframe(rtc);
+        if (fired == 0) {
+            atomic_store_explicit(&rtc->slab_kf_pending, 1, memory_order_release);
+        }
     }
 
     return backpressure;

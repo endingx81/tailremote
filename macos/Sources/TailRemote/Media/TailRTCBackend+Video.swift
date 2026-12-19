@@ -598,8 +598,11 @@ extension TailRTCSession {
                     return tailrtc_send_video_frame_ex(activeRTC, &frame)
                 }
             }
-            if sendRc <= 0 {
+            if sendRc == 0 {
                 stateLock.withLock { $0.pendingKeyFrame = true }
+                return false
+            }
+            if sendRc < 0 {
                 return false
             }
             return true
