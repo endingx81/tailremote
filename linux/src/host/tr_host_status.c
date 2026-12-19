@@ -32,6 +32,23 @@ void tr_host_write_display_json(tr_jb_t *jb, const tr_display_t *d) {
     tr_jb_obj_end(jb);
 }
 
+static void write_update_json(tr_jb_t *jb, const tr_update_info_t *upd) {
+    tr_jb_obj_begin(jb);
+    tr_jb_kv_str(jb, "current", TAILREMOTE_VERSION);
+    if (upd && upd->available && upd->latest[0]) {
+        tr_jb_kv_str(jb, "available", upd->latest);
+        tr_jb_kv_str(jb, "latest", upd->latest);
+        tr_jb_kv_str(jb, "state", "available");
+        if (upd->notes[0]) tr_jb_kv_str(jb, "notes", upd->notes);
+        if (upd->release_url[0]) tr_jb_kv_str(jb, "releaseUrl", upd->release_url);
+        if (upd->pkg_url[0]) tr_jb_kv_str(jb, "pkgUrl", upd->pkg_url);
+        if (upd->sha256[0]) tr_jb_kv_str(jb, "sha256", upd->sha256);
+    } else {
+        tr_jb_kv_str(jb, "state", "idle");
+    }
+    tr_jb_obj_end(jb);
+}
+
 static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req, size_t *out_len) {
     tr_display_t displays[TR_MAX_DISPLAYS];
     int disp_count = tr_capture_list_displays(displays, TR_MAX_DISPLAYS);
@@ -113,19 +130,8 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
         tr_jb_kv_str(&jb, "lastSessionError", host->last_session_error);
     }
 
-    tr_jb_kv_obj_begin(&jb, "update");
-    tr_jb_kv_str(&jb, "current", TAILREMOTE_VERSION);
-    if (host->update.available && host->update.latest[0]) {
-        tr_jb_kv_str(&jb, "latest", host->update.latest);
-        tr_jb_kv_str(&jb, "state", "available");
-        if (host->update.notes[0]) tr_jb_kv_str(&jb, "notes", host->update.notes);
-        if (host->update.release_url[0]) tr_jb_kv_str(&jb, "releaseUrl", host->update.release_url);
-        if (host->update.pkg_url[0]) tr_jb_kv_str(&jb, "pkgUrl", host->update.pkg_url);
-        if (host->update.sha256[0]) tr_jb_kv_str(&jb, "sha256", host->update.sha256);
-    } else {
-        tr_jb_kv_str(&jb, "state", "idle");
-    }
-    tr_jb_obj_end(&jb);
+    tr_jb_key(&jb, "update");
+    write_update_json(&jb, &host->update);
 
     if (local && !host->cfg.direct_mode) {
         bool dn_enabled = (host->direct_http != NULL);
@@ -257,6 +263,66 @@ void tr_host_handle_status(tr_host_t *host, tailhttp_conn_t *conn,
     tr_host_reap_stale_sessions(host);
     size_t jlen = 0;
     char *json = build_status_json(host, req, is_direct_req, &jlen);
+    tailhttp_send_json(conn, 200, json, jlen, NULL);
+    free(json);
+}
+
+#define TR_UPDATE_LAUNCH_COOLDOWN_MS 15000ULL
+
+void tr_host_handle_update_install(tr_host_t *host, tailhttp_conn_t *conn) {
+    tr_update_info_t upd;
+    bool already_launched = false;
+
+    pthread_mutex_lock(&host->mu);
+    uint64_t now = tr_host_now_ms();
+    upd = host->update;
+    if (upd.available && upd.latest[0]) {
+        if (host->update_launching ||
+            (host->update_launch_ms > 0 &&
+             (now < host->update_launch_ms ||
+              now - host->update_launch_ms < TR_UPDATE_LAUNCH_COOLDOWN_MS))) {
+            already_launched = true;
+        } else {
+            host->update_launching = true;
+        }
+    }
+    pthread_mutex_unlock(&host->mu);
+
+    if (!upd.available || !upd.latest[0]) {
+        tailhttp_send_error(conn, 409, "No update available.", NULL, false);
+        return;
+    }
+
+    if (!already_launched) {
+        bool ok = tr_update_launch_terminal(upd.latest,
+                                            upd.pkg_url[0] ? upd.pkg_url : NULL,
+                                            upd.sha256[0] ? upd.sha256 : NULL);
+        pthread_mutex_lock(&host->mu);
+        host->update_launching = false;
+        if (ok) {
+            host->update_launch_ms = tr_host_now_ms();
+        }
+        pthread_mutex_unlock(&host->mu);
+        if (!ok) {
+            tailhttp_send_error(conn, 500, "Could not open a terminal on the host.", NULL, false);
+            return;
+        }
+    }
+
+    tr_jb_t jb;
+    tr_jb_init(&jb, 512);
+    tr_jb_obj_begin(&jb);
+    tr_jb_kv_bool(&jb, "ok", true);
+    tr_jb_kv_bool(&jb, "launched", !already_launched);
+    tr_jb_key(&jb, "update");
+    write_update_json(&jb, &upd);
+    tr_jb_obj_end(&jb);
+    size_t jlen = 0;
+    char *json = tr_jb_take(&jb, &jlen);
+    if (!json) {
+        tailhttp_send_error(conn, 500, "Out of memory", NULL, false);
+        return;
+    }
     tailhttp_send_json(conn, 200, json, jlen, NULL);
     free(json);
 }

@@ -109,6 +109,8 @@ struct tr_host {
     tr_omarchy_theme_t omarchy;
     tr_sleep_inhibit_t sleep_inhibit;
     tr_update_info_t update;
+    bool update_launching;
+    uint64_t update_launch_ms;
     char notified_update_version[64];
 
     pthread_mutex_t mu;
@@ -158,6 +160,7 @@ int tr_host_start_http(tr_host_t *host);
 void tr_host_write_display_json(tr_jb_t *jb, const tr_display_t *d);
 void tr_host_handle_status(tr_host_t *host, tailhttp_conn_t *conn,
                            const tailhttp_req_t *req, bool is_direct_req);
+void tr_host_handle_update_install(tr_host_t *host, tailhttp_conn_t *conn);
 void tr_host_handle_index_html(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req,
                                bool is_direct_req, bool inline_status, const char *extra_headers);
 void tr_host_handle_device(tr_host_t *host, tailhttp_conn_t *conn,

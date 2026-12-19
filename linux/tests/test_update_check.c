@@ -1,14 +1,19 @@
 #include "host/tr_update.h"
 #include "panel/tr_panel_view.h"
+#include "tr_json.h"
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -27,6 +32,11 @@ static int64_t now_ms(void) {
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
     return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);
+}
+
+static void nap_ms(int ms) {
+    struct timespec nap = { ms / 1000, (long)(ms % 1000) * 1000000L };
+    nanosleep(&nap, NULL);
 }
 
 static void test_semver_comparisons(void) {
@@ -394,8 +404,7 @@ static void test_terminal_launch_fallthrough(void) {
             launched = true;
             break;
         }
-        struct timespec nap = { 0, 10 * 1000 * 1000 };
-        nanosleep(&nap, NULL);
+        nap_ms(10);
     }
     CHECK(launched);
 
@@ -458,7 +467,318 @@ static void test_panel_footer_update_layout(void) {
     CHECK(tr_panel_hit_test(&l_upd, &upd_st, 0.0, 4.0, 4.0).kind == TR_HIT_UPDATE_SHEET_BACKDROP);
 }
 
-int main(void) {
+typedef struct {
+    int srv_fd;
+    atomic_bool allow_manifest;
+    atomic_bool stop;
+} manifest_srv_ctx_t;
+
+static void *manifest_server_thread(void *arg) {
+    manifest_srv_ctx_t *ctx = (manifest_srv_ctx_t *)arg;
+    static const char kBody[] =
+        "{\"version\":\"9.9.9\",\"notes\":\"Web update test\",\"platforms\":{"
+        "\"linux-arch-x86_64\":{\"version\":\"9.9.9\",\"urls\":[\"https://dl.tailremote.com/releases/v9.9.9/tailremote-9.9.9-1-x86_64.pkg.tar.zst\"],\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"},"
+        "\"linux-deb-amd64\":{\"version\":\"9.9.9\",\"urls\":[\"https://dl.tailremote.com/releases/v9.9.9/tailremote_9.9.9_amd64.deb\"],\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"},"
+        "\"linux-deb-arm64\":{\"version\":\"9.9.9\",\"urls\":[\"https://dl.tailremote.com/releases/v9.9.9/tailremote_9.9.9_arm64.deb\"],\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}}";
+    while (!atomic_load(&ctx->stop)) {
+        struct pollfd pfd = { .fd = ctx->srv_fd, .events = POLLIN, .revents = 0 };
+        if (poll(&pfd, 1, 50) <= 0) continue;
+        int cfd = accept(ctx->srv_fd, NULL, NULL);
+        if (cfd < 0) continue;
+        char req_buf[1024];
+        (void)recv(cfd, req_buf, sizeof(req_buf), 0);
+        while (!atomic_load(&ctx->allow_manifest) && !atomic_load(&ctx->stop)) nap_ms(20);
+        if (!atomic_load(&ctx->stop)) {
+            char resp[2048];
+            int rn = snprintf(resp, sizeof(resp),
+                              "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                              "Content-Length: %zu\r\nConnection: close\r\n\r\n%s",
+                              sizeof(kBody) - 1, kBody);
+            if (rn > 0) (void)send(cfd, resp, (size_t)rn, 0);
+        }
+        close(cfd);
+    }
+    return NULL;
+}
+
+static uint16_t bind_ephemeral_port(int *out_fd) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(fd >= 0);
+    struct sockaddr_in addr = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    CHECK(bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    CHECK(listen(fd, 8) == 0);
+    socklen_t alen = sizeof(addr);
+    CHECK(getsockname(fd, (struct sockaddr *)&addr, &alen) == 0);
+    uint16_t port = ntohs(addr.sin_port);
+    if (out_fd) *out_fd = fd;
+    else close(fd);
+    return port;
+}
+
+static int http_req(uint16_t port, const char *method, const char *path,
+                    const char *origin, const char *cookie, const char *body,
+                    char *resp_buf, size_t resp_cap, const char **json_out) {
+    if (json_out) *json_out = NULL;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct timeval tv = { .tv_sec = 2, .tv_usec = 0 };
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    struct sockaddr_in addr = {
+        .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK), .sin_port = htons(port)
+    };
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) { close(fd); return -1; }
+    char req[1024];
+    int n = snprintf(req, sizeof(req),
+                     "%s %s HTTP/1.1\r\nHost: 127.0.0.1:%u\r\n%s%s%s%s%s%s%s%zu\r\n"
+                     "Connection: close\r\n\r\n%s",
+                     method, path, (unsigned)port,
+                     origin ? "Origin: " : "", origin ? origin : "", origin ? "\r\n" : "",
+                     cookie ? "Cookie: tr_auth=" : "", cookie ? cookie : "", cookie ? "\r\n" : "",
+                     body ? "Content-Type: application/json\r\nContent-Length: " : "Content-Length: ",
+                     body ? strlen(body) : (size_t)0, body ? body : "");
+    CHECK(n > 0 && (size_t)n < sizeof(req));
+    CHECK(send(fd, req, (size_t)n, 0) == (ssize_t)n);
+    size_t total = 0;
+    while (total + 1 < resp_cap) {
+        ssize_t r = recv(fd, resp_buf + total, resp_cap - 1 - total, 0);
+        if (r <= 0) break;
+        total += (size_t)r;
+    }
+    close(fd);
+    resp_buf[total] = '\0';
+    int status = -1;
+    (void)sscanf(resp_buf, "HTTP/%*d.%*d %d", &status);
+    char *sep = strstr(resp_buf, "\r\n\r\n");
+    if (sep && json_out) *json_out = sep + 4;
+    return status;
+}
+
+static struct {
+    pid_t host_pid;
+    manifest_srv_ctx_t mctx;
+    pthread_t mth;
+    bool mth_started;
+    char tmpdir[256];
+} g_http_cleanup = { .host_pid = 0, .mctx = { .srv_fd = -1 } };
+
+static void cleanup_http_contract(void) {
+    if (g_http_cleanup.host_pid > 0) {
+        kill(g_http_cleanup.host_pid, SIGTERM);
+        (void)waitpid(g_http_cleanup.host_pid, NULL, 0);
+        g_http_cleanup.host_pid = 0;
+    }
+    if (g_http_cleanup.mth_started) {
+        atomic_store(&g_http_cleanup.mctx.stop, true);
+        (void)pthread_join(g_http_cleanup.mth, NULL);
+        g_http_cleanup.mth_started = false;
+    }
+    if (g_http_cleanup.mctx.srv_fd >= 0) {
+        close(g_http_cleanup.mctx.srv_fd);
+        g_http_cleanup.mctx.srv_fd = -1;
+    }
+    if (g_http_cleanup.tmpdir[0]) {
+        static const char *const kFiles[] = {
+            "launched", "fail_term", "settings.json",
+            "bin/omarchy-launch-floating-terminal-with-presentation", "bin/curl",
+            "web/index.html"
+        };
+        char p[384];
+        for (size_t i = 0; i < sizeof(kFiles) / sizeof(kFiles[0]); ++i) {
+            snprintf(p, sizeof(p), "%s/%s", g_http_cleanup.tmpdir, kFiles[i]);
+            (void)unlink(p);
+        }
+        snprintf(p, sizeof(p), "%s/bin", g_http_cleanup.tmpdir);
+        (void)rmdir(p);
+        snprintf(p, sizeof(p), "%s/web", g_http_cleanup.tmpdir);
+        (void)rmdir(p);
+        (void)rmdir(g_http_cleanup.tmpdir);
+        g_http_cleanup.tmpdir[0] = '\0';
+    }
+}
+
+static void test_http_update_contract(const char *host_bin) {
+    char tmpdir[] = "/tmp/tr-update-http-XXXXXX";
+    CHECK(mkdtemp(tmpdir) != NULL);
+    snprintf(g_http_cleanup.tmpdir, sizeof(g_http_cleanup.tmpdir), "%s", tmpdir);
+    atexit(cleanup_http_contract);
+
+    char bin_dir[256], web_dir[256], idx_path[300], settings_path[300];
+    char curl_link[300], term_path[320], fail_path[300], marker_path[300];
+    snprintf(bin_dir, sizeof(bin_dir), "%s/bin", tmpdir);
+    snprintf(web_dir, sizeof(web_dir), "%s/web", tmpdir);
+    snprintf(idx_path, sizeof(idx_path), "%s/index.html", web_dir);
+    snprintf(settings_path, sizeof(settings_path), "%s/settings.json", tmpdir);
+    snprintf(curl_link, sizeof(curl_link), "%s/curl", bin_dir);
+    snprintf(term_path, sizeof(term_path), "%s/omarchy-launch-floating-terminal-with-presentation", bin_dir);
+    snprintf(fail_path, sizeof(fail_path), "%s/fail_term", tmpdir);
+    snprintf(marker_path, sizeof(marker_path), "%s/launched", tmpdir);
+
+    CHECK(mkdir(bin_dir, 0755) == 0);
+    CHECK(mkdir(web_dir, 0755) == 0);
+    write_exec_script(idx_path, "<!doctype html><script></script>");
+    const char *curl_real = access("/usr/bin/curl", X_OK) == 0 ? "/usr/bin/curl" : "/bin/curl";
+    CHECK(symlink(curl_real, curl_link) == 0);
+
+    char term_script[768];
+    snprintf(term_script, sizeof(term_script),
+             "#!/bin/sh\nif [ -f '%s' ]; then exit 1; fi\necho x >> '%s'\nexit 0\n",
+             fail_path, marker_path);
+    write_exec_script(term_path, term_script);
+    write_exec_script(fail_path, "1");
+
+    uint16_t manifest_port = bind_ephemeral_port(&g_http_cleanup.mctx.srv_fd);
+    uint16_t host_port = bind_ephemeral_port(NULL);
+
+    atomic_store(&g_http_cleanup.mctx.allow_manifest, false);
+    atomic_store(&g_http_cleanup.mctx.stop, false);
+    CHECK(pthread_create(&g_http_cleanup.mth, NULL, manifest_server_thread, &g_http_cleanup.mctx) == 0);
+    g_http_cleanup.mth_started = true;
+
+    char port_str[16], upd_url[128], origin[64];
+    snprintf(port_str, sizeof(port_str), "%u", (unsigned)host_port);
+    snprintf(upd_url, sizeof(upd_url), "http://127.0.0.1:%u/latest.json", (unsigned)manifest_port);
+    snprintf(origin, sizeof(origin), "http://127.0.0.1:%u", (unsigned)host_port);
+
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_RDWR);
+        if (devnull >= 0) {
+            dup2(devnull, STDOUT_FILENO);
+            dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        setenv("TAILREMOTE_UPDATE_URL", upd_url, 1);
+        setenv("TAILREMOTE_SETTINGS_PATH", settings_path, 1);
+        setenv("PATH", bin_dir, 1);
+        setenv("XDG_RUNTIME_DIR", tmpdir, 1);
+        unsetenv("WAYLAND_DISPLAY");
+        unsetenv("HYPRLAND_INSTANCE_SIGNATURE");
+        char *const argv[] = {
+            (char *)host_bin, "up", "--direct",
+            "--port", port_str, "--token", "TEST12",
+            "--no-serve", "--web-dir", web_dir, NULL
+        };
+        execv(host_bin, argv);
+        _exit(127);
+    }
+    g_http_cleanup.host_pid = pid;
+
+    char resp[8192];
+    const char *body = NULL;
+    int st = -1;
+    for (int i = 0; i < 100; ++i) {
+        st = http_req(host_port, "GET", "/api/status", NULL, NULL, NULL, resp, sizeof(resp), &body);
+        if (st == 401) break;
+        nap_ms(50);
+    }
+    CHECK(st == 401);
+
+    /* Auth and Origin guards on POST /api/update/install */
+    CHECK(http_req(host_port, "POST", "/api/update/install", "http://evil.example", NULL, NULL,
+                   resp, sizeof(resp), &body) == 403);
+    CHECK(http_req(host_port, "POST", "/api/update/install", origin, NULL, NULL,
+                   resp, sizeof(resp), &body) == 401);
+    CHECK(http_req(host_port, "POST", "/api/auth", origin, NULL, "{\"token\":\"TEST12\"}",
+                   resp, sizeof(resp), &body) == 200);
+
+    /* Idle /api/status omits "available" and /api/update/install returns 409 */
+    CHECK(http_req(host_port, "GET", "/api/status", NULL, "TEST12", NULL,
+                   resp, sizeof(resp), &body) == 200);
+    tr_jv_t *root = tr_json_parse(body, strlen(body));
+    CHECK(root != NULL);
+    const tr_jv_t *upd = tr_jv_get(root, "update");
+    CHECK(upd != NULL);
+    CHECK(strcmp(tr_jv_str(tr_jv_get(upd, "state"), ""), "idle") == 0);
+    CHECK(tr_jv_get(upd, "available") == NULL);
+    tr_json_free(root);
+
+    CHECK(http_req(host_port, "POST", "/api/update/install", origin, "TEST12", NULL,
+                   resp, sizeof(resp), &body) == 409);
+
+    /* Release manifest and wait for update availability */
+    atomic_store(&g_http_cleanup.mctx.allow_manifest, true);
+    bool got_avail = false;
+    for (int i = 0; i < 80; ++i) {
+        st = http_req(host_port, "GET", "/api/status", NULL, "TEST12", NULL,
+                      resp, sizeof(resp), &body);
+        if (st == 200 && body) {
+            root = tr_json_parse(body, strlen(body));
+            upd = tr_jv_get(root, "update");
+            if (upd && strcmp(tr_jv_str(tr_jv_get(upd, "state"), ""), "available") == 0) {
+                CHECK(strcmp(tr_jv_str(tr_jv_get(upd, "available"), ""), "9.9.9") == 0);
+                CHECK(strcmp(tr_jv_str(tr_jv_get(upd, "latest"), ""), "9.9.9") == 0);
+                CHECK(strcmp(tr_jv_str(tr_jv_get(upd, "notes"), ""), "Web update test") == 0);
+                got_avail = true;
+                tr_json_free(root);
+                break;
+            }
+            tr_json_free(root);
+        }
+        nap_ms(50);
+    }
+    CHECK(got_avail);
+
+    /* Wrong Origin is rejected even when authenticated */
+    CHECK(http_req(host_port, "POST", "/api/update/install", "http://evil.example", "TEST12", NULL,
+                   resp, sizeof(resp), &body) == 403);
+
+    /* Terminal launch failure returns 500 with plain-English error */
+    CHECK(http_req(host_port, "POST", "/api/update/install", origin, "TEST12", NULL,
+                   resp, sizeof(resp), &body) == 500);
+    root = tr_json_parse(body, strlen(body));
+    CHECK(root != NULL);
+    CHECK(tr_jv_str(tr_jv_get(root, "error"), "")[0] != '\0');
+    tr_json_free(root);
+
+    /* Terminal launch success returns 200 with non-blocking state "available" */
+    CHECK(unlink(fail_path) == 0);
+    CHECK(http_req(host_port, "POST", "/api/update/install", origin, "TEST12", NULL,
+                   resp, sizeof(resp), &body) == 200);
+    root = tr_json_parse(body, strlen(body));
+    CHECK(root != NULL);
+    CHECK(tr_jv_bool(tr_jv_get(root, "ok"), false) == true);
+    CHECK(tr_jv_bool(tr_jv_get(root, "launched"), false) == true);
+    upd = tr_jv_get(root, "update");
+    CHECK(upd != NULL);
+    CHECK(strcmp(tr_jv_str(tr_jv_get(upd, "available"), ""), "9.9.9") == 0);
+    CHECK(strcmp(tr_jv_str(tr_jv_get(upd, "latest"), ""), "9.9.9") == 0);
+    CHECK(strcmp(tr_jv_str(tr_jv_get(upd, "state"), ""), "available") == 0);
+    tr_json_free(root);
+
+    struct stat mst;
+    bool launched = false;
+    for (int i = 0; i < 100; ++i) {
+        if (stat(marker_path, &mst) == 0 && mst.st_size >= 2) {
+            launched = true;
+            break;
+        }
+        nap_ms(10);
+    }
+    CHECK(launched);
+    off_t first_size = mst.st_size;
+
+    /* Repeated POST within cooldown returns 200 with launched:false and does not re-spawn */
+    CHECK(http_req(host_port, "POST", "/api/update/install", origin, "TEST12", NULL,
+                   resp, sizeof(resp), &body) == 200);
+    root = tr_json_parse(body, strlen(body));
+    CHECK(root != NULL);
+    CHECK(tr_jv_bool(tr_jv_get(root, "ok"), false) == true);
+    CHECK(tr_jv_bool(tr_jv_get(root, "launched"), true) == false);
+    tr_json_free(root);
+    CHECK(stat(marker_path, &mst) == 0 && mst.st_size == first_size);
+
+    kill(pid, SIGTERM);
+    int wstatus = 0;
+    CHECK(waitpid(pid, &wstatus, 0) == pid);
+    g_http_cleanup.host_pid = 0;
+    CHECK(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+
+    cleanup_http_contract();
+}
+
+int main(int argc, char **argv) {
     test_semver_comparisons();
     test_manifest_parsing();
     test_command_formatting();
@@ -466,6 +786,9 @@ int main(void) {
     test_terminal_launch_fallthrough();
     test_fetch_cancellation();
     test_panel_footer_update_layout();
+    if (argc > 1 && argv[1][0]) {
+        test_http_update_contract(argv[1]);
+    }
     printf("[test_update_check] PASS (%d checks)\n", g_checks);
     return 0;
 }

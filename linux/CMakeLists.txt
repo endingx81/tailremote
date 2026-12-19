@@ -569,7 +569,7 @@ if(BUILD_TESTING)
     $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
   )
   target_link_libraries(test_update_check PRIVATE pthread m)
-  add_test(NAME test_update_check COMMAND test_update_check)
+  add_test(NAME test_update_check COMMAND test_update_check $<TARGET_FILE:tailremote>)
 
   add_executable(test_panel_browser
     tests/test_panel_browser.c
