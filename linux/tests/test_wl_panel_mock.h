@@ -81,6 +81,17 @@ typedef struct {
     int32_t last_buffer_scale;
     int32_t last_vp_dest_w;
     int32_t last_vp_dest_h;
+    int32_t last_geom_x;
+    int32_t last_geom_y;
+    int32_t last_geom_w;
+    int32_t last_geom_h;
+    int32_t last_region_x;
+    int32_t last_region_y;
+    int32_t last_region_w;
+    int32_t last_region_h;
+    int set_input_region_calls;
+    bool input_region_is_null;
+    int region_destroy_calls;
 } mock_panel_server_t;
 
 static void on_client_destroyed(struct wl_listener *listener, void *data) {
@@ -115,7 +126,14 @@ static void surf_attach(struct wl_client *c, struct wl_resource *r, struct wl_re
 static void surf_damage(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) { (void)c; (void)r; (void)x; (void)y; (void)w; (void)h; }
 static void surf_frame(struct wl_client *c, struct wl_resource *r, uint32_t cb) { (void)c; (void)r; (void)cb; }
 static void surf_set_opaque_region(struct wl_client *c, struct wl_resource *r, struct wl_resource *reg) { (void)c; (void)r; (void)reg; }
-static void surf_set_input_region(struct wl_client *c, struct wl_resource *r, struct wl_resource *reg) { (void)c; (void)r; (void)reg; }
+static void surf_set_input_region(struct wl_client *c, struct wl_resource *r, struct wl_resource *reg) {
+    (void)c;
+    mock_panel_server_t *srv = (mock_panel_server_t *)wl_resource_get_user_data(r);
+    pthread_mutex_lock(&srv->mu);
+    srv->set_input_region_calls++;
+    srv->input_region_is_null = (reg == NULL);
+    pthread_mutex_unlock(&srv->mu);
+}
 static void surf_commit(struct wl_client *c, struct wl_resource *r) {
     (void)c;
     mock_panel_server_t *srv = (mock_panel_server_t *)wl_resource_get_user_data(r);
@@ -163,10 +181,43 @@ static void comp_create_surface(struct wl_client *client, struct wl_resource *re
     wl_resource_set_implementation(res, &k_surface_impl, srv, NULL);
 }
 
+static void region_destroy(struct wl_client *c, struct wl_resource *r) {
+    (void)c;
+    mock_panel_server_t *srv = (mock_panel_server_t *)wl_resource_get_user_data(r);
+    pthread_mutex_lock(&srv->mu);
+    srv->region_destroy_calls++;
+    pthread_mutex_unlock(&srv->mu);
+    wl_resource_destroy(r);
+}
+static void region_add(struct wl_client *c, struct wl_resource *r,
+                       int32_t x, int32_t y, int32_t w, int32_t h) {
+    (void)c;
+    mock_panel_server_t *srv = (mock_panel_server_t *)wl_resource_get_user_data(r);
+    pthread_mutex_lock(&srv->mu);
+    srv->last_region_x = x;
+    srv->last_region_y = y;
+    srv->last_region_w = w;
+    srv->last_region_h = h;
+    pthread_mutex_unlock(&srv->mu);
+}
+static void region_subtract(struct wl_client *c, struct wl_resource *r,
+                            int32_t x, int32_t y, int32_t w, int32_t h) {
+    (void)c; (void)r; (void)x; (void)y; (void)w; (void)h;
+}
+static const struct wl_region_interface k_region_impl = {
+    .destroy = region_destroy,
+    .add = region_add,
+    .subtract = region_subtract,
+};
+
 static void comp_create_region(struct wl_client *client, struct wl_resource *resource, uint32_t id) {
-    (void)resource;
+    mock_panel_server_t *srv = (mock_panel_server_t *)wl_resource_get_user_data(resource);
     struct wl_resource *res = wl_resource_create(client, &wl_region_interface, 1, id);
-    if (!res) wl_client_post_no_memory(client);
+    if (!res) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+    wl_resource_set_implementation(res, &k_region_impl, srv, NULL);
 }
 
 static const struct wl_compositor_interface k_compositor_impl = {
@@ -272,7 +323,14 @@ static void xdg_surf_get_popup(struct wl_client *c, struct wl_resource *r,
 }
 static void xdg_surf_set_window_geometry(struct wl_client *c, struct wl_resource *r,
                                          int32_t x, int32_t y, int32_t w, int32_t h) {
-    (void)c; (void)r; (void)x; (void)y; (void)w; (void)h;
+    (void)c;
+    mock_panel_server_t *srv = (mock_panel_server_t *)wl_resource_get_user_data(r);
+    pthread_mutex_lock(&srv->mu);
+    srv->last_geom_x = x;
+    srv->last_geom_y = y;
+    srv->last_geom_w = w;
+    srv->last_geom_h = h;
+    pthread_mutex_unlock(&srv->mu);
 }
 static void xdg_surf_ack_configure(struct wl_client *c, struct wl_resource *r, uint32_t serial) {
     (void)c; (void)serial;

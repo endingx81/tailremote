@@ -39,7 +39,8 @@
 #define TR_KEY_KPENTER   96
 
 static bool hit_is_interactive(tr_hit_t h) {
-    return h.kind != TR_HIT_NONE && h.kind != TR_HIT_HEADER_DRAG;
+    return h.kind != TR_HIT_NONE && h.kind != TR_HIT_HEADER_DRAG &&
+           h.kind != TR_HIT_UPDATE_SHEET_CARD && h.kind != TR_HIT_UPDATE_SHEET_BACKDROP;
 }
 
 static bool hit_equal(tr_hit_t a, tr_hit_t b) {
@@ -214,8 +215,9 @@ void tr_panel_apply_surface_scale(tr_wl_panel_t *p, bool use_viewport) {
     if (!p || !p->surface) return;
 #ifdef TAILREMOTE_HAS_FRACTIONAL_SCALE
     if (use_viewport && p->viewport) {
+        int pad = p->state.shadow_pad;
         wl_surface_set_buffer_scale(p->surface, 1);
-        wp_viewport_set_destination(p->viewport, p->width, p->height);
+        wp_viewport_set_destination(p->viewport, p->width + 2 * pad, p->height + 2 * pad);
         return;
     }
 #else
@@ -300,6 +302,7 @@ static void on_xdg_toplevel_configure(void *data, struct xdg_toplevel *toplevel,
                                       int32_t width, int32_t height, struct wl_array *states) {
     (void)toplevel;
     tr_wl_panel_t *p = (tr_wl_panel_t *)data;
+    bool was_cs = p->compositor_sized;
     if (width > 0 || height > 0) {
         int nw = p->width;
         int nh = p->height;
@@ -311,7 +314,7 @@ static void on_xdg_toplevel_configure(void *data, struct xdg_toplevel *toplevel,
         }
         p->compositor_sized = toplevel_states_constrained(states) ||
                               (width > TR_PANEL_MAX_W || height > TR_PANEL_MAX_H);
-        if (nw != p->width || nh != p->height) {
+        if (nw != p->width || nh != p->height || p->compositor_sized != was_cs) {
             p->width = nw;
             p->height = nh;
             tr_panel_relayout(p);
@@ -319,7 +322,7 @@ static void on_xdg_toplevel_configure(void *data, struct xdg_toplevel *toplevel,
     } else {
         p->compositor_sized = false;
         if (p->pref_w > 0 && p->pref_h > 0 &&
-            (p->width != p->pref_w || p->height != p->pref_h)) {
+            (p->width != p->pref_w || p->height != p->pref_h || was_cs)) {
             p->width = p->pref_w;
             p->height = p->pref_h;
             tr_panel_relayout(p);
@@ -351,21 +354,15 @@ const struct zxdg_toplevel_decoration_v1_listener tr_panel_decoration_listener =
     .configure = on_toplevel_decoration_configure,
 };
 
-static void on_output_geometry(void *data, struct wl_output *output, int32_t x, int32_t y,
-                               int32_t pw, int32_t ph, int32_t subpixel,
-                               const char *make, const char *model, int32_t transform) {
-    (void)data; (void)output; (void)x; (void)y; (void)pw; (void)ph;
-    (void)subpixel; (void)make; (void)model; (void)transform;
+static void on_output_geometry(void *d, struct wl_output *o, int32_t x, int32_t y,
+                               int32_t pw, int32_t ph, int32_t sub,
+                               const char *mk, const char *md, int32_t tr) {
+    (void)d; (void)o; (void)x; (void)y; (void)pw; (void)ph; (void)sub; (void)mk; (void)md; (void)tr;
 }
-
-static void on_output_mode(void *data, struct wl_output *output, uint32_t flags,
-                           int32_t w, int32_t h, int32_t refresh) {
-    (void)data; (void)output; (void)flags; (void)w; (void)h; (void)refresh;
+static void on_output_mode(void *d, struct wl_output *o, uint32_t f, int32_t w, int32_t h, int32_t r) {
+    (void)d; (void)o; (void)f; (void)w; (void)h; (void)r;
 }
-
-static void on_output_done(void *data, struct wl_output *output) {
-    (void)data; (void)output;
-}
+static void on_output_done(void *d, struct wl_output *o) { (void)d; (void)o; }
 
 static void on_output_scale(void *data, struct wl_output *output, int32_t factor) {
     tr_wl_panel_t *p = (tr_wl_panel_t *)data;
@@ -419,8 +416,8 @@ static void on_pointer_enter(void *data, struct wl_pointer *pointer, uint32_t se
     tr_wl_panel_t *p = (tr_wl_panel_t *)data;
     p->pointer_enter_serial = serial;
     p->ptr_inside = true;
-    p->ptr_x = wl_fixed_to_double(sx);
-    p->ptr_y = wl_fixed_to_double(sy);
+    p->ptr_x = wl_fixed_to_double(sx) - (double)p->state.shadow_pad;
+    p->ptr_y = wl_fixed_to_double(sy) - (double)p->state.shadow_pad;
     p->hovered = tr_panel_hit_test(&p->layout, &p->state, p->scroll_y, p->ptr_x, p->ptr_y);
     p->cursor_is_pointer = !hit_is_interactive(p->hovered); /* force update */
     update_cursor_shape(p, hit_is_interactive(p->hovered));
@@ -441,8 +438,8 @@ static void on_pointer_motion(void *data, struct wl_pointer *pointer, uint32_t t
                               wl_fixed_t sx, wl_fixed_t sy) {
     (void)pointer; (void)time;
     tr_wl_panel_t *p = (tr_wl_panel_t *)data;
-    p->ptr_x = wl_fixed_to_double(sx);
-    p->ptr_y = wl_fixed_to_double(sy);
+    p->ptr_x = wl_fixed_to_double(sx) - (double)p->state.shadow_pad;
+    p->ptr_y = wl_fixed_to_double(sy) - (double)p->state.shadow_pad;
     tr_hit_t nh = tr_panel_hit_test(&p->layout, &p->state, p->scroll_y, p->ptr_x, p->ptr_y);
     if (!hit_equal(nh, p->hovered)) {
         p->hovered = nh;
@@ -493,21 +490,10 @@ static void on_pointer_axis(void *data, struct wl_pointer *pointer, uint32_t tim
     }
 }
 
-static void on_pointer_frame(void *data, struct wl_pointer *pointer) {
-    (void)data; (void)pointer;
-}
-
-static void on_pointer_axis_source(void *data, struct wl_pointer *pointer, uint32_t src) {
-    (void)data; (void)pointer; (void)src;
-}
-
-static void on_pointer_axis_stop(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis) {
-    (void)data; (void)pointer; (void)time; (void)axis;
-}
-
-static void on_pointer_axis_discrete(void *data, struct wl_pointer *pointer, uint32_t axis, int32_t disc) {
-    (void)data; (void)pointer; (void)axis; (void)disc;
-}
+static void on_pointer_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
+static void on_pointer_axis_source(void *d, struct wl_pointer *p, uint32_t s) { (void)d; (void)p; (void)s; }
+static void on_pointer_axis_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t a) { (void)d; (void)p; (void)t; (void)a; }
+static void on_pointer_axis_discrete(void *d, struct wl_pointer *p, uint32_t a, int32_t v) { (void)d; (void)p; (void)a; (void)v; }
 
 static const struct wl_pointer_listener g_pointer_listener = {
     .enter = on_pointer_enter,
@@ -599,7 +585,12 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
     bool ctrl_or_super = (p->kbd_mods & (0x04U | 0x40U)) != 0;
 
     if (key == TR_KEY_ESC) {
-        p->running = false;
+        if (p->state.update_sheet_open) {
+            p->state.update_sheet_open = false;
+            tr_panel_relayout(p);
+        } else {
+            p->running = false;
+        }
     } else if (key == TR_KEY_C && ctrl_or_super) {
         if (p->state.share_tab == TR_TAB_DIRECT) {
             tr_panel_action_copy_direct_url(p);
@@ -716,8 +707,9 @@ static uint64_t fuzz_next(uint64_t *s) {
 
 static void fuzz_click_rect(tr_wl_panel_t *p, tr_rect_t r) {
     if (r.w <= 0.0 || r.h <= 0.0) return;
-    on_pointer_motion(p, p->pointer, 0, wl_fixed_from_double(r.x + r.w * 0.5),
-                      wl_fixed_from_double(r.y + r.h * 0.5));
+    double pad = (double)p->state.shadow_pad;
+    on_pointer_motion(p, p->pointer, 0, wl_fixed_from_double(r.x + r.w * 0.5 + pad),
+                      wl_fixed_from_double(r.y + r.h * 0.5 + pad));
     on_pointer_button(p, p->pointer, 0, 0, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
     on_pointer_button(p, p->pointer, 0, 0, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
 }

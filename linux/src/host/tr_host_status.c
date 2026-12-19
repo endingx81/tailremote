@@ -121,6 +121,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
         if (host->update.notes[0]) tr_jb_kv_str(&jb, "notes", host->update.notes);
         if (host->update.release_url[0]) tr_jb_kv_str(&jb, "releaseUrl", host->update.release_url);
         if (host->update.pkg_url[0]) tr_jb_kv_str(&jb, "pkgUrl", host->update.pkg_url);
+        if (host->update.sha256[0]) tr_jb_kv_str(&jb, "sha256", host->update.sha256);
     } else {
         tr_jb_kv_str(&jb, "state", "idle");
     }

@@ -596,6 +596,8 @@ static int cmd_panel(int argc, char **argv) {
             cfg.theme_path = argv[++i];
         } else if (strcmp(argv[i], "--render-preview") == 0 && i + 1 < argc) {
             cfg.render_preview_path = argv[++i];
+        } else if (strcmp(argv[i], "--preview-update-sheet") == 0) {
+            cfg.preview_update_sheet = true;
         } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
             int s = atoi(argv[++i]);
             if (s < 1 || s > 4) {

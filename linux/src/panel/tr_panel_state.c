@@ -317,12 +317,15 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
         snprintf(st->update_release_url, sizeof(st->update_release_url), "%s", urel ? urel : "");
         const char *upkg = tr_jv_str(tr_jv_get(upd, "pkgUrl"), NULL);
         snprintf(st->update_pkg_url, sizeof(st->update_pkg_url), "%s", upkg ? upkg : "");
+        const char *usha = tr_jv_str(tr_jv_get(upd, "sha256"), NULL);
+        snprintf(st->update_sha256, sizeof(st->update_sha256), "%s", usha ? usha : "");
     } else {
         st->update_available = false;
         st->update_latest[0] = '\0';
         st->update_notes[0] = '\0';
         st->update_release_url[0] = '\0';
         st->update_pkg_url[0] = '\0';
+        st->update_sha256[0] = '\0';
     }
 
     const tr_jv_t *disps = tr_jv_get(root, "displays");
@@ -493,10 +496,12 @@ void tr_panel_merge_live_state(tr_panel_state_t *dst, const tr_panel_state_t *sr
         memcpy(dst->incoming_ips, src->incoming_ips, sizeof(dst->incoming_ips));
 
         dst->update_available = src->update_available;
+        if (!src->update_available) dst->update_sheet_open = false;
         snprintf(dst->update_latest, sizeof(dst->update_latest), "%s", src->update_latest);
         snprintf(dst->update_notes, sizeof(dst->update_notes), "%s", src->update_notes);
         snprintf(dst->update_release_url, sizeof(dst->update_release_url), "%s", src->update_release_url);
         snprintf(dst->update_pkg_url, sizeof(dst->update_pkg_url), "%s", src->update_pkg_url);
+        snprintf(dst->update_sha256, sizeof(dst->update_sha256), "%s", src->update_sha256);
     }
 
     dst->direct_addr_count = src->direct_addr_count;
@@ -531,6 +536,8 @@ void tr_panel_populate_preview_state(tr_panel_state_t *st) {
     if (preview_upd && preview_upd[0]) {
         st->update_available = true;
         snprintf(st->update_latest, sizeof(st->update_latest), "%s", preview_upd);
+        snprintf(st->update_notes, sizeof(st->update_notes),
+                 "Native Wayland fractional scaling, PipeWire portal capture, and panel visual polish.");
         snprintf(st->update_release_url, sizeof(st->update_release_url),
                  "https://github.com/LewisOrton/tailremote/releases/tag/v%s", preview_upd);
     }
@@ -574,4 +581,17 @@ void tr_panel_populate_preview_state(tr_panel_state_t *st) {
 
     update_qr_cache(st);
     tr_panel_update_direct_url_and_qr(st);
+}
+
+void tr_panel_apply_preview_update_sheet(tr_panel_state_t *st, bool force_open) {
+    if (!st) return;
+    const char *env = getenv("TAILREMOTE_PREVIEW_UPDATE_SHEET");
+    if (!force_open && (!env || !env[0] || env[0] == '0')) return;
+    if (!st->update_available) {
+        st->update_available = true;
+        snprintf(st->update_latest, sizeof(st->update_latest), "2.4.0");
+        snprintf(st->update_notes, sizeof(st->update_notes),
+                 "Native Wayland fractional scaling, PipeWire portal capture, and panel visual polish.");
+    }
+    st->update_sheet_open = true;
 }

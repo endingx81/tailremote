@@ -2,6 +2,7 @@
 
 #include <dlfcn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static bool load_sym(void *handle, void *dst_fn_ptr, const char *name) {
@@ -32,6 +33,10 @@ bool tr_panel_gfx_load(tr_gfx_t *g) {
     ok &= load_sym(g->h_cairo, &g->translate, "cairo_translate");
     ok &= load_sym(g->h_cairo, &g->set_source_rgba, "cairo_set_source_rgba");
     ok &= load_sym(g->h_cairo, &g->set_source_rgb, "cairo_set_source_rgb");
+    ok &= load_sym(g->h_cairo, &g->pattern_create_linear, "cairo_pattern_create_linear");
+    ok &= load_sym(g->h_cairo, &g->pattern_add_color_stop_rgba, "cairo_pattern_add_color_stop_rgba");
+    ok &= load_sym(g->h_cairo, &g->set_source, "cairo_set_source");
+    ok &= load_sym(g->h_cairo, &g->pattern_destroy, "cairo_pattern_destroy");
     ok &= load_sym(g->h_cairo, &g->set_line_width, "cairo_set_line_width");
     ok &= load_sym(g->h_cairo, &g->set_line_cap, "cairo_set_line_cap");
     ok &= load_sym(g->h_cairo, &g->set_line_join, "cairo_set_line_join");
@@ -74,6 +79,7 @@ bool tr_panel_gfx_load(tr_gfx_t *g) {
         pok &= load_sym(g->h_pango, &g->pango_layout_set_font_description, "pango_layout_set_font_description");
         pok &= load_sym(g->h_pango, &g->pango_layout_set_text, "pango_layout_set_text");
         pok &= load_sym(g->h_pango, &g->pango_layout_set_width, "pango_layout_set_width");
+        (void)load_sym(g->h_pango, &g->pango_layout_set_wrap, "pango_layout_set_wrap");
         pok &= load_sym(g->h_pango, &g->pango_layout_set_ellipsize, "pango_layout_set_ellipsize");
         pok &= load_sym(g->h_pango, &g->pango_layout_set_alignment, "pango_layout_set_alignment");
         pok &= load_sym(g->h_pango, &g->pango_layout_set_single_paragraph_mode, "pango_layout_set_single_paragraph_mode");
@@ -133,11 +139,18 @@ int tr_panel_render_preview(const tr_panel_config_t *cfg) {
 
     tr_panel_state_t st;
     tr_panel_populate_preview_state(&st);
+    tr_panel_apply_preview_update_sheet(&st, cfg->preview_update_sheet);
+    const char *shadow_env = getenv("TAILREMOTE_PREVIEW_SHADOW");
+    if (shadow_env && shadow_env[0] && shadow_env[0] != '0') {
+        st.shadow_pad = TR_SHADOW_PAD;
+    }
 
     tr_layout_t layout;
     tr_panel_compute_layout(w, h, &st, &layout);
 
-    cairo_surface_t *surf = gfx.image_surface_create(TR_CAIRO_FORMAT_ARGB32, w * scale, h * scale);
+    int surf_w = w + 2 * st.shadow_pad;
+    int surf_h = h + 2 * st.shadow_pad;
+    cairo_surface_t *surf = gfx.image_surface_create(TR_CAIRO_FORMAT_ARGB32, surf_w * scale, surf_h * scale);
     if (!surf) {
         tr_panel_gfx_unload(&gfx);
         fprintf(stderr, "Failed to allocate Cairo image surface.\n");

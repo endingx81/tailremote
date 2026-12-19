@@ -374,8 +374,8 @@ static void test_panel_fractional_scale_protocol(void) {
 
     pthread_mutex_lock(&srv.mu);
     CHECK(srv.last_buffer_scale == 1);
-    CHECK(srv.last_vp_dest_w == p.width);
-    CHECK(srv.last_vp_dest_h == p.height);
+    CHECK(srv.last_vp_dest_w == p.width + 2 * p.state.shadow_pad);
+    CHECK(srv.last_vp_dest_h == p.height + 2 * p.state.shadow_pad);
     pthread_mutex_unlock(&srv.mu);
 
     tr_panel_wayland_destroy_window(&p);
@@ -399,6 +399,62 @@ static void test_panel_fractional_scale_protocol(void) {
 }
 #endif
 
+static void test_panel_shadow_pad_rules(void) {
+    CHECK(tr_panel_compute_shadow_pad(false, false, false) == TR_SHADOW_PAD);
+    CHECK(tr_panel_compute_shadow_pad(true, false, false) == 0);
+    CHECK(tr_panel_compute_shadow_pad(false, true, false) == 0);
+    CHECK(tr_panel_compute_shadow_pad(false, false, true) == 0);
+
+    tr_panel_state_t st;
+    memset(&st, 0, sizeof(st));
+    tr_layout_t l;
+    tr_panel_compute_layout(TR_PANEL_DEFAULT_W, TR_PANEL_DEFAULT_H, &st, &l);
+    CHECK(tr_panel_hit_test(&l, &st, 0.0, -5.0, 20.0).kind == TR_HIT_NONE);
+    CHECK(tr_panel_hit_test(&l, &st, 0.0, (double)TR_PANEL_DEFAULT_W + 5.0, 20.0).kind == TR_HIT_NONE);
+
+    /* Verify Wayland window geometry + input region exclude the transparent shadow margin */
+    mock_panel_server_t srv;
+    memset(&srv, 0, sizeof(srv));
+    mock_panel_server_start(&srv);
+    CHECK(setenv("WAYLAND_DISPLAY", srv.sock_name, 1) == 0);
+
+    tr_wl_panel_t p;
+    memset(&p, 0, sizeof(p));
+    CHECK(tr_panel_wayland_connect(&p));
+    CHECK(tr_panel_wayland_create_window(&p));
+
+    p.state.shadow_pad = TR_SHADOW_PAD;
+    tr_panel_apply_window_geometry_and_input(&p);
+    wl_surface_commit(p.surface);
+    CHECK(wl_display_roundtrip(p.display) >= 0);
+    CHECK(wl_display_get_error(p.display) == 0);
+
+    pthread_mutex_lock(&srv.mu);
+    CHECK(srv.last_geom_x == TR_SHADOW_PAD && srv.last_geom_y == TR_SHADOW_PAD);
+    CHECK(srv.last_geom_w == p.width && srv.last_geom_h == p.height);
+    CHECK(srv.set_input_region_calls == 1 && !srv.input_region_is_null);
+    CHECK(srv.last_region_x == TR_SHADOW_PAD && srv.last_region_y == TR_SHADOW_PAD);
+    CHECK(srv.last_region_w == p.width && srv.last_region_h == p.height);
+    CHECK(srv.region_destroy_calls == 1);
+    pthread_mutex_unlock(&srv.mu);
+
+    p.state.shadow_pad = 0;
+    tr_panel_apply_window_geometry_and_input(&p);
+    wl_surface_commit(p.surface);
+    CHECK(wl_display_roundtrip(p.display) >= 0);
+    CHECK(wl_display_get_error(p.display) == 0);
+
+    pthread_mutex_lock(&srv.mu);
+    CHECK(srv.last_geom_x == 0 && srv.last_geom_y == 0);
+    CHECK(srv.last_geom_w == p.width && srv.last_geom_h == p.height);
+    CHECK(srv.set_input_region_calls == 2 && srv.input_region_is_null);
+    pthread_mutex_unlock(&srv.mu);
+
+    tr_panel_wayland_disconnect(&p);
+    mock_panel_server_wait_disconnect(&srv);
+    mock_panel_server_stop(&srv);
+}
+
 int main(void) {
     char tmpdir[] = "/tmp/tr_wl_panel_csd_XXXXXX";
     CHECK(mkdtemp(tmpdir) != NULL);
@@ -411,6 +467,7 @@ int main(void) {
     test_panel_floating_resize_with_content();
     test_panel_portal_theme_selection();
     test_panel_fractional_scale_math();
+    test_panel_shadow_pad_rules();
 #ifdef TAILREMOTE_HAS_FRACTIONAL_SCALE
     test_panel_fractional_scale_protocol();
 #endif

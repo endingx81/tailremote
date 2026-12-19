@@ -163,6 +163,7 @@ set(TR_LINUX_SOURCES
   src/panel/tr_panel_layout.c
   src/panel/tr_panel_draw.c
   src/panel/tr_panel_render.c
+  src/panel/tr_panel_update_sheet.c
   src/panel/tr_panel_actions.c
   src/panel/tr_panel_browser.c
   src/panel/tr_panel_peer_actions.c
@@ -494,6 +495,7 @@ if(BUILD_TESTING)
       src/panel/tr_panel_layout.c
       src/panel/tr_panel_draw.c
       src/panel/tr_panel_render.c
+      src/panel/tr_panel_update_sheet.c
       src/capture/tr_capture_displays.c
       src/host/tr_update.c
       src/tr_omarchy.c

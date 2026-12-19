@@ -202,6 +202,11 @@ static bool rect_contains(tr_rect_t r, double x, double y) {
     return x >= r.x && x <= (r.x + r.w) && y >= r.y && y <= (r.y + r.h);
 }
 
+int tr_panel_compute_shadow_pad(bool compositor_sized, bool server_decorations, bool is_omarchy_hypr) {
+    if (compositor_sized || server_decorations || is_omarchy_hypr) return 0;
+    return TR_SHADOW_PAD;
+}
+
 void tr_panel_preferred_size(const tr_panel_state_t *st, int *out_w, int *out_h) {
     int w = TR_PANEL_DEFAULT_W;
     int share_h = TR_QR_SIZE + 2 * TR_CARD_PAD;
@@ -334,7 +339,7 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
     l->footer_version = (tr_rect_t){
         ox + (has_update ? m : (m - 6.0)),
         l->footer.y + ((double)TR_FOOTER_H - 24.0) * 0.5,
-        has_update ? 132.0 : 88.0, 24.0
+        88.0, 24.0
     };
     double login_w = 114.0;
     l->launch_login_hit = (tr_rect_t){
@@ -347,6 +352,25 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
         l->footer.y + ((double)TR_FOOTER_H - 15.0) * 0.5,
         15.0, 15.0
     };
+
+    if (st && st->update_sheet_open) {
+        double sw = content_w - 48.0;
+        if (sw > 344.0) sw = 344.0;
+        if (sw < 280.0) sw = 280.0;
+        double sh = 228.0;
+        if (sh > content_h - 64.0) sh = content_h - 64.0;
+        double sx = floor(ox + (content_w - sw) * 0.5);
+        double sy = floor(oy + (content_h - sh) * 0.5);
+        l->update_sheet_card = (tr_rect_t){ sx, sy, sw, sh };
+
+        double pad_s = 20.0;
+        double btn_h = 34.0;
+        double now_w = 122.0;
+        double later_w = 84.0;
+        double btn_y = sy + sh - pad_s - btn_h;
+        l->update_sheet_now_btn = (tr_rect_t){ sx + sw - pad_s - now_w, btn_y, now_w, btn_h };
+        l->update_sheet_later_btn = (tr_rect_t){ l->update_sheet_now_btn.x - 10.0 - later_w, btn_y, later_w, btn_h };
+    }
 }
 
 tr_rect_t tr_panel_peer_row_rect(const tr_layout_t *l, size_t idx, double scroll_y) {
@@ -388,6 +412,27 @@ double tr_panel_max_peers_scroll(const tr_layout_t *l, size_t peer_count) {
 tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
                            double scroll_y, double x, double y) {
     tr_hit_t h = { TR_HIT_NONE, -1 };
+
+    if (x < 0.0 || y < 0.0 || x > (double)l->width || y > (double)l->height) {
+        return h;
+    }
+
+    if (st->update_sheet_open) {
+        if (rect_contains(l->update_sheet_now_btn, x, y)) {
+            h.kind = TR_HIT_UPDATE_SHEET_NOW;
+            return h;
+        }
+        if (rect_contains(l->update_sheet_later_btn, x, y)) {
+            h.kind = TR_HIT_UPDATE_SHEET_LATER;
+            return h;
+        }
+        if (rect_contains(l->update_sheet_card, x, y)) {
+            h.kind = TR_HIT_UPDATE_SHEET_CARD;
+            return h;
+        }
+        h.kind = TR_HIT_UPDATE_SHEET_BACKDROP;
+        return h;
+    }
 
     if (!st->server_decorations && l->close_btn.w > 0.0 && rect_contains(l->close_btn, x, y)) {
         h.kind = TR_HIT_CLOSE_BTN;

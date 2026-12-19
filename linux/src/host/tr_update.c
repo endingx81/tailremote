@@ -200,6 +200,19 @@ bool tr_update_is_safe_url(const char *url) {
     return true;
 }
 
+static bool normalize_sha256_hex(const char *raw, char out[65]) {
+    if (!raw || !out) return false;
+    size_t len = strlen(raw);
+    if (len != 64) return false;
+    for (size_t i = 0; i < 64; ++i) {
+        unsigned char c = (unsigned char)raw[i];
+        if (!isxdigit(c)) return false;
+        out[i] = (char)tolower(c);
+    }
+    out[64] = '\0';
+    return true;
+}
+
 static bool is_trusted_pkg_url(const char *url) {
     if (!tr_update_is_safe_url(url)) return false;
     return strncmp(url, "https://github.com/LewisOrton/tailremote/releases/download/", 59) == 0 ||
@@ -287,6 +300,10 @@ bool tr_update_parse_manifest_for_platform(const char *json, size_t json_len,
         if (pkg && tr_update_is_safe_url(pkg)) {
             snprintf(out->pkg_url, sizeof(out->pkg_url), "%s", pkg);
         }
+        const char *sha = tr_jv_str(tr_jv_get(linux_plat, "sha256"), NULL);
+        if (sha) {
+            (void)normalize_sha256_hex(sha, out->sha256);
+        }
     }
 
     tr_json_free(root);
@@ -301,7 +318,7 @@ bool tr_update_parse_manifest(const char *json, size_t json_len,
 }
 
 bool tr_update_format_command_for_platform(const char *latest_version, const char *pkg_url,
-                                           const char *platform_key,
+                                           const char *sha256, const char *platform_key,
                                            char *out, size_t cap) {
     if (!out || cap == 0) return false;
     out[0] = '\0';
@@ -329,25 +346,37 @@ bool tr_update_format_command_for_platform(const char *latest_version, const cha
                  norm_ver, norm_ver);
     }
 
+    char sha_norm[65];
+    char sha_clause[144] = { 0 };
+    if (sha256 && normalize_sha256_hex(sha256, sha_norm)) {
+        snprintf(sha_clause, sizeof(sha_clause),
+                 "printf '%%s  %%s\\n' '%s' \"$f\" | sha256sum -c - && ",
+                 sha_norm);
+    }
+
     int n = 0;
     if (is_deb) {
         const char *deb_arch = strcmp(plat, "linux-deb-arm64") == 0 ? "arm64" : "amd64";
         n = snprintf(out, cap,
-                     "f='/tmp/tailremote-%s-%s.deb'; curl -fsSL -o \"$f\" '%s' && "
-                     "sudo apt-get install -y \"$f\" && rm -f \"$f\" && "
-                     "systemctl --user restart tailremote-host.service",
-                     norm_ver, deb_arch, url_buf);
+                     "d=$(mktemp -d) && (trap 'rm -rf \"$d\"' EXIT; "
+                     "f=\"$d/tailremote-%s-%s.deb\"; curl -fsSL -o \"$f\" '%s' && "
+                     "%ssudo apt-get install -y \"$f\" && "
+                     "systemctl --user restart tailremote-host.service)",
+                     norm_ver, deb_arch, url_buf, sha_clause);
     } else {
         n = snprintf(out, cap,
-                     "sudo pacman -U '%s' && systemctl --user restart tailremote-host.service",
-                     url_buf);
+                     "d=$(mktemp -d) && (trap 'rm -rf \"$d\"' EXIT; "
+                     "f=\"$d/tailremote-%s-1-x86_64.pkg.tar.zst\"; curl -fsSL -o \"$f\" '%s' && "
+                     "%ssudo pacman -U \"$f\" && "
+                     "systemctl --user restart tailremote-host.service)",
+                     norm_ver, url_buf, sha_clause);
     }
     return n > 0 && (size_t)n < cap;
 }
 
 bool tr_update_format_command(const char *latest_version, const char *pkg_url,
-                              char *out, size_t cap) {
-    return tr_update_format_command_for_platform(latest_version, pkg_url,
+                              const char *sha256, char *out, size_t cap) {
+    return tr_update_format_command_for_platform(latest_version, pkg_url, sha256,
                                                  tr_update_platform_key(), out, cap);
 }
 
@@ -389,12 +418,13 @@ bool tr_update_build_terminal_argv(const char *term, const char *cmd, const char
     return true;
 }
 
-bool tr_update_launch_terminal(const char *latest_version, const char *pkg_url) {
-    char cmd[640];
-    if (!tr_update_format_command(latest_version, pkg_url, cmd, sizeof(cmd))) {
+bool tr_update_launch_terminal(const char *latest_version, const char *pkg_url,
+                               const char *sha256) {
+    char cmd[768];
+    if (!tr_update_format_command(latest_version, pkg_url, sha256, cmd, sizeof(cmd))) {
         return false;
     }
-    char script[768];
+    char script[896];
     int sn = snprintf(script, sizeof(script),
                       "%s || { echo ''; read -rp 'Press Enter to close...'; }",
                       cmd);

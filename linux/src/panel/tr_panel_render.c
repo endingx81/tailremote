@@ -39,6 +39,18 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
     g->save(cr);
     g->scale(cr, scale_x, scale_y);
 
+    int shadow_pad = st ? st->shadow_pad : 0;
+    if (shadow_pad > 0) {
+        tr_panel_draw_window_shadow(g, cr, (double)shadow_pad, (double)shadow_pad,
+                                    (double)l->width, (double)l->height,
+                                    (double)TR_CARD_RADIUS, pal);
+        g->translate(cr, (double)shadow_pad, (double)shadow_pad);
+        g->save(cr);
+        tr_panel_path_rounded_rect(g, cr, 0.0, 0.0, (double)l->width, (double)l->height,
+                                   (double)TR_CARD_RADIUS);
+        g->clip(cr);
+    }
+
     /* 1. Window background */
     tr_panel_set_color(g, cr, pal->bg);
     g->rectangle(cr, 0, 0, (double)l->width, (double)l->height);
@@ -84,9 +96,7 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
                            &f_pill, pill_fg);
 
     /* Centered Segmented Tab Control: Tailscale | LAN / VPN */
-    tr_panel_fill_stroke_rounded_rect(g, cr, l->seg_track.x, l->seg_track.y,
-                                      l->seg_track.w, l->seg_track.h, 8.0,
-                                      pal->seg_track, pal->border, 1.0);
+    tr_panel_draw_seg_control_bg(g, cr, l->seg_track, pal);
     for (int t = 0; t < 2; ++t) {
         bool is_ts = (t == 0);
         bool selected = (is_ts ? (st->share_tab == TR_TAB_TAILSCALE)
@@ -97,8 +107,7 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
         bool hot = (hovered.kind == hk);
 
         if (selected) {
-            tr_panel_fill_stroke_rounded_rect(g, cr, tr.x, tr.y, tr.w, tr.h, 6.0,
-                                              pal->seg_active, pal->border, 1.0);
+            tr_panel_draw_seg_active_pill(g, cr, tr, pal);
         } else if (hot) {
             tr_panel_fill_stroke_rounded_rect(g, cr, tr.x, tr.y, tr.w, tr.h, 6.0,
                                               tr_panel_rgba_with_alpha(pal->fg, 0.05), tr_panel_rgba_make(0, 0, 0, 0), 0.0);
@@ -467,28 +476,32 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
         if (st->update_available && st->update_latest[0]) {
             bool upd_hot = (hovered.kind == TR_HIT_FOOTER_UPDATE);
             bool upd_prs = (pressed.kind == TR_HIT_FOOTER_UPDATE);
-            char ulabel[80];
-            snprintf(ulabel, sizeof(ulabel), "Update · v%s", st->update_latest);
+            char ulabel[72];
+            snprintf(ulabel, sizeof(ulabel), "v%s", st->update_latest);
             double utw = 0.0, uth = 0.0;
             double max_uw = l->launch_login_box.x - (l->content_x + (double)TR_OUTER_MARGIN) - 12.0;
-            if (max_uw < 80.0) max_uw = 80.0;
-            tr_panel_measure_text(g, cr, ulabel, &f_pill, max_uw - 28.0, &utw, &uth);
-            double up_w = utw + 28.0;
+            if (max_uw < 64.0) max_uw = 64.0;
+            tr_panel_measure_text(g, cr, ulabel, &f_pill, max_uw - 30.0, &utw, &uth);
+            double up_w = utw + 30.0;
             if (up_w > max_uw) up_w = max_uw;
             double up_h = 24.0;
             double up_x = l->content_x + (double)TR_OUTER_MARGIN;
             double up_y = l->footer.y + ((double)TR_FOOTER_H - up_h) * 0.5;
             l->footer_version = (tr_rect_t){ up_x, up_y, up_w, up_h };
 
-            double bg_a = upd_prs ? (pal->is_light ? 0.22 : 0.28)
-                        : upd_hot ? (pal->is_light ? 0.17 : 0.22)
-                                  : (pal->is_light ? 0.11 : 0.15);
-            double bd_a = upd_hot || upd_prs ? 0.48 : 0.30;
+            double bg_a = upd_prs ? (pal->is_light ? 0.20 : 0.26)
+                        : upd_hot ? (pal->is_light ? 0.14 : 0.20)
+                                  : (pal->is_light ? 0.08 : 0.12);
+            double bd_a = upd_hot || upd_prs ? 0.44 : 0.24;
             tr_panel_fill_stroke_rounded_rect(g, cr, up_x, up_y, up_w, up_h, up_h * 0.5,
                                               tr_panel_rgba_with_alpha(pal->accent, bg_a),
                                               tr_panel_rgba_with_alpha(pal->accent, bd_a), 1.0);
-            tr_panel_draw_circle_dot(g, cr, up_x + 11.5, up_y + up_h * 0.5, 3.0, pal->accent_icon);
-            tr_panel_draw_text_box(g, cr, ulabel, up_x + 19.0, up_y, up_w - 24.0, up_h,
+            tr_rgba_t badge_col = upd_prs ? pal->accent_press
+                                : upd_hot ? pal->accent_hover
+                                          : pal->accent;
+            tr_panel_draw_icon_update_arrow(g, cr, up_x + 11.5, up_y + up_h * 0.5, 7.0,
+                                            badge_col, pal->accent_fg);
+            tr_panel_draw_text_box(g, cr, ulabel, up_x + 22.0, up_y, up_w - 28.0, up_h,
                                    &f_pill, pal->fg);
         } else {
             bool ver_hot = (hovered.kind == TR_HIT_FOOTER_VERSION);
@@ -522,11 +535,32 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
         tr_panel_draw_text_box(g, cr, st->toast_text, box_x, box_y, box_w, box_h, &f_toast, pal->bg);
     }
 
-    /* Crisp 1px outer frame hairline */
-    tr_panel_set_color(g, cr, tr_panel_rgba_with_alpha(pal->fg, pal->is_light ? 0.14 : 0.12));
-    g->set_line_width(cr, 1.0);
-    g->rectangle(cr, 0.5, 0.5, (double)l->width - 1.0, (double)l->height - 1.0);
-    g->stroke(cr);
+    /* 9. In-panel Update Available modal sheet */
+    if (st->update_sheet_open) {
+        tr_panel_draw_update_sheet(g, cr, l, pal, st, hovered, pressed);
+    }
+
+    if (shadow_pad > 0) {
+        g->restore(cr);
+        tr_rgba_t frame_col = pal->is_light
+                                  ? tr_panel_rgba_with_alpha(pal->fg, 0.13)
+                                  : tr_panel_rgba_make(1.0, 1.0, 1.0, 0.12);
+        tr_panel_path_rounded_rect(g, cr, 0.5, 0.5, (double)l->width - 1.0, (double)l->height - 1.0,
+                                   (double)TR_CARD_RADIUS - 0.5);
+        tr_panel_set_color(g, cr, frame_col);
+        g->set_line_width(cr, 1.0);
+        g->stroke(cr);
+        if (!pal->is_light) {
+            tr_panel_draw_top_specular(g, cr, 0.0, 0.0, (double)l->width, (double)l->height,
+                                       (double)TR_CARD_RADIUS, tr_panel_rgba_make(1.0, 1.0, 1.0, 0.08));
+        }
+    } else {
+        /* Crisp 1px outer frame hairline */
+        tr_panel_set_color(g, cr, tr_panel_rgba_with_alpha(pal->fg, pal->is_light ? 0.14 : 0.12));
+        g->set_line_width(cr, 1.0);
+        g->rectangle(cr, 0.5, 0.5, (double)l->width - 1.0, (double)l->height - 1.0);
+        g->stroke(cr);
+    }
 
     g->restore(cr);
 }

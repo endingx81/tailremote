@@ -181,25 +181,40 @@ static void handle_omarchy_inotify(tr_wl_panel_t *p) {
     p->dirty = true;
 }
 
+void tr_panel_apply_window_geometry_and_input(tr_wl_panel_t *p) {
+    if (!p || !p->surface) return;
+    int pad = p->state.shadow_pad;
+    if (p->xdg_surface) {
+        xdg_surface_set_window_geometry(p->xdg_surface, pad, pad, p->width, p->height);
+    }
+    if (pad > 0 && p->compositor) {
+        struct wl_region *reg = wl_compositor_create_region(p->compositor);
+        if (reg) {
+            wl_region_add(reg, pad, pad, p->width, p->height);
+            wl_surface_set_input_region(p->surface, reg);
+            wl_region_destroy(reg);
+        }
+    } else {
+        wl_surface_set_input_region(p->surface, NULL);
+    }
+}
+
 static void draw_and_commit(tr_wl_panel_t *p) {
     if (!p->configured || !p->surface || !p->shm) return;
 
+    int pad = p->state.shadow_pad;
+    int surf_w = p->width + 2 * pad;
+    int surf_h = p->height + 2 * pad;
     int phys_w = 0, phys_h = 0;
     double sx = 1.0, sy = 1.0;
     bool use_viewport = false;
-    tr_panel_compute_buffer_size(p->width, p->height, p->scale, p->scale_120,
+    tr_panel_compute_buffer_size(surf_w, surf_h, p->scale, p->scale_120,
                                  p->viewport != NULL,
                                  &phys_w, &phys_h, &sx, &sy, &use_viewport);
     tr_shm_buf_t *slot = !p->bufs[0].busy ? &p->bufs[0]
-                       : !p->bufs[1].busy ? &p->bufs[1]
-                                          : NULL;
-    if (!slot) {
-        /* Both buffers are busy; keep dirty=true until wl_buffer.release. */
-        return;
-    }
-    if (!shm_buf_ensure(p, slot, phys_w, phys_h)) {
-        return;
-    }
+                       : !p->bufs[1].busy ? &p->bufs[1] : NULL;
+    if (!slot || !shm_buf_ensure(p, slot, phys_w, phys_h)) return;
+    if (pad > 0) memset(slot->data, 0, slot->size);
 
     cairo_surface_t *surf = p->gfx.image_surface_create_for_data(
         slot->data, TR_CAIRO_FORMAT_ARGB32, phys_w, phys_h, phys_w * 4);
@@ -218,9 +233,10 @@ static void draw_and_commit(tr_wl_panel_t *p) {
     p->gfx.surface_destroy(surf);
 
     slot->busy = true;
+    tr_panel_apply_window_geometry_and_input(p);
     tr_panel_apply_surface_scale(p, use_viewport);
     wl_surface_attach(p->surface, slot->buffer, 0, 0);
-    wl_surface_damage(p->surface, 0, 0, p->width, p->height);
+    wl_surface_damage(p->surface, 0, 0, surf_w, surf_h);
     wl_surface_commit(p->surface);
     p->dirty = false;
 }
@@ -347,6 +363,7 @@ bool tr_panel_wayland_connect(tr_wl_panel_t *p) {
     if (p->width <= 0) p->width = TR_PANEL_DEFAULT_W;
     if (p->height <= 0) p->height = TR_PANEL_DEFAULT_H;
     if (p->scale <= 0) p->scale = 1;
+    p->is_hypr_session = tr_panel_is_omarchy_session();
 
     p->display = wl_display_connect(NULL);
     if (!p->display) {
@@ -386,6 +403,9 @@ bool tr_panel_wayland_create_window(tr_wl_panel_t *p) {
     p->pref_w = 0;
     p->pref_h = 0;
     tr_panel_sync_size_limits(p);
+    p->state.shadow_pad = tr_panel_compute_shadow_pad(p->compositor_sized,
+                                                      p->state.server_decorations,
+                                                      p->is_hypr_session);
     if (p->layout.width != p->width || p->layout.height != p->height) {
         tr_panel_compute_layout(p->width, p->height, &p->state, &p->layout);
     }
@@ -410,23 +430,11 @@ void tr_panel_wayland_destroy_window(tr_wl_panel_t *p) {
     if (!p) return;
     shm_buf_destroy(&p->bufs[0]);
     shm_buf_destroy(&p->bufs[1]);
-    if (p->toplevel_decoration) {
-        zxdg_toplevel_decoration_v1_destroy(p->toplevel_decoration);
-        p->toplevel_decoration = NULL;
-    }
-    if (p->xdg_toplevel) {
-        xdg_toplevel_destroy(p->xdg_toplevel);
-        p->xdg_toplevel = NULL;
-    }
-    if (p->xdg_surface) {
-        xdg_surface_destroy(p->xdg_surface);
-        p->xdg_surface = NULL;
-    }
+    if (p->toplevel_decoration) { zxdg_toplevel_decoration_v1_destroy(p->toplevel_decoration); p->toplevel_decoration = NULL; }
+    if (p->xdg_toplevel) { xdg_toplevel_destroy(p->xdg_toplevel); p->xdg_toplevel = NULL; }
+    if (p->xdg_surface) { xdg_surface_destroy(p->xdg_surface); p->xdg_surface = NULL; }
     tr_panel_fractional_detach(p);
-    if (p->surface) {
-        wl_surface_destroy(p->surface);
-        p->surface = NULL;
-    }
+    if (p->surface) { wl_surface_destroy(p->surface); p->surface = NULL; }
 }
 
 void tr_panel_wayland_disconnect(tr_wl_panel_t *p) {
@@ -459,27 +467,12 @@ void tr_panel_wayland_disconnect(tr_wl_panel_t *p) {
         }
     }
     p->output_count = 0;
-    if (p->decoration_mgr) {
-        zxdg_decoration_manager_v1_destroy(p->decoration_mgr);
-        p->decoration_mgr = NULL;
-    }
+    if (p->decoration_mgr) { zxdg_decoration_manager_v1_destroy(p->decoration_mgr); p->decoration_mgr = NULL; }
     tr_panel_fractional_disconnect(p);
-    if (p->wm_base) {
-        xdg_wm_base_destroy(p->wm_base);
-        p->wm_base = NULL;
-    }
-    if (p->shm) {
-        wl_shm_destroy(p->shm);
-        p->shm = NULL;
-    }
-    if (p->compositor) {
-        wl_compositor_destroy(p->compositor);
-        p->compositor = NULL;
-    }
-    if (p->registry) {
-        wl_registry_destroy(p->registry);
-        p->registry = NULL;
-    }
+    if (p->wm_base) { xdg_wm_base_destroy(p->wm_base); p->wm_base = NULL; }
+    if (p->shm) { wl_shm_destroy(p->shm); p->shm = NULL; }
+    if (p->compositor) { wl_compositor_destroy(p->compositor); p->compositor = NULL; }
+    if (p->registry) { wl_registry_destroy(p->registry); p->registry = NULL; }
     if (p->display) {
         wl_display_flush(p->display);
         wl_display_disconnect(p->display);
@@ -544,6 +537,7 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
     } else {
         tr_panel_init_state_defaults(&p.state);
     }
+    tr_panel_apply_preview_update_sheet(&p.state, p.cfg.preview_update_sheet);
     tr_panel_preferred_size(&p.state, &p.width, &p.height);
     tr_panel_compute_layout(p.width, p.height, &p.state, &p.layout);
     p.last_refresh_ms = tr_panel_monotonic_ms();

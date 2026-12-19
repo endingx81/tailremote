@@ -63,6 +63,7 @@ typedef struct {
     int pref_w;
     int pref_h;
     bool compositor_sized;
+    bool is_hypr_session;
     bool configured;
     bool running;
     bool dirty;
@@ -196,4 +197,5 @@ void tr_panel_fractional_attach(tr_wl_panel_t *p);
 void tr_panel_fractional_detach(tr_wl_panel_t *p);
 void tr_panel_fractional_disconnect(tr_wl_panel_t *p);
 void tr_panel_apply_surface_scale(tr_wl_panel_t *p, bool use_viewport);
+void tr_panel_apply_window_geometry_and_input(tr_wl_panel_t *p);
 void tr_panel_fuzz_step(tr_wl_panel_t *p, uint64_t *rng);

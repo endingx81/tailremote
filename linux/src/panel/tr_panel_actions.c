@@ -250,6 +250,9 @@ void tr_panel_action_copy_direct_url(tr_wl_panel_t *p) {
 
 void tr_panel_relayout(tr_wl_panel_t *p) {
     tr_panel_sync_size_limits(p);
+    p->state.shadow_pad = tr_panel_compute_shadow_pad(p->compositor_sized,
+                                                      p->state.server_decorations,
+                                                      p->is_hypr_session);
     tr_panel_compute_layout(p->width, p->height, &p->state, &p->layout);
     double max_sc = tr_panel_max_peers_scroll(&p->layout, p->state.peer_count);
     if (p->scroll_y > max_sc) p->scroll_y = max_sc;
@@ -366,6 +369,7 @@ typedef struct {
     tr_wl_panel_t *panel;
     char latest[64];
     char pkg_url[320];
+    char sha256[65];
 } tr_update_launch_job_t;
 
 static void *update_launch_worker(void *arg) {
@@ -373,11 +377,11 @@ static void *update_launch_worker(void *arg) {
     tr_wl_panel_t *p = job->panel;
 
     char toast[96] = { 0 };
-    if (tr_update_launch_terminal(job->latest, job->pkg_url)) {
+    if (tr_update_launch_terminal(job->latest, job->pkg_url, job->sha256)) {
         snprintf(toast, sizeof(toast), "Opening terminal to update...");
     } else {
-        char cmd[512];
-        if (!tr_update_format_command(job->latest, job->pkg_url, cmd, sizeof(cmd))) {
+        char cmd[768];
+        if (!tr_update_format_command(job->latest, job->pkg_url, job->sha256, cmd, sizeof(cmd))) {
             snprintf(toast, sizeof(toast), "No update command available");
         } else if (tr_omarchy_copy_text(cmd)) {
             snprintf(toast, sizeof(toast), "Copied update command");
@@ -443,6 +447,7 @@ static void action_run_update(tr_wl_panel_t *p) {
     job->panel = p;
     snprintf(job->latest, sizeof(job->latest), "%s", p->state.update_latest);
     snprintf(job->pkg_url, sizeof(job->pkg_url), "%s", p->state.update_pkg_url);
+    snprintf(job->sha256, sizeof(job->sha256), "%s", p->state.update_sha256);
 
     pthread_mutex_lock(&p->update_mu);
     p->update_done = false;
@@ -517,7 +522,22 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
         action_rotate_direct_token(p);
         break;
     case TR_HIT_FOOTER_UPDATE:
+        if (p->state.update_available && p->state.update_latest[0]) {
+            p->state.update_sheet_open = !p->state.update_sheet_open;
+            tr_panel_relayout(p);
+        }
+        break;
+    case TR_HIT_UPDATE_SHEET_NOW:
+        p->state.update_sheet_open = false;
+        tr_panel_relayout(p);
         action_run_update(p);
+        break;
+    case TR_HIT_UPDATE_SHEET_LATER:
+    case TR_HIT_UPDATE_SHEET_BACKDROP:
+        if (p->state.update_sheet_open) {
+            p->state.update_sheet_open = false;
+            tr_panel_relayout(p);
+        }
         break;
     case TR_HIT_FOOTER_VERSION: {
         char msg[96];
