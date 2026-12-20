@@ -628,6 +628,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     maintenance.join();
     directMdns.stop();
     joinProgDisc();
+    updaterMgr.setOnStateChanged(nullptr);
     sessions.clear();
     if (state.physicalModes) restoreModes();
     return true;

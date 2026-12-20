@@ -622,6 +622,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         if (!dim("width", 1920, reqW) || !dim("height", 1080, reqH))
             return replyError(res, "Invalid display dimensions", 400);
         bool hiDPI = body.boolean("hiDPI", false);
+        std::unique_lock modeLock(state.displayModeMutex);
         if (!vdd::isDriverInstalled()) {
             if (vdd::isProcessElevated()) {
                 int pxW = std::clamp(reqW * (hiDPI ? 2 : 1), 640, 5120) & ~1;
@@ -645,6 +646,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                     (d->bounds.bottom - d->bounds.top) == pxH) {
                     auto outDoc = MutJsonDoc::object();
                     modes::writeRow(outDoc.root(), *d);
+                    modeLock.unlock();
                     return reply(res, outDoc);
                 }
             } else {
@@ -663,35 +665,38 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         if (d == list.end()) return replyError(res, "The virtual display is unavailable.", 500);
         auto outDoc = MutJsonDoc::object();
         modes::writeRow(outDoc.root(), *d);
+        modeLock.unlock();
         reply(res, outDoc);
     });
     srv.Delete("/api/displays/{id}", [&](const Req& r, Res& res) {
         if (!physicalModes) return replyError(res, "Virtual displays unavailable", 404);
         const std::string reqId = r.segment;
-        auto list = available();
-        auto d = (reqId == "virtual")
-            ? std::find_if(list.begin(), list.end(), [](const auto& item){ return vdd::isVirtualOutput(item.name); })
-            : std::find_if(list.begin(), list.end(), [&](const auto& item){ return item.id == reqId && vdd::isVirtualOutput(item.name); });
-        if (d == list.end()) return replyError(res, "Virtual display not found.", 404);
-        const std::string removedId = d->id;
-        std::string err;
-        if (!vdd::removeVirtualDisplay(err))
-            return replyError(res, err.empty() ? "Could not remove virtual display." : err, 500);
         std::vector<std::shared_ptr<Session>> ended;
         {
-            std::lock_guard lock(mutex);
-            for (auto it = sessions.begin(); it != sessions.end(); ) {
-                if (it->second.session->currentDisplayId() == removedId) {
-                    ended.push_back(std::move(it->second.session));
-                    it = sessions.erase(it);
-                } else {
-                    ++it;
+            std::unique_lock modeLock(state.displayModeMutex);
+            auto list = available();
+            auto d = (reqId == "virtual")
+                ? std::find_if(list.begin(), list.end(), [](const auto& item){ return vdd::isVirtualOutput(item.name); })
+                : std::find_if(list.begin(), list.end(), [&](const auto& item){ return item.id == reqId && vdd::isVirtualOutput(item.name); });
+            if (d == list.end()) return replyError(res, "Virtual display not found.", 404);
+            const std::string removedId = d->id;
+            std::string err;
+            if (!vdd::removeVirtualDisplay(err))
+                return replyError(res, err.empty() ? "Could not remove virtual display." : err, 500);
+            {
+                std::lock_guard lock(mutex);
+                for (auto it = sessions.begin(); it != sessions.end(); ) {
+                    if (it->second.session->currentDisplayId() == removedId) {
+                        ended.push_back(std::move(it->second.session));
+                        it = sessions.erase(it);
+                    } else {
+                        ++it;
+                    }
                 }
             }
         }
         for (const auto& s : ended) s->displayChanged();
         replyEmpty(res);
-        // Dropping `ended` outside `mutex` tears down WebRTC sessions targeting the removed display.
     });
     srv.Get("/api/displays/{id}/modes",displayModeRoute);
     srv.Post("/api/displays/{id}/mode",displayModeRoute);
