@@ -43,17 +43,11 @@ struct DesktopPeer: Sendable, Equatable {
 struct ReverseControlActive: Error {}
 
 enum PeerDiscovery {
-    private static let directSession: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.connectionProxyDictionary = [:]
-        return URLSession(configuration: config)
-    }()
-
     static func probeViewing(url: URL, completion: @escaping @Sendable (Bool?) -> Void) {
         let request = URLRequest(url: url.appendingPathComponent("api/device"),
                                  cachePolicy: .reloadIgnoringLocalCacheData,
                                  timeoutInterval: 1.5)
-        directSession.dataTask(with: request) { data, response, _ in
+        PeerHTTP.shared.send(request, deadline: 3) { data, response, _ in
             guard let data,
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let dict = try? JSONObject.decode(data),
@@ -62,7 +56,7 @@ enum PeerDiscovery {
                 return
             }
             completion(JSONObject.bool(dict, "viewing") ?? false)
-        }.resume()
+        }
     }
 
     static func checkControlDirection(
@@ -80,7 +74,7 @@ enum PeerDiscovery {
             request.httpMethod = "POST"
             request.setValue(url.absoluteString, forHTTPHeaderField: "Origin")
         }
-        directSession.dataTask(with: request) { data, response, _ in
+        PeerHTTP.shared.send(request, deadline: 5) { data, response, _ in
             guard let data,
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let dict = try? JSONObject.decode(data),
@@ -89,7 +83,7 @@ enum PeerDiscovery {
                 return
             }
             completion((viewing && !switchDirection) ? ReverseControlActive() : nil)
-        }.resume()
+        }
     }
 
     private static func sortedPeers(_ peers: [DesktopPeer]) -> [DesktopPeer] {
@@ -261,13 +255,13 @@ enum PeerDiscovery {
                                              cachePolicy: .reloadIgnoringLocalCacheData,
                                              timeoutInterval: 2)
                     let started = CFAbsoluteTimeGetCurrent()
-                    directSession.dataTask(with: request) { data, response, _ in
+                    PeerHTTP.shared.send(request, deadline: 4) { data, response, _ in
                         if let data, let response {
                             let ms = max(1, Int(((CFAbsoluteTimeGetCurrent() - started) * 1000).rounded()))
                             if let peer = parseOnlinePeer(data: data, response: response, node: node, url: url, cached: cached, latencyMs: ms) {
                                 if ms > 100, onPartial == nil {
                                     let warmStart = CFAbsoluteTimeGetCurrent()
-                                    directSession.dataTask(with: request) { _, warmResp, _ in
+                                    PeerHTTP.shared.send(request, deadline: 4) { _, warmResp, _ in
                                         var finalPeer = peer
                                         if (warmResp as? HTTPURLResponse)?.statusCode == 200 {
                                             let warmMs = max(1, Int(((CFAbsoluteTimeGetCurrent() - warmStart) * 1000).rounded()))
@@ -278,7 +272,7 @@ enum PeerDiscovery {
                                         }
                                         record(finalPeer)
                                         group.leave()
-                                    }.resume()
+                                    }
                                     return
                                 }
                                 record(peer)
@@ -288,7 +282,7 @@ enum PeerDiscovery {
                         }
                         record(offlinePeer(node: node, cached: cached, recent: recent))
                         group.leave()
-                    }.resume()
+                    }
                 } else {
                     record(offlinePeer(node: node, cached: cached, recent: recent))
                 }

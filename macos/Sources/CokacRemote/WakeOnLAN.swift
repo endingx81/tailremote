@@ -62,12 +62,6 @@ enum WakeOnLAN {
     static let wolPort: UInt16 = 9
     typealias RelaySender = @Sendable (_ peerURL: URL, _ mac: String, _ broadcast: String?) throws -> String
 
-    private static let relaySession: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.connectionProxyDictionary = [:]
-        return URLSession(configuration: config)
-    }()
-
     // MARK: - MAC Parsing & Magic Packet
 
     static func parseMAC(_ raw: String) -> [UInt8]? {
@@ -270,12 +264,12 @@ enum WakeOnLAN {
         }
         let box = Box()
         let sem = DispatchSemaphore(value: 0)
-        relaySession.dataTask(with: req) { data, response, error in
+        PeerHTTP.shared.send(req, deadline: 8) { data, response, error in
             box.data = data
             box.response = response
             box.error = error
             sem.signal()
-        }.resume()
+        }
         sem.wait()
         if let error = box.error { throw error }
         let code = (box.response as? HTTPURLResponse)?.statusCode ?? 0
