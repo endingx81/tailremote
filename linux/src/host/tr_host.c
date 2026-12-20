@@ -220,15 +220,18 @@ void tr_host_wake_reaper(tr_host_t *host) {
     pthread_mutex_unlock(&host->reaper_mu);
 }
 
+static bool host_has_active_sessions_locked(const tr_host_t *host) {
+    if (!host) return false;
+    if (host->pending_offers > 0) return true;
+    for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
+        if (host->sessions[i]) return true;
+    }
+    return false;
+}
+
 bool tr_host_update_idle_state_locked(tr_host_t *host) {
     if (!host) return false;
-    bool any_active = (host->pending_offers > 0);
-    for (int i = 0; !any_active && i < TR_MAX_SESSIONS; ++i) {
-        if (host->sessions[i]) {
-            any_active = true;
-        }
-    }
-    return tr_vdisp_update_idle(&host->vdisp, any_active, tr_host_now_ms());
+    return tr_vdisp_update_idle(&host->vdisp, host_has_active_sessions_locked(host), tr_host_now_ms());
 }
 
 void tr_host_reap_stale_sessions(tr_host_t *host) {
@@ -373,14 +376,8 @@ static void cleanup_idle_virtual_display(tr_host_t *host) {
 
     pthread_mutex_lock(&host->vdisp_mu);
     pthread_mutex_lock(&host->mu);
-    bool any_active = (host->pending_offers > 0);
-    for (int i = 0; !any_active && i < TR_MAX_SESSIONS; ++i) {
-        if (host->sessions[i]) {
-            any_active = true;
-        }
-    }
-    bool should_remove = tr_vdisp_poll_cleanup(&host->vdisp, any_active, now,
-                                               TR_IDLE_VDISP_CLEANUP_MS, vdisp, sizeof(vdisp));
+    bool should_remove = tr_vdisp_poll_cleanup(&host->vdisp, host_has_active_sessions_locked(host),
+                                               now, TR_IDLE_VDISP_CLEANUP_MS, vdisp, sizeof(vdisp));
     pthread_mutex_unlock(&host->mu);
 
     if (should_remove && vdisp[0]) {
@@ -529,22 +526,6 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
     return host;
 }
 
-static int generate_local_key(char *out, size_t cap) {
-    if (!out || cap < TR_LOCAL_KEY_HEX_LEN + 1) return -1;
-    uint8_t raw[TR_LOCAL_KEY_BYTES];
-    if (read_csprng_bytes(raw, sizeof(raw)) != 0) {
-        memset(out, 0, cap);
-        return -1;
-    }
-    static const char hex[] = "0123456789abcdef";
-    for (size_t i = 0; i < sizeof(raw); ++i) {
-        out[i * 2] = hex[raw[i] >> 4];
-        out[i * 2 + 1] = hex[raw[i] & 0x0F];
-    }
-    out[TR_LOCAL_KEY_HEX_LEN] = '\0';
-    return 0;
-}
-
 int tr_host_start(tr_host_t *host) {
     if (!host) return -1;
 
@@ -553,7 +534,7 @@ int tr_host_start(tr_host_t *host) {
     pthread_mutex_unlock(&host->mu);
 
     if (!host->cfg.direct_mode) {
-        if (generate_local_key(host->local_key, sizeof(host->local_key)) != 0 ||
+        if (!tr_host_generate_random_hex(host->local_key, TR_LOCAL_KEY_BYTES) ||
             !tr_settings_write_local_key(host->local_key)) {
             host->local_key[0] = '\0';
             return -1;

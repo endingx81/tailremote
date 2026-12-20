@@ -182,3 +182,96 @@ int tr_panel_render_preview(const tr_panel_config_t *cfg) {
            pal.omarchy_detected ? pal.theme_name : "TailRemote Dark");
     return 0;
 }
+
+static uint64_t fuzz_next(uint64_t *s) {
+    uint64_t x = *s ? *s : 0x9e3779b97f4a7c15ULL;
+    x ^= x >> 12; x ^= x << 25; x ^= x >> 27;
+    return (*s = x) * 0x2545F4914F6CDD1DULL;
+}
+
+static void fuzz_click_rect(tr_wl_panel_t *p, tr_rect_t r) {
+    if (r.w <= 0.0 || r.h <= 0.0) return;
+    double pad = (double)p->state.shadow_pad;
+    tr_panel_inject_pointer_motion(p, r.x + r.w * 0.5 + pad, r.y + r.h * 0.5 + pad);
+    tr_panel_inject_pointer_button(p, true);
+    tr_panel_inject_pointer_button(p, false);
+}
+
+void tr_panel_fuzz_step(tr_wl_panel_t *p, uint64_t *rng) {
+    uint64_t r = fuzz_next(rng);
+    switch (r % 10U) {
+    case 0:
+        tr_panel_inject_pointer_motion(
+            p,
+            (double)(fuzz_next(rng) % (uint64_t)(p->width > 0 ? p->width : 1)),
+            (double)(fuzz_next(rng) % (uint64_t)(p->height > 0 ? p->height : 1)));
+        break;
+    case 1:
+        tr_panel_inject_pointer_motion(
+            p,
+            p->layout.close_btn.x + p->layout.close_btn.w * 0.5,
+            p->layout.close_btn.y + p->layout.close_btn.h * 0.5);
+        tr_panel_inject_pointer_button(p, true);
+        tr_panel_inject_pointer_motion(p, 0.0, 0.0);
+        tr_panel_inject_pointer_button(p, false);
+        break;
+    case 2: fuzz_click_rect(p, (r & 16U) ? p->layout.tab_direct : p->layout.tab_tailscale); break;
+    case 3:
+        if (p->state.share_tab != TR_TAB_DIRECT) fuzz_click_rect(p, p->layout.tab_direct);
+        fuzz_click_rect(p, p->layout.direct_toggle);
+        break;
+    case 4: {
+        if (p->state.share_tab != TR_TAB_DIRECT) fuzz_click_rect(p, p->layout.tab_direct);
+        if (!p->state.direct_enabled) fuzz_click_rect(p, p->layout.direct_toggle);
+        if (p->state.direct_enabled) {
+            tr_rect_t t[5] = { p->layout.direct_copy, p->layout.direct_qr,
+                               p->layout.direct_rotate, p->layout.direct_addr,
+                               p->layout.direct_port_pill };
+            uint64_t pick = fuzz_next(rng) % 5U;
+            fuzz_click_rect(p, t[pick]);
+            if (pick == 4U && p->state.port_editing) {
+                tr_panel_inject_keyboard_key(p, TR_KEY_BACKSPACE);
+                tr_panel_inject_keyboard_key(p, TR_KEY_1 + (uint32_t)(fuzz_next(rng) % 8U));
+                tr_panel_inject_keyboard_key(p, (r & 32U) ? TR_KEY_ENTER : TR_KEY_ESC);
+            }
+        }
+        break;
+    }
+    case 5:
+        if (p->state.share_tab != TR_TAB_TAILSCALE) fuzz_click_rect(p, p->layout.tab_tailscale);
+        fuzz_click_rect(p, (r & 16U) ? p->layout.copy_btn : p->layout.qr_badge);
+        break;
+    case 6:
+        tr_panel_inject_pointer_axis(
+            p, ((r & 16U) ? 1.0 : -1.0) * (double)(12 + (fuzz_next(rng) % 48U)));
+        break;
+    case 7:
+        if (p->state.peer_count > 0) {
+            tr_rect_t row = tr_panel_peer_row_rect(&p->layout, (size_t)(fuzz_next(rng) % p->state.peer_count), p->scroll_y);
+            if (row.y >= p->layout.peers_card.y && row.y + row.h <= p->layout.peers_card.y + p->layout.peers_card.h) {
+                tr_rect_t btn = tr_panel_peer_action_btn_rect(&row);
+                fuzz_click_rect(p, (r & 16U) ? tr_panel_peer_name_hit_rect(&row, &btn) : btn);
+            }
+        }
+        break;
+    case 8:
+        fuzz_click_rect(p, (r & 16U) ? p->layout.footer_version : p->layout.launch_login_hit);
+        break;
+    default: {
+        uint64_t sub = fuzz_next(rng) % 3U;
+        if (sub == 0) {
+            tr_panel_inject_toplevel_configure(
+                p,
+                TR_PANEL_MIN_W + (int)(fuzz_next(rng) % (uint64_t)(TR_PANEL_MAX_W - TR_PANEL_MIN_W + 1)),
+                TR_PANEL_MIN_H + (int)(fuzz_next(rng) % (uint64_t)(TR_PANEL_MAX_H - TR_PANEL_MIN_H + 1)));
+        } else if (sub == 1) {
+            p->kbd_mods = 0x04U;
+            tr_panel_inject_keyboard_key(p, TR_KEY_C);
+            p->kbd_mods = 0;
+        } else {
+            tr_panel_inject_keyboard_key(p, TR_KEY_F5);
+        }
+        break;
+    }
+    }
+}

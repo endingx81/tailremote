@@ -300,6 +300,28 @@ static void unref_pw_list(tr_capture_pw_t *const *list, size_t n) {
     }
 }
 
+static void evict_closed_session_locked(tr_portal_session_t **stale_ps_out,
+                                        tr_capture_pw_t *stale_pws[TR_PORTAL_VDISP_MAX_SLOTS],
+                                        size_t *stale_n_out) {
+    *stale_ps_out = NULL;
+    *stale_n_out = 0;
+    if (g_portal_vdisp.session && !tr_portal_session_is_open(g_portal_vdisp.session)) {
+        *stale_ps_out = g_portal_vdisp.session;
+        g_portal_vdisp.session = NULL;
+        g_portal_vdisp.gen++;
+        *stale_n_out = drain_slots_locked(stale_pws);
+    }
+}
+
+static void release_evicted(tr_portal_session_t *stale_ps,
+                            tr_capture_pw_t *const *stale_pws,
+                            size_t stale_n) {
+    if (stale_ps) {
+        tr_portal_session_unref(stale_ps);
+    }
+    unref_pw_list(stale_pws, stale_n);
+}
+
 bool tr_portal_virtual_is_id(const char *id) {
     return id && (strcmp(id, TR_PORTAL_VIRTUAL_ID) == 0 || strcmp(id, "virtual") == 0);
 }
@@ -317,20 +339,16 @@ int tr_portal_virtual_ensure(int width, int height, int fps, float scale,
         return -1;
     }
 
+    tr_portal_session_t *stale_ps = NULL;
     tr_capture_pw_t *stale_pws[TR_PORTAL_VDISP_MAX_SLOTS];
     size_t stale_n = 0;
 
     pthread_mutex_lock(&g_vdisp_mu);
-    if (g_portal_vdisp.session && !tr_portal_session_is_open(g_portal_vdisp.session)) {
-        tr_portal_session_unref(g_portal_vdisp.session);
-        g_portal_vdisp.session = NULL;
-        g_portal_vdisp.gen++;
-        stale_n = drain_slots_locked(stale_pws);
-    }
+    evict_closed_session_locked(&stale_ps, stale_pws, &stale_n);
 
     if (!g_portal_vdisp.session) {
         pthread_mutex_unlock(&g_vdisp_mu);
-        unref_pw_list(stale_pws, stale_n);
+        release_evicted(stale_ps, stale_pws, stale_n);
 
         tr_portal_session_t *ps = tr_portal_session_open_virtual(false);
         if (!ps) {
@@ -342,6 +360,7 @@ int tr_portal_virtual_ensure(int width, int height, int fps, float scale,
         int32_t eff_h = caps.display_modes ? height : (sh > 0 ? (int32_t)sh : 1080);
         tr_portal_session_set_logical_size(ps, (uint32_t)eff_w, (uint32_t)eff_h);
 
+        stale_ps = NULL;
         stale_n = 0;
         pthread_mutex_lock(&g_vdisp_mu);
         if (g_portal_vdisp.session && tr_portal_session_is_open(g_portal_vdisp.session)) {
@@ -353,10 +372,10 @@ int tr_portal_virtual_ensure(int width, int height, int fps, float scale,
             }
             return 0;
         }
-        if (g_portal_vdisp.session) {
-            tr_portal_session_unref(g_portal_vdisp.session);
+        evict_closed_session_locked(&stale_ps, stale_pws, &stale_n);
+        if (stale_n == 0) {
+            stale_n = drain_slots_locked(stale_pws);
         }
-        stale_n = drain_slots_locked(stale_pws);
         g_portal_vdisp.session = ps;
         g_portal_vdisp.gen++;
         g_portal_vdisp.width = eff_w;
@@ -364,7 +383,7 @@ int tr_portal_virtual_ensure(int width, int height, int fps, float scale,
         g_portal_vdisp.fps = fps;
         g_portal_vdisp.scale = scale;
         pthread_mutex_unlock(&g_vdisp_mu);
-        unref_pw_list(stale_pws, stale_n);
+        release_evicted(stale_ps, stale_pws, stale_n);
 
         if (out_name && out_cap > 0) {
             snprintf(out_name, out_cap, "%s", TR_PORTAL_VIRTUAL_ID);
@@ -375,7 +394,7 @@ int tr_portal_virtual_ensure(int width, int height, int fps, float scale,
 
     if (!caps.display_modes) {
         pthread_mutex_unlock(&g_vdisp_mu);
-        unref_pw_list(stale_pws, stale_n);
+        release_evicted(stale_ps, stale_pws, stale_n);
         if (out_name && out_cap > 0) {
             snprintf(out_name, out_cap, "%s", TR_PORTAL_VIRTUAL_ID);
         }
@@ -391,7 +410,7 @@ int tr_portal_virtual_ensure(int width, int height, int fps, float scale,
         }
     }
     pthread_mutex_unlock(&g_vdisp_mu);
-    unref_pw_list(stale_pws, stale_n);
+    release_evicted(stale_ps, stale_pws, stale_n);
 
     bool all_ok = true;
     for (size_t i = 0; i < snap_n; ++i) {
@@ -451,15 +470,11 @@ int tr_portal_virtual_remove(const char *id) {
 
 bool tr_portal_virtual_get_display(int32_t *w_out, int32_t *h_out,
                                    int32_t *fps_out, float *scale_out) {
+    tr_portal_session_t *stale_ps = NULL;
     tr_capture_pw_t *stale_pws[TR_PORTAL_VDISP_MAX_SLOTS];
     size_t stale_n = 0;
     pthread_mutex_lock(&g_vdisp_mu);
-    if (g_portal_vdisp.session && !tr_portal_session_is_open(g_portal_vdisp.session)) {
-        tr_portal_session_unref(g_portal_vdisp.session);
-        g_portal_vdisp.session = NULL;
-        g_portal_vdisp.gen++;
-        stale_n = drain_slots_locked(stale_pws);
-    }
+    evict_closed_session_locked(&stale_ps, stale_pws, &stale_n);
     bool active = (g_portal_vdisp.session != NULL);
     if (active) {
         if (w_out) *w_out = g_portal_vdisp.width > 0 ? g_portal_vdisp.width : 1920;
@@ -468,20 +483,16 @@ bool tr_portal_virtual_get_display(int32_t *w_out, int32_t *h_out,
         if (scale_out) *scale_out = g_portal_vdisp.scale > 0.1f ? g_portal_vdisp.scale : 1.0f;
     }
     pthread_mutex_unlock(&g_vdisp_mu);
-    unref_pw_list(stale_pws, stale_n);
+    release_evicted(stale_ps, stale_pws, stale_n);
     return active;
 }
 
 tr_portal_session_t *tr_portal_virtual_acquire(uint32_t *req_w_out, uint32_t *req_h_out) {
+    tr_portal_session_t *stale_ps = NULL;
     tr_capture_pw_t *stale_pws[TR_PORTAL_VDISP_MAX_SLOTS];
     size_t stale_n = 0;
     pthread_mutex_lock(&g_vdisp_mu);
-    if (g_portal_vdisp.session && !tr_portal_session_is_open(g_portal_vdisp.session)) {
-        tr_portal_session_unref(g_portal_vdisp.session);
-        g_portal_vdisp.session = NULL;
-        g_portal_vdisp.gen++;
-        stale_n = drain_slots_locked(stale_pws);
-    }
+    evict_closed_session_locked(&stale_ps, stale_pws, &stale_n);
     tr_portal_session_t *ps = g_portal_vdisp.session
         ? tr_portal_session_ref(g_portal_vdisp.session)
         : NULL;
@@ -490,7 +501,7 @@ tr_portal_session_t *tr_portal_virtual_acquire(uint32_t *req_w_out, uint32_t *re
         if (req_h_out) *req_h_out = g_portal_vdisp.height > 0 ? (uint32_t)g_portal_vdisp.height : 0u;
     }
     pthread_mutex_unlock(&g_vdisp_mu);
-    unref_pw_list(stale_pws, stale_n);
+    release_evicted(stale_ps, stale_pws, stale_n);
     return ps;
 }
 

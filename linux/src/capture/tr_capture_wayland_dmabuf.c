@@ -17,13 +17,6 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
-#define TR_FOURCC(a, b, c, d) \
-    ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
-#define TR_DRM_FORMAT_ARGB8888 TR_FOURCC('A', 'R', '2', '4')
-#define TR_DRM_FORMAT_XRGB8888 TR_FOURCC('X', 'R', '2', '4')
-#define TR_DRM_FORMAT_ABGR8888 TR_FOURCC('A', 'B', '2', '4')
-#define TR_DRM_FORMAT_XBGR8888 TR_FOURCC('X', 'B', '2', '4')
-
 #define TR_GBM_BO_USE_RENDERING (1U << 2)
 #define TR_GBM_BO_USE_LINEAR    (1U << 4)
 

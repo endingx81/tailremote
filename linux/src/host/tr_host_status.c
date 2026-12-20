@@ -57,6 +57,13 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
 
     bool local = tr_host_is_local_request(host, req, is_direct_req);
     bool hevc = tr_encoder_supports_hevc();
+    bool cap_vdisp = tr_capture_supports_virtual_display();
+    bool cap_modes = cap_vdisp;
+    if (!cap_vdisp && tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
+        tr_portal_vdisp_caps_t pcaps = tr_portal_detect_vdisp_caps();
+        cap_vdisp = pcaps.virtual_displays;
+        cap_modes = pcaps.display_modes;
+    }
 
     tr_jb_t jb;
     tr_jb_init(&jb, 2048);
@@ -93,13 +100,6 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_str(&jb, "networkError", host->ts.error);
     tr_jb_kv_bool(&jb, "launchAtLogin", false);
     tr_jb_kv_bool(&jb, "remoteUnlock", false);
-    bool cap_vdisp = tr_capture_supports_virtual_display();
-    bool cap_modes = cap_vdisp;
-    if (!cap_vdisp && tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
-        tr_portal_vdisp_caps_t pcaps = tr_portal_detect_vdisp_caps();
-        cap_vdisp = pcaps.virtual_displays;
-        cap_modes = pcaps.display_modes;
-    }
     tr_jb_kv_bool(&jb, "displayModes", cap_modes);
     tr_jb_kv_bool(&jb, "virtualDisplays", cap_vdisp);
     tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", cap_vdisp);
@@ -112,17 +112,24 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
         memset(&rstats, 0, sizeof(rstats));
         if (s->rtc) tailrtc_get_stats(s->rtc, &rstats);
 
+        pthread_mutex_lock(&s->media_mu);
+        uint32_t frame_w = s->frame_width;
+        uint32_t frame_h = s->frame_height;
+        char backend[sizeof(s->backend)];
+        memcpy(backend, s->backend, sizeof(backend));
+        pthread_mutex_unlock(&s->media_mu);
+
         tr_jb_obj_begin(&jb);
         tr_jb_kv_str(&jb, "id", s->id);
         if (s->owner[0]) tr_jb_kv_str(&jb, "clientIp", s->owner);
         tr_jb_kv_bool(&jb, "direct", s->direct);
         tr_jb_kv_str(&jb, "connectionState", rstats.connected ? "connected" : "connecting");
         tr_jb_kv_str(&jb, "iceState", rstats.ice_connected ? "connected" : "checking");
-        tr_jb_kv_uint(&jb, "width", s->frame_width);
-        tr_jb_kv_uint(&jb, "height", s->frame_height);
+        tr_jb_kv_uint(&jb, "width", frame_w);
+        tr_jb_kv_uint(&jb, "height", frame_h);
         tr_jb_kv_int(&jb, "fps", s->fps);
         tr_jb_kv_uint(&jb, "framesEncoded", atomic_load(&s->frames_encoded));
-        if (s->backend[0]) tr_jb_kv_str(&jb, "encoder", s->backend);
+        if (backend[0]) tr_jb_kv_str(&jb, "encoder", backend);
         tr_jb_kv_str(&jb, "capture", atomic_load(&s->capture_dmabuf) ? "dmabuf" : "shm");
         if (!s->direct) {
             char npath[96] = {0};

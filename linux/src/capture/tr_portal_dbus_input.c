@@ -6,6 +6,8 @@
 
 #ifdef TAILREMOTE_HAS_SDBUS
 
+#include <stdarg.h>
+
 static int portal_send_notify_locked(tr_portal_session_t *ps, sd_bus_message *m) {
     if (!ps || !atomic_load(&ps->open) || !ps->bus || !m) {
         if (m) sd_bus_message_unref(m);
@@ -18,6 +20,35 @@ static int portal_send_notify_locked(tr_portal_session_t *ps, sd_bus_message *m)
         (void)sd_bus_flush(ps->bus);
     }
     return r < 0 ? -1 : 0;
+}
+
+static int portal_notify_call(void *ctx, const char *method, const char *extra_types, ...) {
+    tr_portal_session_t *ps = (tr_portal_session_t *)ctx;
+    pthread_mutex_lock(&ps->mu);
+    if (!atomic_load(&ps->open) || !ps->bus) {
+        pthread_mutex_unlock(&ps->mu);
+        return -1;
+    }
+    sd_bus_message *m = NULL;
+    int r = sd_bus_message_new_method_call(ps->bus, &m, TR_PORTAL_DEST, TR_PORTAL_PATH,
+                                           TR_PORTAL_IFACE_RD, method);
+    if (r >= 0) {
+        r = sd_bus_message_append(m, "oa{sv}", ps->session_handle, 0);
+    }
+    if (r >= 0 && extra_types && extra_types[0]) {
+        va_list ap;
+        va_start(ap, extra_types);
+        r = sd_bus_message_appendv(m, extra_types, ap);
+        va_end(ap);
+    }
+    if (r < 0) {
+        if (m) sd_bus_message_unref(m);
+        pthread_mutex_unlock(&ps->mu);
+        return -1;
+    }
+    r = portal_send_notify_locked(ps, m);
+    pthread_mutex_unlock(&ps->mu);
+    return r;
 }
 
 static void ops_ref(void *ctx) {
@@ -34,164 +65,31 @@ static void ops_stream_size(void *ctx, uint32_t *w, uint32_t *h) {
 
 static int ops_pointer_motion_abs(void *ctx, double x, double y) {
     tr_portal_session_t *ps = (tr_portal_session_t *)ctx;
-    pthread_mutex_lock(&ps->mu);
-    if (!atomic_load(&ps->open) || !ps->bus) {
-        pthread_mutex_unlock(&ps->mu);
-        return -1;
-    }
-    sd_bus_message *m = NULL;
-    int r = sd_bus_message_new_method_call(ps->bus, &m, TR_PORTAL_DEST, TR_PORTAL_PATH,
-                                           TR_PORTAL_IFACE_RD, "NotifyPointerMotionAbsolute");
-    if (r >= 0) {
-        r = sd_bus_message_append(m, "oa{sv}udd", ps->session_handle, 0,
-                                  ps->stream_node_id, x, y);
-    }
-    if (r < 0) {
-        if (m) sd_bus_message_unref(m);
-        pthread_mutex_unlock(&ps->mu);
-        return -1;
-    }
-    r = portal_send_notify_locked(ps, m);
-    pthread_mutex_unlock(&ps->mu);
-    return r;
+    return portal_notify_call(ctx, "NotifyPointerMotionAbsolute", "udd", ps->stream_node_id, x, y);
 }
 
 static int ops_pointer_motion(void *ctx, double dx, double dy) {
-    tr_portal_session_t *ps = (tr_portal_session_t *)ctx;
-    pthread_mutex_lock(&ps->mu);
-    if (!atomic_load(&ps->open) || !ps->bus) {
-        pthread_mutex_unlock(&ps->mu);
-        return -1;
-    }
-    sd_bus_message *m = NULL;
-    int r = sd_bus_message_new_method_call(ps->bus, &m, TR_PORTAL_DEST, TR_PORTAL_PATH,
-                                           TR_PORTAL_IFACE_RD, "NotifyPointerMotion");
-    if (r >= 0) {
-        r = sd_bus_message_append(m, "oa{sv}dd", ps->session_handle, 0, dx, dy);
-    }
-    if (r < 0) {
-        if (m) sd_bus_message_unref(m);
-        pthread_mutex_unlock(&ps->mu);
-        return -1;
-    }
-    r = portal_send_notify_locked(ps, m);
-    pthread_mutex_unlock(&ps->mu);
-    return r;
+    return portal_notify_call(ctx, "NotifyPointerMotion", "dd", dx, dy);
 }
 
 static int ops_pointer_button(void *ctx, int32_t button_evdev, uint32_t state) {
-    tr_portal_session_t *ps = (tr_portal_session_t *)ctx;
-    pthread_mutex_lock(&ps->mu);
-    if (!atomic_load(&ps->open) || !ps->bus) {
-        pthread_mutex_unlock(&ps->mu);
-        return -1;
-    }
-    sd_bus_message *m = NULL;
-    int r = sd_bus_message_new_method_call(ps->bus, &m, TR_PORTAL_DEST, TR_PORTAL_PATH,
-                                           TR_PORTAL_IFACE_RD, "NotifyPointerButton");
-    if (r >= 0) {
-        r = sd_bus_message_append(m, "oa{sv}iu", ps->session_handle, 0, button_evdev, state);
-    }
-    if (r < 0) {
-        if (m) sd_bus_message_unref(m);
-        pthread_mutex_unlock(&ps->mu);
-        return -1;
-    }
-    r = portal_send_notify_locked(ps, m);
-    pthread_mutex_unlock(&ps->mu);
-    return r;
+    return portal_notify_call(ctx, "NotifyPointerButton", "iu", button_evdev, state);
 }
 
 static int ops_pointer_axis(void *ctx, double dx, double dy) {
-    tr_portal_session_t *ps = (tr_portal_session_t *)ctx;
-    pthread_mutex_lock(&ps->mu);
-    if (!atomic_load(&ps->open) || !ps->bus) {
-        pthread_mutex_unlock(&ps->mu);
-        return -1;
-    }
-    sd_bus_message *m = NULL;
-    int r = sd_bus_message_new_method_call(ps->bus, &m, TR_PORTAL_DEST, TR_PORTAL_PATH,
-                                           TR_PORTAL_IFACE_RD, "NotifyPointerAxis");
-    if (r >= 0) {
-        r = sd_bus_message_append(m, "oa{sv}dd", ps->session_handle, 0, dx, dy);
-    }
-    if (r < 0) {
-        if (m) sd_bus_message_unref(m);
-        pthread_mutex_unlock(&ps->mu);
-        return -1;
-    }
-    r = portal_send_notify_locked(ps, m);
-    pthread_mutex_unlock(&ps->mu);
-    return r;
+    return portal_notify_call(ctx, "NotifyPointerAxis", "dd", dx, dy);
 }
 
 static int ops_pointer_axis_discrete(void *ctx, uint32_t axis, int32_t steps) {
-    tr_portal_session_t *ps = (tr_portal_session_t *)ctx;
-    pthread_mutex_lock(&ps->mu);
-    if (!atomic_load(&ps->open) || !ps->bus) {
-        pthread_mutex_unlock(&ps->mu);
-        return -1;
-    }
-    sd_bus_message *m = NULL;
-    int r = sd_bus_message_new_method_call(ps->bus, &m, TR_PORTAL_DEST, TR_PORTAL_PATH,
-                                           TR_PORTAL_IFACE_RD, "NotifyPointerAxisDiscrete");
-    if (r >= 0) {
-        r = sd_bus_message_append(m, "oa{sv}ui", ps->session_handle, 0, axis, steps);
-    }
-    if (r < 0) {
-        if (m) sd_bus_message_unref(m);
-        pthread_mutex_unlock(&ps->mu);
-        return -1;
-    }
-    r = portal_send_notify_locked(ps, m);
-    pthread_mutex_unlock(&ps->mu);
-    return r;
+    return portal_notify_call(ctx, "NotifyPointerAxisDiscrete", "ui", axis, steps);
 }
 
 static int ops_keyboard_keycode(void *ctx, int32_t keycode_evdev, uint32_t state) {
-    tr_portal_session_t *ps = (tr_portal_session_t *)ctx;
-    pthread_mutex_lock(&ps->mu);
-    if (!atomic_load(&ps->open) || !ps->bus) {
-        pthread_mutex_unlock(&ps->mu);
-        return -1;
-    }
-    sd_bus_message *m = NULL;
-    int r = sd_bus_message_new_method_call(ps->bus, &m, TR_PORTAL_DEST, TR_PORTAL_PATH,
-                                           TR_PORTAL_IFACE_RD, "NotifyKeyboardKeycode");
-    if (r >= 0) {
-        r = sd_bus_message_append(m, "oa{sv}iu", ps->session_handle, 0, keycode_evdev, state);
-    }
-    if (r < 0) {
-        if (m) sd_bus_message_unref(m);
-        pthread_mutex_unlock(&ps->mu);
-        return -1;
-    }
-    r = portal_send_notify_locked(ps, m);
-    pthread_mutex_unlock(&ps->mu);
-    return r;
+    return portal_notify_call(ctx, "NotifyKeyboardKeycode", "iu", keycode_evdev, state);
 }
 
 static int ops_keyboard_keysym(void *ctx, int32_t keysym, uint32_t state) {
-    tr_portal_session_t *ps = (tr_portal_session_t *)ctx;
-    pthread_mutex_lock(&ps->mu);
-    if (!atomic_load(&ps->open) || !ps->bus) {
-        pthread_mutex_unlock(&ps->mu);
-        return -1;
-    }
-    sd_bus_message *m = NULL;
-    int r = sd_bus_message_new_method_call(ps->bus, &m, TR_PORTAL_DEST, TR_PORTAL_PATH,
-                                           TR_PORTAL_IFACE_RD, "NotifyKeyboardKeysym");
-    if (r >= 0) {
-        r = sd_bus_message_append(m, "oa{sv}iu", ps->session_handle, 0, keysym, state);
-    }
-    if (r < 0) {
-        if (m) sd_bus_message_unref(m);
-        pthread_mutex_unlock(&ps->mu);
-        return -1;
-    }
-    r = portal_send_notify_locked(ps, m);
-    pthread_mutex_unlock(&ps->mu);
-    return r;
+    return portal_notify_call(ctx, "NotifyKeyboardKeysym", "iu", keysym, state);
 }
 
 const tr_portal_input_ops_t tr_portal_sdbus_input_ops = {

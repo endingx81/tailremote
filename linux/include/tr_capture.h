@@ -23,6 +23,18 @@ typedef struct {
 
 #define TR_FRAME_MAX_PLANES 4
 
+#define TR_FOURCC(a, b, c, d) \
+    ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
+#define TR_DRM_FORMAT_ARGB8888 TR_FOURCC('A', 'R', '2', '4')
+#define TR_DRM_FORMAT_XRGB8888 TR_FOURCC('X', 'R', '2', '4')
+#define TR_DRM_FORMAT_ABGR8888 TR_FOURCC('A', 'B', '2', '4')
+#define TR_DRM_FORMAT_XBGR8888 TR_FOURCC('X', 'B', '2', '4')
+#define TR_DRM_FORMAT_BGRA8888 TR_FOURCC('B', 'A', '2', '4')
+#define TR_DRM_FORMAT_BGRX8888 TR_FOURCC('B', 'X', '2', '4')
+#define TR_DRM_FORMAT_RGBA8888 TR_FOURCC('R', 'A', '2', '4')
+#define TR_DRM_FORMAT_RGBX8888 TR_FOURCC('R', 'X', '2', '4')
+#define TR_DRM_FORMAT_NV12     TR_FOURCC('N', 'V', '1', '2')
+
 typedef struct {
     uint32_t width;
     uint32_t height;

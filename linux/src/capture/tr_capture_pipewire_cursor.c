@@ -156,14 +156,50 @@ uint32_t tr_pw_build_buffer_meta_params(struct spa_pod_builder *b,
             (int32_t)(sizeof(struct spa_meta_cursor) + sizeof(struct spa_meta_bitmap) + 512 * 512 * 4)));
     return 2u;
 }
-#endif
 
-#define TR_FOURCC(a, b, c, d) \
-    ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
-#define TR_DRM_FORMAT_ARGB8888 TR_FOURCC('A', 'R', '2', '4')
-#define TR_DRM_FORMAT_XRGB8888 TR_FOURCC('X', 'R', '2', '4')
-#define TR_DRM_FORMAT_ABGR8888 TR_FOURCC('A', 'B', '2', '4')
-#define TR_DRM_FORMAT_XBGR8888 TR_FOURCC('X', 'B', '2', '4')
+void tr_pw_update_cursor_meta(tr_pw_cursor_state_t *cs,
+                              struct spa_buffer *buf,
+                              int32_t *out_x,
+                              int32_t *out_y,
+                              bool *out_has_pos) {
+    struct spa_meta *meta = spa_buffer_find_meta(buf, SPA_META_Cursor);
+    if (!meta || !meta->data || meta->size < sizeof(struct spa_meta_cursor)) {
+        return;
+    }
+    const struct spa_meta_cursor *mc = (const struct spa_meta_cursor *)meta->data;
+    bool has_bitmap_hdr = false;
+    uint32_t spa_bitmap_fmt = 0u;
+    uint32_t bmp_w = 0u;
+    uint32_t bmp_h = 0u;
+    uint32_t bmp_stride = 0u;
+    uint32_t bmp_offset = 0u;
+    const uint8_t *px = NULL;
+    size_t px_avail = 0u;
+
+    if (mc->bitmap_offset >= sizeof(struct spa_meta_cursor) &&
+        mc->bitmap_offset + sizeof(struct spa_meta_bitmap) <= meta->size) {
+        const struct spa_meta_bitmap *mb =
+            (const struct spa_meta_bitmap *)((const uint8_t *)mc + mc->bitmap_offset);
+        has_bitmap_hdr = true;
+        spa_bitmap_fmt = mb->format;
+        bmp_w = mb->size.width;
+        bmp_h = mb->size.height;
+        bmp_stride = mb->stride > 0 ? (uint32_t)mb->stride : 0u;
+        bmp_offset = mb->offset;
+        size_t data_off = (size_t)mc->bitmap_offset + (size_t)mb->offset;
+        if (mb->offset >= sizeof(struct spa_meta_bitmap) && data_off < meta->size) {
+            px = (const uint8_t *)mc + data_off;
+            px_avail = meta->size - data_off;
+        }
+    }
+
+    tr_pw_cursor_state_handle_meta(
+        cs, mc->id, mc->position.x, mc->position.y,
+        has_bitmap_hdr, spa_bitmap_fmt, bmp_w, bmp_h, bmp_stride, bmp_offset,
+        mc->hotspot.x, mc->hotspot.y, px, px_avail,
+        out_x, out_y, out_has_pos);
+}
+#endif
 
 uint32_t tr_pw_spa_format_to_drm(uint32_t spa_video_format) {
     switch (spa_video_format) {

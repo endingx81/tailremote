@@ -95,6 +95,32 @@ static bool build_request_path(sd_bus *bus, const char *token, char *out, size_t
     return n > 0 && (size_t)n < cap;
 }
 
+static void sd_bus_read_variant_str(sd_bus_message *m, char *out, size_t cap) {
+    const char *val = NULL;
+    if (sd_bus_message_enter_container(m, 'v', "s") > 0) {
+        if (sd_bus_message_read(m, "s", &val) > 0 && val) {
+            snprintf(out, cap, "%s", val);
+        }
+        sd_bus_message_exit_container(m);
+    } else {
+        sd_bus_message_skip(m, "v");
+    }
+}
+
+static bool portal_new_request(sd_bus *bus, const char *prefix, const char *iface,
+                               const char *method, char *req_tok, size_t req_tok_cap,
+                               char *req_path, size_t req_path_cap,
+                               sd_bus_message **out_msg, uint64_t *seq_out) {
+    uint64_t seq = (uint64_t)atomic_fetch_add(&g_req_seq, 1);
+    if (seq_out) *seq_out = seq;
+    snprintf(req_tok, req_tok_cap, "%s_%ld_%llu", prefix, (long)getpid(), (unsigned long long)seq);
+    if (!build_request_path(bus, req_tok, req_path, req_path_cap)) {
+        return false;
+    }
+    return sd_bus_message_new_method_call(bus, out_msg, TR_PORTAL_DEST, TR_PORTAL_PATH,
+                                          iface, method) >= 0;
+}
+
 typedef struct {
     bool done;
     uint32_t response;
@@ -147,15 +173,7 @@ static void parse_streams_array(sd_bus_message *m, portal_resp_t *resp) {
                             sd_bus_message_skip(m, "v");
                         }
                     } else if (strcmp(k, "mapping_id") == 0) {
-                        const char *mid = NULL;
-                        if (sd_bus_message_enter_container(m, 'v', "s") > 0) {
-                            if (sd_bus_message_read(m, "s", &mid) > 0 && mid) {
-                                snprintf(mapping_id, sizeof(mapping_id), "%s", mid);
-                            }
-                            sd_bus_message_exit_container(m);
-                        } else {
-                            sd_bus_message_skip(m, "v");
-                        }
+                        sd_bus_read_variant_str(m, mapping_id, sizeof(mapping_id));
                     } else {
                         sd_bus_message_skip(m, "v");
                     }
@@ -201,25 +219,9 @@ static int on_portal_response(sd_bus_message *m, void *userdata, sd_bus_error *r
                 continue;
             }
             if (strcmp(key, "session_handle") == 0) {
-                const char *val = NULL;
-                if (sd_bus_message_enter_container(m, 'v', "s") > 0) {
-                    if (sd_bus_message_read(m, "s", &val) > 0 && val) {
-                        snprintf(resp->session_handle, sizeof(resp->session_handle), "%s", val);
-                    }
-                    sd_bus_message_exit_container(m);
-                } else {
-                    sd_bus_message_skip(m, "v");
-                }
+                sd_bus_read_variant_str(m, resp->session_handle, sizeof(resp->session_handle));
             } else if (strcmp(key, "restore_token") == 0) {
-                const char *val = NULL;
-                if (sd_bus_message_enter_container(m, 'v', "s") > 0) {
-                    if (sd_bus_message_read(m, "s", &val) > 0 && val) {
-                        snprintf(resp->restore_token, sizeof(resp->restore_token), "%s", val);
-                    }
-                    sd_bus_message_exit_container(m);
-                } else {
-                    sd_bus_message_skip(m, "v");
-                }
+                sd_bus_read_variant_str(m, resp->restore_token, sizeof(resp->restore_token));
             } else if (strcmp(key, "streams") == 0) {
                 if (sd_bus_message_enter_container(m, 'v', "a(ua{sv})") > 0) {
                     parse_streams_array(m, resp);
@@ -302,21 +304,16 @@ static bool portal_call_and_wait(sd_bus *bus, sd_bus_message *call,
 }
 
 static bool portal_step_create_session(sd_bus *bus, char *handle_out, size_t handle_cap) {
-    uint64_t seq = (uint64_t)atomic_fetch_add(&g_req_seq, 1);
     char req_tok[64];
     char sess_tok[64];
     char req_path[256];
-    snprintf(req_tok, sizeof(req_tok), "tr_req_%ld_%llu", (long)getpid(), (unsigned long long)seq);
-    snprintf(sess_tok, sizeof(sess_tok), "tr_sess_%ld_%llu", (long)getpid(), (unsigned long long)seq);
-    if (!build_request_path(bus, req_tok, req_path, sizeof(req_path))) {
-        return false;
-    }
-
+    uint64_t seq = 0;
     sd_bus_message *m = NULL;
-    if (sd_bus_message_new_method_call(bus, &m, TR_PORTAL_DEST, TR_PORTAL_PATH,
-                                       TR_PORTAL_IFACE_RD, "CreateSession") < 0) {
+    if (!portal_new_request(bus, "tr_req", TR_PORTAL_IFACE_RD, "CreateSession",
+                            req_tok, sizeof(req_tok), req_path, sizeof(req_path), &m, &seq)) {
         return false;
     }
+    snprintf(sess_tok, sizeof(sess_tok), "tr_sess_%ld_%llu", (long)getpid(), (unsigned long long)seq);
     int r = sd_bus_message_append(m, "a{sv}", 2,
                                   "handle_token", "s", req_tok,
                                   "session_handle_token", "s", sess_tok);
@@ -337,17 +334,11 @@ static bool portal_step_create_session(sd_bus *bus, char *handle_out, size_t han
 
 static bool portal_step_select_devices(sd_bus *bus, const char *session_handle,
                                        const char *restore_token) {
-    uint64_t seq = (uint64_t)atomic_fetch_add(&g_req_seq, 1);
     char req_tok[64];
     char req_path[256];
-    snprintf(req_tok, sizeof(req_tok), "tr_dev_%ld_%llu", (long)getpid(), (unsigned long long)seq);
-    if (!build_request_path(bus, req_tok, req_path, sizeof(req_path))) {
-        return false;
-    }
-
     sd_bus_message *m = NULL;
-    if (sd_bus_message_new_method_call(bus, &m, TR_PORTAL_DEST, TR_PORTAL_PATH,
-                                       TR_PORTAL_IFACE_RD, "SelectDevices") < 0) {
+    if (!portal_new_request(bus, "tr_dev", TR_PORTAL_IFACE_RD, "SelectDevices",
+                            req_tok, sizeof(req_tok), req_path, sizeof(req_path), &m, NULL)) {
         return false;
     }
     int r = 0;
@@ -376,17 +367,11 @@ static bool portal_step_select_devices(sd_bus *bus, const char *session_handle,
 
 static bool portal_step_select_sources_mode(sd_bus *bus, const char *session_handle,
                                             uint32_t source_types, uint32_t cursor_mode) {
-    uint64_t seq = (uint64_t)atomic_fetch_add(&g_req_seq, 1);
     char req_tok[64];
     char req_path[256];
-    snprintf(req_tok, sizeof(req_tok), "tr_src_%ld_%llu", (long)getpid(), (unsigned long long)seq);
-    if (!build_request_path(bus, req_tok, req_path, sizeof(req_path))) {
-        return false;
-    }
-
     sd_bus_message *m = NULL;
-    if (sd_bus_message_new_method_call(bus, &m, TR_PORTAL_DEST, TR_PORTAL_PATH,
-                                       TR_PORTAL_IFACE_SC, "SelectSources") < 0) {
+    if (!portal_new_request(bus, "tr_src", TR_PORTAL_IFACE_SC, "SelectSources",
+                            req_tok, sizeof(req_tok), req_path, sizeof(req_path), &m, NULL)) {
         return false;
     }
     int r = sd_bus_message_append(m, "oa{sv}", session_handle, 4,
@@ -415,17 +400,11 @@ static bool portal_step_select_sources(sd_bus *bus, const char *session_handle,
 }
 
 static bool portal_step_start(sd_bus *bus, const char *session_handle, portal_resp_t *resp_out) {
-    uint64_t seq = (uint64_t)atomic_fetch_add(&g_req_seq, 1);
     char req_tok[64];
     char req_path[256];
-    snprintf(req_tok, sizeof(req_tok), "tr_start_%ld_%llu", (long)getpid(), (unsigned long long)seq);
-    if (!build_request_path(bus, req_tok, req_path, sizeof(req_path))) {
-        return false;
-    }
-
     sd_bus_message *m = NULL;
-    if (sd_bus_message_new_method_call(bus, &m, TR_PORTAL_DEST, TR_PORTAL_PATH,
-                                       TR_PORTAL_IFACE_RD, "Start") < 0) {
+    if (!portal_new_request(bus, "tr_start", TR_PORTAL_IFACE_RD, "Start",
+                            req_tok, sizeof(req_tok), req_path, sizeof(req_path), &m, NULL)) {
         return false;
     }
     int r = sd_bus_message_append(m, "osa{sv}", session_handle, "", 1,

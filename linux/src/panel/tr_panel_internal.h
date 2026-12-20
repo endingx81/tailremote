@@ -209,4 +209,33 @@ void tr_panel_fractional_detach(tr_wl_panel_t *p);
 void tr_panel_fractional_disconnect(tr_wl_panel_t *p);
 void tr_panel_apply_surface_scale(tr_wl_panel_t *p, bool use_viewport);
 void tr_panel_apply_window_geometry_and_input(tr_wl_panel_t *p);
+void tr_panel_theme_watch_init(tr_wl_panel_t *p);
+void tr_panel_theme_watch_handle(tr_wl_panel_t *p);
+void tr_panel_inject_pointer_motion(tr_wl_panel_t *p, double sx, double sy);
+void tr_panel_inject_pointer_button(tr_wl_panel_t *p, bool pressed);
+void tr_panel_inject_pointer_axis(tr_wl_panel_t *p, double delta);
+void tr_panel_inject_keyboard_key(tr_wl_panel_t *p, uint32_t key);
+void tr_panel_inject_toplevel_configure(tr_wl_panel_t *p, int32_t width, int32_t height);
 void tr_panel_fuzz_step(tr_wl_panel_t *p, uint64_t *rng);
+
+#define TR_KEY_ESC       1
+#define TR_KEY_1         2
+#define TR_KEY_9         10
+#define TR_KEY_0         11
+#define TR_KEY_BACKSPACE 14
+#define TR_KEY_Q         16
+#define TR_KEY_R         19
+#define TR_KEY_ENTER     28
+#define TR_KEY_C         46
+#define TR_KEY_F5        63
+#define TR_KEY_KP7       71
+#define TR_KEY_KP8       72
+#define TR_KEY_KP9       73
+#define TR_KEY_KP4       75
+#define TR_KEY_KP5       76
+#define TR_KEY_KP6       77
+#define TR_KEY_KP1       79
+#define TR_KEY_KP2       80
+#define TR_KEY_KP3       81
+#define TR_KEY_KP0       82
+#define TR_KEY_KPENTER   96

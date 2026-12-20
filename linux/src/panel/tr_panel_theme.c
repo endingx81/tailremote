@@ -1,10 +1,12 @@
-#include "tr_panel_theme.h"
+#include "tr_panel_internal.h"
 
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
+#include <unistd.h>
 
 #ifdef TAILREMOTE_HAS_SDBUS
 #include <systemd/sd-bus.h>
@@ -248,4 +250,72 @@ void tr_panel_load_theme(const char *explicit_theme_path, tr_omarchy_theme_t *ou
     if (tr_panel_query_portal_appearance(&portal)) {
         tr_panel_theme_from_portal(desktop, &portal, out);
     }
+}
+
+static void rearm_theme_watch(tr_wl_panel_t *p) {
+    if (p->inotify_fd < 0 || !p->config_base[0]) return;
+    if (p->wd_theme >= 0) {
+        inotify_rm_watch(p->inotify_fd, p->wd_theme);
+        p->wd_theme = -1;
+    }
+    char theme_dir[PATH_MAX];
+    snprintf(theme_dir, sizeof(theme_dir), "%s/omarchy/current/theme", p->config_base);
+    p->wd_theme = inotify_add_watch(
+        p->inotify_fd, theme_dir,
+        IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE_SELF | IN_MOVE_SELF);
+}
+
+static void rearm_current_watch(tr_wl_panel_t *p) {
+    if (p->inotify_fd < 0 || !p->config_base[0]) return;
+    if (p->wd_current >= 0) {
+        inotify_rm_watch(p->inotify_fd, p->wd_current);
+        p->wd_current = -1;
+    }
+    char current_dir[PATH_MAX];
+    snprintf(current_dir, sizeof(current_dir), "%s/omarchy/current", p->config_base);
+    p->wd_current = inotify_add_watch(
+        p->inotify_fd, current_dir,
+        IN_CREATE | IN_MOVED_TO | IN_MODIFY | IN_ATTRIB | IN_DELETE);
+}
+
+void tr_panel_theme_watch_init(tr_wl_panel_t *p) {
+    p->inotify_fd = -1;
+    p->wd_current = -1;
+    p->wd_theme = -1;
+    if (!tr_panel_is_omarchy_session() || (p->cfg.theme_path && p->cfg.theme_path[0])) {
+        return;
+    }
+    if (!tr_omarchy_resolve_base(p->config_base, sizeof(p->config_base))) {
+        return;
+    }
+    p->inotify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (p->inotify_fd < 0) return;
+
+    rearm_current_watch(p);
+    rearm_theme_watch(p);
+}
+
+void tr_panel_theme_watch_handle(tr_wl_panel_t *p) {
+    if (p->inotify_fd < 0) return;
+    char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+    bool changed = false;
+    for (;;) {
+        ssize_t n = read(p->inotify_fd, buf, sizeof(buf));
+        if (n <= 0) break;
+        changed = true;
+    }
+    if (!changed) return;
+
+    char resolved_base[PATH_MAX];
+    if (tr_omarchy_resolve_base(resolved_base, sizeof(resolved_base)) &&
+        strcmp(resolved_base, p->config_base) != 0) {
+        snprintf(p->config_base, sizeof(p->config_base), "%s", resolved_base);
+        rearm_current_watch(p);
+    }
+    rearm_theme_watch(p);
+    tr_omarchy_theme_t next;
+    tr_panel_load_theme(p->cfg.theme_path, &next);
+    p->theme = next;
+    tr_panel_build_palette(&p->theme, &p->pal);
+    p->dirty = true;
 }

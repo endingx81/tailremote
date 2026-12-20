@@ -7,6 +7,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef TAILREMOTE_HAS_PIPEWIRE
+#include <spa/param/video/raw.h>
+struct spa_buffer;
+struct spa_fraction;
+struct spa_pod;
+struct spa_pod_builder;
+struct spa_rectangle;
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -125,6 +134,30 @@ void tr_capture_pw_get_size(tr_capture_pw_t *pw, uint32_t *w, uint32_t *h);
 void tr_capture_pw_set_show_cursor(tr_capture_pw_t *pw, bool show);
 void tr_capture_pw_disable_dmabuf(tr_capture_pw_t *pw);
 void tr_capture_pw_destroy(tr_capture_pw_t *pw);
+
+#ifdef TAILREMOTE_HAS_PIPEWIRE
+uint32_t tr_pw_build_enum_format_params(struct spa_pod_builder *b,
+                                        const struct spa_pod *params[4],
+                                        uint32_t target_fps,
+                                        bool offer_dmabuf,
+                                        bool fixated_mod,
+                                        uint64_t mod,
+                                        enum spa_video_format fix_fmt,
+                                        const struct spa_rectangle *fix_size,
+                                        const struct spa_fraction *fix_fps,
+                                        uint32_t req_w,
+                                        uint32_t req_h);
+
+uint32_t tr_pw_build_buffer_meta_params(struct spa_pod_builder *b,
+                                        const struct spa_pod **out,
+                                        bool allow_dmabuf);
+
+void tr_pw_update_cursor_meta(tr_pw_cursor_state_t *cs,
+                              struct spa_buffer *buf,
+                              int32_t *out_x,
+                              int32_t *out_y,
+                              bool *out_has_pos);
+#endif
 
 #ifdef __cplusplus
 }

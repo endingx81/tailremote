@@ -622,17 +622,7 @@ void tr_input_release_all(tr_input_t *in) {
         bool need_flush = false;
 
         if (in->vptr && in->held_buttons != 0) {
-            for (uint32_t idx = 0; idx <= 4u; ++idx) {
-                if (in->held_buttons & (1u << idx)) {
-                    const uint32_t code = dom_button_to_evdev(idx);
-                    if (code != 0) {
-                        zwlr_virtual_pointer_v1_button(
-                            in->vptr, ts, code, WL_POINTER_BUTTON_STATE_RELEASED);
-                    }
-                }
-            }
-            in->held_buttons = 0;
-            zwlr_virtual_pointer_v1_frame(in->vptr);
+            release_held_buttons_locked(in);
             need_flush = true;
         }
 
