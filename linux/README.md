@@ -24,13 +24,13 @@ Enable HTTPS Certificates in your [Tailscale Admin Console](https://login.tailsc
 These environments are actively tested on real hardware and receive full bugfix support:
 
 | Environment | Packaging | Capture & Input | Audio | Virtual Display | Hardware Video |
-| :--- | :--- | :--- | :---: | :---: | :--- |
-| **Hyprland** (Omarchy / Arch) | `.pkg.tar.zst` | Native Wayland / wlroots | PipeWire | Yes (`--headless`) | NVENC / VA-API (Intel & AMD) / SW |
-| **Sway** (Arch / Ubuntu / Debian) | `.pkg.tar.zst` / `.deb` | Native Wayland / wlroots | PipeWire | No | NVENC / VA-API / SW |
-| **GNOME Wayland** (Ubuntu 24.04+ / Arch) | `.deb` / `.pkg.tar.zst` | `xdg-desktop-portal` + PipeWire | PipeWire | No | NVENC / VA-API / SW |
-| **KDE Plasma 6 Wayland** (Arch / Ubuntu / Debian) | `.pkg.tar.zst` / `.deb` | `xdg-desktop-portal` + PipeWire | PipeWire | No | NVENC / VA-API / SW |
+| :--- | :--- | :--- | :---: | :--- | :--- |
+| **Hyprland** (Omarchy / Arch) | `.pkg.tar.zst` | Native Wayland / wlroots | PipeWire | Yes (`--headless` + Match Screen) | NVENC / VA-API (Intel & AMD) / SW |
+| **Sway** (Arch / Ubuntu / Debian) | `.pkg.tar.zst` / `.deb` | Native Wayland / wlroots | PipeWire | Yes (`swaymsg` + Match Screen) | NVENC / VA-API / SW |
+| **GNOME Wayland** (Ubuntu 24.04+ / Arch) | `.deb` / `.pkg.tar.zst` | `xdg-desktop-portal` + PipeWire | PipeWire | Yes (Portal `VIRTUAL` + Match Screen) | NVENC / VA-API / SW |
+| **KDE Plasma 6 Wayland** (Arch / Ubuntu / Debian) | `.pkg.tar.zst` / `.deb` | `xdg-desktop-portal` + PipeWire | PipeWire | Plasma 6.5+ (Match Screen on 6.8+) | NVENC / VA-API / SW |
 
-*GNOME and KDE show a one-time system permission dialog on first connect to authorize screen capture and remote input (persisted automatically). Display wake (DPMS) is currently Hyprland-only; sleep inhibit works across all supported Wayland sessions.*
+*GNOME and KDE show a one-time system permission dialog on first connect (and on first virtual display creation) and remember approval automatically afterward; an active unlocked session is required on GNOME. Display wake (DPMS) works on Hyprland and Sway; sleep inhibit works across all supported Wayland sessions.*
 
 ### Best-Effort
 
@@ -44,7 +44,6 @@ May work via standard Wayland protocols, without per-compositor guarantees:
 
 - **X11 sessions** (Wayland only).
 - Legacy distributions without PipeWire and `xdg-desktop-portal`.
-- Headless virtual displays outside Hyprland.
 
 ## Requesting New Distros or Compositors
 

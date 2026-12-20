@@ -358,7 +358,9 @@ export function installPanels({
     // Render cached displays immediately on open.
     renderDisplayList(hostSnapshot);
 
-    const showModes = hostSnapshot.displayModes !== false;
+    const showModes =
+      hostSnapshot.displayModes !== false &&
+      (hostSnapshot.platform !== 'linux' || Boolean(getDisplay()?.isVirtual));
     let modeHost = null;
     const geometryChanged = (a, b) =>
       !a || !b || a.width !== b.width || a.height !== b.height || a.pixelWidth !== b.pixelWidth || a.pixelHeight !== b.pixelHeight;
