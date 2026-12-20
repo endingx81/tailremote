@@ -10,6 +10,33 @@
 
 #include "tailrtc_platform.h"
 
+static inline uint16_t tailrtc_rd_be16(const uint8_t *p)
+{
+    return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
+}
+
+static inline uint32_t tailrtc_rd_be32(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) |
+           ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8)  |
+           (uint32_t)p[3];
+}
+
+static inline void tailrtc_wr_be16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)((v >> 8) & 0xFFu);
+    p[1] = (uint8_t)(v & 0xFFu);
+}
+
+static inline void tailrtc_wr_be32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)((v >> 24) & 0xFFu);
+    p[1] = (uint8_t)((v >> 16) & 0xFFu);
+    p[2] = (uint8_t)((v >> 8) & 0xFFu);
+    p[3] = (uint8_t)(v & 0xFFu);
+}
+
 /* ---- Slab ring buffer (zero malloc on hot RTP send path) ---- */
 #define TAILRTC_SLAB_SLOTS 2048u
 #define TAILRTC_SLAB_MASK  (TAILRTC_SLAB_SLOTS - 1u)
@@ -293,6 +320,16 @@ void tailrtc_rtp_sender_set_twcc(tailrtc_rtp_sender_t *sender,
 
 size_t tailrtc_rtp_sender_header_len(const tailrtc_rtp_sender_t *sender);
 uint8_t tailrtc_rtp_sender_twcc_offset(const tailrtc_rtp_sender_t *sender);
+size_t tailrtc_rtp_effective_max_payload(const tailrtc_rtp_sender_t *sender);
+
+typedef struct tailrtc_nal_cursor_s {
+    const uint8_t *buf;
+    size_t len;
+    size_t off;
+    int is_avcc;
+} tailrtc_nal_cursor_t;
+
+int tailrtc_nal_next(tailrtc_nal_cursor_t *cur, const uint8_t **out_ptr, size_t *out_len);
 
 typedef uint8_t *(*tailrtc_rtp_acquire_buf_t)(void *ctx, size_t *out_cap);
 typedef int (*tailrtc_rtp_commit_buf_t)(void *ctx, size_t pkt_len);
@@ -535,7 +572,6 @@ struct tailrtc_s {
     uint32_t tx_mid_frame_ts;
     uint64_t socket_stall_since_ms;
     uint64_t last_impairment_us;
-    uint64_t last_slab_flush_ms;
     int playout_elevated;
     tailrtc_bwe_t bwe;
     tailrtc_rtp_hist_entry_t rtp_history[TAILRTC_HISTORY_SLOTS];

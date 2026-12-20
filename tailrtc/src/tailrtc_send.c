@@ -78,80 +78,19 @@ static int slab_commit_cb(void *vctx, size_t pkt_len)
     return 0;
 }
 
-static size_t send_effective_max_payload(const tailrtc_rtp_sender_t *sender)
-{
-    size_t hdr_len = tailrtc_rtp_sender_header_len(sender);
-    size_t ext = (hdr_len > 12u) ? (hdr_len - 12u) : 0u;
-    return (size_t)sender->max_payload > ext + 16u
-        ? ((size_t)sender->max_payload - ext)
-        : (size_t)sender->max_payload;
-}
-
-static int next_nal_len(const uint8_t *buf, size_t len, int is_avcc, size_t *off, size_t *out_len)
-{
-    if (is_avcc) {
-        if (*off + 4u > len) {
-            return 0;
-        }
-        uint32_t nlen = ((uint32_t)buf[*off] << 24) |
-                        ((uint32_t)buf[*off + 1u] << 16) |
-                        ((uint32_t)buf[*off + 2u] << 8) |
-                        (uint32_t)buf[*off + 3u];
-        *off += 4u;
-        if (nlen == 0u || (size_t)nlen > len - *off) {
-            *off = len;
-            return 0;
-        }
-        *out_len = (size_t)nlen;
-        *off += (size_t)nlen;
-        return 1;
-    }
-
-    size_t i = *off;
-    while (i + 3u <= len) {
-        size_t sc_len = 0;
-        if (i + 4u <= len && buf[i] == 0 && buf[i + 1u] == 0 && buf[i + 2u] == 0 && buf[i + 3u] == 1) {
-            sc_len = 4u;
-        } else if (buf[i] == 0 && buf[i + 1u] == 0 && buf[i + 2u] == 1) {
-            sc_len = 3u;
-        } else {
-            i++;
-            continue;
-        }
-        size_t nal_start = i + sc_len;
-        size_t j = nal_start;
-        while (j + 3u <= len) {
-            if ((j + 4u <= len && buf[j] == 0 && buf[j + 1u] == 0 && buf[j + 2u] == 0 && buf[j + 3u] == 1) ||
-                (buf[j] == 0 && buf[j + 1u] == 0 && buf[j + 2u] == 1)) {
-                break;
-            }
-            j++;
-        }
-        size_t nal_end = (j + 3u <= len) ? j : len;
-        *off = nal_end;
-        if (nal_end > nal_start) {
-            *out_len = nal_end - nal_start;
-            return 1;
-        }
-        i = nal_end;
-    }
-    *off = len;
-    return 0;
-}
-
 uint32_t tailrtc_video_frame_packet_count(const tailrtc_rtp_sender_t *sender,
                                           const tailrtc_video_frame_t *frame)
 {
     if (!sender || !frame || !frame->data || frame->len == 0) {
         return 0u;
     }
-    size_t off = 0;
+    tailrtc_nal_cursor_t cursor = { frame->data, frame->len, 0, frame->is_avcc ? 1 : 0 };
     size_t nal_len = 0;
-    if (!next_nal_len(frame->data, frame->len, frame->is_avcc ? 1 : 0, &off, &nal_len)) {
+    if (!tailrtc_nal_next(&cursor, NULL, &nal_len)) {
         return 0u;
     }
 
-    size_t max_pay = send_effective_max_payload(sender);
+    size_t max_pay = tailrtc_rtp_effective_max_payload(sender);
     if (max_pay <= 3u) {
         return UINT32_MAX;
     }
@@ -192,7 +131,7 @@ uint32_t tailrtc_video_frame_packet_count(const tailrtc_rtp_sender_t *sender,
             size_t pay = nal_len - 1u;
             total += (uint64_t)((pay + max_frag - 1u) / max_frag);
         }
-    } while (next_nal_len(frame->data, frame->len, frame->is_avcc ? 1 : 0, &off, &nal_len));
+    } while (tailrtc_nal_next(&cursor, NULL, &nal_len));
 
     return (total > UINT32_MAX) ? UINT32_MAX : (uint32_t)total;
 }
@@ -286,4 +225,26 @@ int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *fra
     }
 
     return pkts;
+}
+
+int tailrtc_send_datachannel(tailrtc_t *rtc, const char *utf8, size_t len)
+{
+    if (!rtc || !rtc->sctp || (!utf8 && len > 0)) {
+        return -1;
+    }
+    uint32_t effective_max = atomic_load_explicit(&rtc->peer_max_dc_msg_size, memory_order_acquire);
+    if (effective_max == 0u || effective_max > TAILRTC_SCTP_MAX_MSG_SIZE) {
+        effective_max = TAILRTC_SCTP_MAX_MSG_SIZE;
+    }
+    if (len > effective_max) {
+        return -1;
+    }
+    if (!atomic_load_explicit(&rtc->connected, memory_order_acquire)) {
+        return -2;
+    }
+    int rc = tailrtc_sctp_enqueue_text(rtc->sctp, utf8, len);
+    if (rc == 0) {
+        tailrtc_wake_io_thread(rtc);
+    }
+    return rc;
 }

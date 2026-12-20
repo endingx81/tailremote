@@ -560,12 +560,8 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
                         rtc->pacer_tokens_bytes = clean_lan ? max_burst_bytes : 0.0;
                     }
                     atomic_fetch_add_explicit(&rtc->tx_slab.drops, dropped, memory_order_relaxed);
-                    rtc->last_slab_flush_ms = now_ms;
                     atomic_store_explicit(&rtc->slab_kf_pending, 1, memory_order_release);
-                    if (!slot) {
-                        break;
-                    }
-                    continue;
+                    break;
                 }
             }
             if (!(clean_lan && rtc->tx_mid_frame)) {

@@ -633,7 +633,6 @@ static void test_stale_flush_sets_pending_and_retries(void)
     tailrtc_t *rtc = alloc_test_rtc(&cb);
 
     uint64_t now = tailrtc_now_ms();
-    rtc->last_slab_flush_ms = now;
     atomic_store(&rtc->last_kf_req_ms, now == 0 ? 1ULL : now);
     rtc->pacer_tokens_bytes = -1000.0;
     rtc->pacer_last_us = tailrtc_now_us();
