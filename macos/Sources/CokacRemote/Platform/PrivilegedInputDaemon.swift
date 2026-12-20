@@ -20,6 +20,18 @@ enum PrivilegedDaemonService {
         if enabled {
             try service.register()
         } else {
+            // The login window job is installed and removed by this daemon, so it has
+            // to go first; without the daemon nothing could remove it afterwards.
+            if PreLoginAccess.isEnabled {
+                do {
+                    try PreLoginControl.setEnabled(false)
+                } catch {
+                    throw PreLoginError(
+                        "Remote access at the login window is still on and could not be turned off "
+                        + "(\(error.localizedDescription)). Turn it off first, then try again."
+                    )
+                }
+            }
             try service.unregister()
         }
     }
@@ -415,6 +427,7 @@ enum PrivilegedInputDaemon {
         }
         chmod(path, 0o666)
         NSLog("CokacRemote daemon: listening on %@", path)
+        PreLoginAccess.refreshAgentIfInstalled(source: preLoginSource)
 
         let acceptQueue = DispatchQueue(label: "com.cokacdir.cokacremote.daemon.accept", qos: .userInteractive)
         let monitorQueue = DispatchQueue(label: "com.cokacdir.cokacremote.daemon.console-monitor", qos: .userInteractive)
@@ -528,8 +541,64 @@ enum PrivilegedInputDaemon {
                     for session in sessions.values { session.releaseHeld() }
                     sessions.removeAll()
                 }
+            },
+            onCommand: { request in
+                PreLoginAccess.handleDaemonCommand(
+                    request,
+                    peerIsAdmin: PreLoginAccess.isAdministrator(uid: peerUID),
+                    peer: String(peerUID),
+                    source: preLoginSource
+                )
             }
         )
+    }
+
+    /// The app this daemon belongs to, and the test a copy of it must pass before the
+    /// daemon lets it run as root at the login window: a complete, unmodified bundle
+    /// signed as this very program is.
+    static var preLoginSource: PreLoginAccess.Source {
+        PreLoginAccess.Source(
+            bundle: Bundle.main.bundleURL,
+            isGenuine: isGenuineCopy(at:),
+            identity: codeIdentity(at:),
+            provesAdministrator: AdminAuthorization.verify
+        )
+    }
+
+    /// The code directory hash of a bundle's signature, which covers its program, its
+    /// Info.plist and the seal over its resources.
+    static func codeIdentity(at url: URL) -> Data? {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else { return nil }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(code, [], &info) == errSecSuccess,
+              let fields = info as? [String: Any] else { return nil }
+        return fields[kSecCodeInfoUnique as String] as? Data
+    }
+
+    static func isGenuineCopy(at url: URL) -> Bool {
+        guard let requirement = trustedPeerRequirement else { return false }
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else { return false }
+        let flags = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode)
+        return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
+    }
+
+    /// Writes one reply line to a client. Returns false when the client has gone away.
+    private static func sendReply(_ reply: [String: Any], to fd: Int32) -> Bool {
+        guard var data = try? JSONSerialization.data(withJSONObject: reply) else { return false }
+        data.append(0x0A)
+        return data.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return false }
+            var written = 0
+            while written < raw.count {
+                let n = Darwin.write(fd, base.advanced(by: written), raw.count - written)
+                if n < 0 && errno == EINTR { continue }
+                guard n > 0 else { return false }
+                written += n
+            }
+            return true
+        }
     }
 
     static func processClientStream(
@@ -539,7 +608,8 @@ enum PrivilegedInputDaemon {
         isAuthorized: (uid_t) -> Bool,
         onRelease: (String) -> Void,
         onDispatch: (String, CGDirectDisplayID, Data) -> Void,
-        onReleaseAll: () -> Void
+        onReleaseAll: () -> Void,
+        onCommand: (([String: Any]) -> [String: Any]?)? = nil
     ) {
         registry?.register(fd: fd, peerUID: peerUID)
         defer {
@@ -568,6 +638,10 @@ enum PrivilegedInputDaemon {
                 }
                 guard !line.isEmpty,
                       let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
+                    continue
+                }
+                if let reply = onCommand?(obj) {
+                    if !sendReply(reply, to: fd) { active = false; break }
                     continue
                 }
                 if (obj["action"] as? String) == "release",

@@ -10,6 +10,9 @@ enum CokacRemoteApp {
         if CommandLine.arguments.contains("--daemon") {
             PrivilegedInputDaemon.run()
         }
+        if CommandLine.arguments.contains("--prelogin") {
+            PreLoginHost.run()
+        }
         if CokacRemoteCLI.shouldHandle(CommandLine.arguments) {
             CokacRemoteCLI.run(CommandLine.arguments)
         }
@@ -131,7 +134,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             },
             localKeyURL: localKeyURL,
             passwordSettingsURL: SettingsStore.defaultURL,
-            onRevocation: { [host] in await host.media.closeRevokedViewers() },
+            onRevocation: { [host] in
+                await host.media.closeRevokedViewers()
+                // A changed password has to reach the login window host as well.
+                if !uiTestMode { PreLoginSync.shared.refresh() }
+            },
             accessLog: accessLog
         )
         host.media.accessLog = accessLog
@@ -294,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard !Task.isCancelled else { return isTailnetOnline }
             await server.setRemoteURL(access.url)
             host.access = access
+            PreLoginSync.shared.update(url: access.url, addresses: access.addresses)
             host.networkError = access.online ? nil : TSAccess.AccessError.reconnecting.errorDescription
         } catch is CancellationError {
             return isTailnetOnline
@@ -375,6 +383,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: AppLanguage.t("menu.open"), action: #selector(openMainWindow), keyEquivalent: ",").target = self
         menu.addItem(withTitle: AppLanguage.t("menu.password"), action: #selector(changePassword), keyEquivalent: "").target = self
+        let preLoginItem = menu.addItem(withTitle: AppLanguage.t("menu.preLogin"), action: #selector(togglePreLogin), keyEquivalent: "")
+        preLoginItem.target = self
+        preLoginItem.state = PreLoginAccess.isEnabled ? .on : .off
+        preLoginItem.toolTip = AppLanguage.t("menu.preLoginHelp")
         if host.networkError != nil {
             menu.addItem(withTitle: AppLanguage.t("menu.connectTailscale"), action: #selector(connectAgain), keyEquivalent: "").target = self
         }
@@ -396,6 +408,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         menu.addItem(withTitle: AppLanguage.t("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    /// Turns remote access at the login window on or off. The root daemon does the
+    /// work, so Remote Unlock has to be on; the error says so when it is not.
+    @objc private func togglePreLogin() {
+        let enable = !PreLoginAccess.isEnabled
+        do {
+            try PreLoginControl.setEnabled(enable)
+        } catch let error as PreLoginError where error.cancelled {
+            return
+        } catch {
+            NonModalAlert.presentError(
+                tag: "prelogin-error",
+                title: AppLanguage.t("alert.preLoginFailed"),
+                summary: error.localizedDescription,
+                context: "Remote access at the login window (LaunchAgent \(PreLoginAccess.agentLabel))",
+                rawError: error.localizedDescription,
+                status: "action=\(enable ? "enable" : "disable"), remoteUnlock=\(HubViewModel.serviceStatusName(PrivilegedDaemonService.service.status))"
+            )
+            return
+        }
+        guard enable else { return }
+        PreLoginSync.shared.refresh(force: true)
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = AppLanguage.t("alert.preLoginOnTitle")
+        var text = AppLanguage.t("alert.preLoginOnBody")
+        if PreLoginControl.fileVaultIsOn() == true {
+            text += "\n\n" + AppLanguage.t("alert.preLoginFileVault")
+        }
+        if server?.hasPassword != true {
+            text += "\n\n" + AppLanguage.t("alert.preLoginNoPassword")
+        }
+        alert.informativeText = text
+        alert.addButton(withTitle: AppLanguage.t("update.ok"))
+        alert.runModal()
     }
 
     @objc private func changePassword() {

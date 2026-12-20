@@ -17,8 +17,33 @@ final class HostController {
     let dropProbe = DropTargetProbe()
     var nativeFileDrag = NativeFileDrag()
 
-    init(displays: PlatformDisplays? = nil) {
+    /// True in the copy of the host that serves the login window before anyone has
+    /// logged in (see `PreLoginHost`). It runs as root and has no user to act for, so it
+    /// offers the screen and input only, and never files, the clipboard or settings.
+    let preLogin: Bool
+
+    init(displays: PlatformDisplays? = nil, preLogin: Bool = false) {
         self.displays = displays ?? PlatformDisplays()
+        self.preLogin = preLogin
+    }
+
+    /// The requests the login window host answers. Everything else is refused there.
+    static func isAllowedBeforeLogin(method: String, path: String) -> Bool {
+        switch (method, path) {
+        case ("GET", "/api/device"), ("GET", "/api/status"),
+             ("GET", "/api/control-state"), ("POST", "/api/control-state"),
+             ("POST", "/api/offer"):
+            return true
+        case ("POST", let p) where p.hasPrefix("/api/sessions/"):
+            // No sound before login: one thing fewer for the root copy to capture.
+            return !p.hasSuffix("/audio")
+        case ("DELETE", let p) where p.hasPrefix("/api/sessions/"):
+            return true
+        case ("GET", let p) where p.hasPrefix("/api/sessions/") && p.hasSuffix("/stats"):
+            return true
+        default:
+            return false
+        }
     }
     lazy var pasteAtAction: @MainActor (_ normX: Double, _ normY: Double, _ displayID: CGDirectDisplayID) async -> Bool = { [weak self] normX, normY, displayID in
         guard let self else { return false }
@@ -44,7 +69,7 @@ final class HostController {
         }
         engine.onSessionCountChanged = { [weak self] count in
             if count > 0 { self?.cancelDisplayRestore() }
-            self?.transfer.setWatching(count > 0)
+            if self?.preLogin != true { self?.transfer.setWatching(count > 0) }
         }
         transfer.onClipboardEvent = { [weak engine] json in
             engine?.broadcast(json)
@@ -282,6 +307,13 @@ final class HostController {
             return [:] as [String: String]
         case ("GET", "/api/clipboard"):
             return ["text": transfer.clipboardText()]
+        case ("POST", "/api/prelogin/sync"):
+            // Asked by `cokacremote login-window on`: save the current password and
+            // address for the login window host now rather than at the next reconnect.
+            guard req.local else { throw PlatformError("Local access required.", status: 403) }
+            PreLoginSync.shared.refresh(force: true)
+            PreLoginSync.shared.waitUntilIdle()
+            return ["ok": true]
         default:
             return nil
         }
@@ -307,6 +339,7 @@ final class HostController {
             "direct": directStatusPayload(includeToken: req.local),
             "lan": localLANs.map(\.dictionary)
         ]
+        if preLogin { status["preLogin"] = true }
         if !req.direct {
             let wakeable = wakeablePeersPayload(localLANs: localLANs)
             if !wakeable.isEmpty { status["wakeablePeers"] = wakeable }
@@ -449,6 +482,15 @@ final class HostController {
                 }
                 hostIPs = [hostIP]
                 viewer = nil
+            } else if preLogin {
+                // Tailscale cannot be asked who is calling before login, so the tailnet
+                // addresses saved by the user's own host are used, and the viewer stays
+                // unnamed. The caller has still passed the password check.
+                guard let own = access?.addresses, !own.isEmpty else {
+                    throw PlatformError("Tailscale address unavailable.", status: 503)
+                }
+                hostIPs = own.filter { !$0.contains(":") } + own.filter { $0.contains(":") }
+                viewer = nil
             } else {
                 let link: TSAccess.Link
                 if let cached = try access?.cachedLink(from: req.clientIP) {
@@ -465,7 +507,7 @@ final class HostController {
                 sdp: parsed.sdp, displayID: parsed.display, fps: parsed.fps,
                 maxBitrateMbps: parsed.maxBitrateMbps, showCursor: parsed.showCursor,
                 codec: parsed.codec, preferredCodec: parsed.preferredCodec, hevcLevel: parsed.hevcLevel,
-                maxCaptureSize: parsed.maxCaptureSize, audio: parsed.audio,
+                maxCaptureSize: parsed.maxCaptureSize, audio: parsed.audio && !preLogin,
                 hostIPs: hostIPs, viewer: viewer, direct: req.direct,
                 ownerClientIP: Self.normalizeClientIP(req.clientIP),
                 switchDirection: parsed.switchDirection, clientID: parsed.clientID, trace: parsed.trace, grant: req.grant
@@ -473,6 +515,11 @@ final class HostController {
             return ["sessionID": result.sessionID, "sdp": result.sdp]
         } catch {
             media.lastSessionError = error.localizedDescription
+            // A connection that passed the password check but could not be started, for
+            // instance because the screen could not be captured.
+            media.accessLog?.record("session-failed", [
+                "peer": Self.normalizeClientIP(req.clientIP), "error": error.localizedDescription
+            ])
             throw error
         }
     }
@@ -673,6 +720,9 @@ final class HostController {
     }
 
     func handle(_ req: HostRequest) async -> HostResponse {
+        if preLogin, !Self.isAllowedBeforeLogin(method: req.method, path: req.path) {
+            return .error("Not available until someone logs in to this Mac.", status: 403, code: "prelogin")
+        }
         do {
             if let syncPayload = try handleSyncRoute(req) {
                 return try .json(syncPayload)

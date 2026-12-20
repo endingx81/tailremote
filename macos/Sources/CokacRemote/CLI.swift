@@ -8,7 +8,7 @@ enum CokacRemoteCLI {
     static func shouldHandle(_ args: [String]) -> Bool {
         guard args.count >= 2 else { return false }
         switch args[1] {
-        case "start", "stop", "url", "status", "update", "display", "direct", "password", "log", "wake", "help", "--help", "-h":
+        case "start", "stop", "url", "status", "update", "display", "direct", "password", "log", "login-window", "wake", "help", "--help", "-h":
             return true
         default:
             return false
@@ -58,6 +58,8 @@ enum CokacRemoteCLI {
             }
         case "log":
             code = runLog(args: rest)
+        case "login-window":
+            code = runLoginWindow(args: rest)
         case "direct":
             code = runDirect(args: rest)
         case "wake":
@@ -86,6 +88,7 @@ enum CokacRemoteCLI {
           cokacremote display remove          Remove the virtual display
           cokacremote password                Set or change the remote password
           cokacremote log [N]                 Show the last N access log entries (default 50)
+          cokacremote login-window [on|off]   Allow remote access at the login window, before login
           cokacremote direct off              Disable Direct Network listener
           cokacremote direct rotate-token     Generate a new Direct Network access token
           cokacremote wake <peer|mac>         Send Wake-on-LAN packet to an offline peer or MAC
@@ -108,12 +111,72 @@ enum CokacRemoteCLI {
             count = parsed
         }
         let log = AccessLog.shared
-        let lines = log.tail(count)
+        // Sign-ins at the login window are kept by the root copy of the host; they are
+        // fetched through the daemon and shown in order with the rest.
+        let lines = mergeLogLines(
+            log.tail(count),
+            loginWindow: PreLoginAccess.isEnabled ? (PreLoginControl.log(count) ?? []) : [],
+            count: count
+        )
         if lines.isEmpty {
             print("No access log entries yet (\(log.url.path)).")
         } else {
             for line in lines { print(line) }
         }
+        return 0
+    }
+
+    /// Puts the two access logs in time order and marks the login window's entries.
+    static func mergeLogLines(_ own: [String], loginWindow: [String], count: Int) -> [String] {
+        guard !loginWindow.isEmpty else { return own }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        func time(_ line: String) -> Date {
+            line.split(separator: " ", maxSplits: 1).first.flatMap { formatter.date(from: String($0)) } ?? .distantPast
+        }
+        var entries: [(time: Date, order: Int, line: String)] = []
+        for line in own { entries.append((time(line), entries.count, line)) }
+        for line in loginWindow { entries.append((time(line), entries.count, line + " at=login-window")) }
+        entries.sort { $0.time != $1.time ? $0.time < $1.time : $0.order < $1.order }
+        return entries.suffix(max(count, 0)).map(\.line)
+    }
+
+    /// Shows or changes remote access at the login window. The change itself is made by
+    /// the root daemon; a running host then hands over the password and address.
+    private static func runLoginWindow(args: [String]) -> Int32 {
+        guard args.count <= 1, args.allSatisfy({ $0 == "on" || $0 == "off" }) else {
+            return fail("Usage: cokacremote login-window [on|off]")
+        }
+        if let value = args.first {
+            do {
+                try PreLoginControl.setEnabled(value == "on")
+            } catch {
+                return fail(error.localizedDescription)
+            }
+            if value == "on" {
+                // A running host re-reads its Tailscale state and saves it for the login window.
+                _ = localRequest(method: "POST", path: "/api/prelogin/sync", body: Data())
+            }
+        }
+        guard let status = PreLoginControl.status() else {
+            print("Login window access: \(PreLoginAccess.isEnabled ? "on" : "off")")
+            print("Remote Unlock is off, so its background service could not be asked for details.")
+            return 0
+        }
+        guard status.enabled else {
+            print("Login window access: off")
+            return 0
+        }
+        print("Login window access: on")
+        if status.ready {
+            print("Ready: the login window can be reached with the remote password.")
+        } else {
+            print("Not ready yet: start CokacRemote with Tailscale connected and a remote password set.")
+        }
+        if PreLoginControl.fileVaultIsOn() == true {
+            print("FileVault is on: after a restart nothing runs until the disk is unlocked at the Mac, so this works only after a logout.")
+        }
+        print("Takes effect the next time the login window appears. Tailscale must run as a system daemon (tailscaled) to be connected before login.")
         return 0
     }
 

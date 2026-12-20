@@ -20,6 +20,13 @@ extension AppLanguage {
             }
             let korean = code == "ko"
             table["menu.password"] = korean ? "원격 접속 비밀번호 설정…" : "Set Remote Password…"
+            table["menu.preLogin"] = korean ? "로그인 창에서도 원격 접속 허용" : "Allow Remote Access at the Login Window"
+            table["menu.preLoginHelp"] = korean ? "Mac을 재시동한 뒤 아직 아무도 로그인하지 않은 로그인 창에도 원격으로 접속해서 로그인할 수 있게 합니다." : "Lets you connect to this Mac's login window after a restart, before anyone has logged in, and log in from there."
+            table["alert.preLoginFailed"] = korean ? "로그인 창 원격 접속 설정을 바꾸지 못했습니다" : "Could not change remote access at the login window"
+            table["alert.preLoginOnTitle"] = korean ? "로그인 창 원격 접속을 켰습니다" : "Remote access at the login window is on"
+            table["alert.preLoginOnBody"] = korean ? "다음에 로그인 창이 나타날 때(재시동 또는 로그아웃 후)부터 적용됩니다. 같은 주소와 같은 원격 비밀번호로 접속하면 로그인 창이 보이고, 계정 암호를 입력해 로그인할 수 있습니다.\n\n로그인 전에는 화면 보기와 키보드·마우스 입력만 됩니다(소리, 클립보드, 파일 전송 불가). Tailscale이 로그인 전에도 연결되어 있어야 하므로, 시스템 데몬으로 실행되는 Tailscale(tailscaled)이 필요합니다." : "It takes effect the next time the login window appears (after a restart or a logout). Connect to the same address with the same remote password to see the login window and log in with your account password.\n\nBefore login only the screen, keyboard and mouse are available (no sound, clipboard or files). Tailscale has to be connected before login too, which needs Tailscale running as a system daemon (tailscaled)."
+            table["alert.preLoginFileVault"] = korean ? "이 Mac은 FileVault가 켜져 있습니다. 재시동 직후에는 누군가 Mac 앞에서 디스크 잠금을 풀기 전까지 어떤 앱도 실행되지 않으므로 원격 접속이 되지 않습니다. 로그아웃 후의 로그인 창에서는 동작합니다." : "FileVault is on for this Mac. Right after a restart no app runs until someone unlocks the disk at the Mac itself, so remote access will not work then. It does work at the login window after a logout."
+            table["alert.preLoginNoPassword"] = korean ? "원격 비밀번호가 아직 없습니다. 비밀번호를 설정해야 로그인 창에서 접속할 수 있습니다." : "No remote password is set yet. Set one before the login window can be reached."
             table["hub.password"] = korean ? "원격 비밀번호 변경…" : "Change Remote Password…"
             table["hub.passwordUnset"] = korean ? "원격 비밀번호 설정…" : "Set Remote Password…"
             table["hub.passwordHelp"] = korean ? "원격 접속에 필요한 비밀번호입니다. 설정하기 전에는 원격 접속이 거부됩니다." : "Required for remote access. Until it is set, remote connections are refused."
