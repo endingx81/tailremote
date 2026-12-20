@@ -30,6 +30,12 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
           }
 
           const displays = Array.isArray(status?.displays) ? status.displays : [];
+          const sessions = Array.isArray(status?.sessions) ? status.sessions : [];
+          const activeSessionId = s?.sessionId || null;
+          const activeSess = activeSessionId
+            ? (sessions.find((row) => row && row.id === activeSessionId) || null)
+            : null;
+
           const existing = displays.find((d) => d && d.isVirtual);
           let vdispId = existing?.id || null;
           let created = false;
@@ -73,7 +79,10 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
             || displays.find((d) => d && d.primary)
             || displays[0]
             || null;
-          const streamingVdisp = Boolean(activeDisp && vdispId && activeDisp.id === vdispId);
+          const origDisplayId = activeDisp?.id || null;
+          let streamingVdisp = Boolean(origDisplayId && vdispId && origDisplayId === vdispId);
+          let switchedToVdisp = false;
+
           const readVideoStats = async () => {
             const pc = s?.peer;
             const el = document.querySelector('video');
@@ -88,6 +97,21 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
               frameWidth: Number(v?.frameWidth || el?.videoWidth || 0),
               frameHeight: Number(v?.frameHeight || el?.videoHeight || 0),
             };
+          };
+
+          const nudgeInput = (seq) => {
+            const ch = s?.channels?.input;
+            if (!ch || ch.readyState !== 'open') return;
+            const buf = new ArrayBuffer(10);
+            const view = new DataView(buf);
+            const x = seq % 2 === 0 ? 32768 : 33024;
+            const y = seq % 2 === 0 ? 32768 : 33024;
+            view.setUint8(0, 0x01);
+            view.setUint8(1, 0x00);
+            view.setUint16(2, x, true);
+            view.setUint16(4, y, true);
+            view.setUint32(6, seq, true);
+            try { ch.send(buf); } catch {}
           };
 
           let result = null;
@@ -127,59 +151,156 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
               }
               const hzOk = !(expectedHz > 0) || (appliedHz > 0 && Math.abs(appliedHz - expectedHz) <= 1.0);
 
-              await new Promise((r) => setTimeout(r, 350));
-              const vBefore = await readVideoStats();
-              await new Promise((r) => setTimeout(r, 1600));
-              const vAfter = await readVideoStats();
-              const deltaFramesDecoded = Math.max(0, vAfter.framesDecoded - vBefore.framesDecoded);
-              const samePeer = !pcBefore || s?.peer === pcBefore;
-              const connAfter = s?.peer?.connectionState || 'missing';
-              const inputAfter = s?.channels?.input?.readyState || 'missing';
-              const newErrors = (s?.channelErrors || []).slice(errBefore).length;
-              const newCloses = (s?.channelCloses || []).slice(closeBefore).length;
-              const sessionAlive =
-                samePeer && connAfter === 'connected' && inputAfter === 'open' && newErrors === 0 && newCloses === 0;
-              const videoFlowOk = deltaFramesDecoded >= 3;
-              const videoPortraitOk = !streamingVdisp || (vAfter.frameWidth > 0 && vAfter.frameHeight > vAfter.frameWidth);
+              let switchError = '';
+              if (!streamingVdisp) {
+                if (!activeSessionId) {
+                  switchError = 'no active session ID in /api/status to target virtual display';
+                } else {
+                  const switchResp = await fetch(
+                    '/api/sessions/' + encodeURIComponent(activeSessionId) + '/display',
+                    {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ displayId: vdispId }),
+                    },
+                  );
+                  if (!switchResp.ok) {
+                    const errText = await switchResp.text().catch(() => '');
+                    switchError =
+                      'POST /api/sessions/' + activeSessionId + '/display failed: HTTP ' +
+                      switchResp.status + (errText ? ' ' + errText.slice(0, 120) : '');
+                  } else {
+                    switchedToVdisp = true;
+                    streamingVdisp = true;
+                  }
+                }
+              }
 
-              result = {
-                ok: portraitOk && floorOk && hzOk && sessionAlive && videoFlowOk && videoPortraitOk,
-                platform,
-                requested: reqBody.width + 'x' + reqBody.height,
-                applied: w + 'x' + h,
-                expectedHz,
-                appliedHz,
-                hzOk,
-                portraitOk,
-                floorOk,
-                streamingVdisp,
-                deltaFramesDecoded,
-                videoRes: vAfter.frameWidth + 'x' + vAfter.frameHeight,
-                videoPortraitOk,
-                samePeer,
-                connState: connAfter,
-                inputState: inputAfter,
-                errors: newErrors,
-                closes: newCloses,
-              };
+              if (switchError) {
+                result = { ok: false, reason: switchError };
+              } else {
+                const waitDeadline = Date.now() + 5000;
+                let vBefore = await readVideoStats();
+                let seq = 500;
+                while (Date.now() < waitDeadline) {
+                  if (vBefore.frameWidth > 0 && vBefore.frameHeight > vBefore.frameWidth) {
+                    break;
+                  }
+                  nudgeInput(seq++);
+                  await new Promise((r) => setTimeout(r, 200));
+                  vBefore = await readVideoStats();
+                }
+
+                const flowDeadline = Date.now() + 2400;
+                let vAfter = vBefore;
+                while (Date.now() < flowDeadline) {
+                  nudgeInput(seq++);
+                  await new Promise((r) => setTimeout(r, 200));
+                  vAfter = await readVideoStats();
+                  if (
+                    vAfter.framesDecoded - vBefore.framesDecoded >= 3 &&
+                    vAfter.frameWidth > 0 &&
+                    vAfter.frameHeight > vAfter.frameWidth
+                  ) {
+                    break;
+                  }
+                }
+
+                const deltaFramesDecoded = Math.max(0, vAfter.framesDecoded - vBefore.framesDecoded);
+                const samePeer = !pcBefore || s?.peer === pcBefore;
+                const connAfter = s?.peer?.connectionState || 'missing';
+                const inputAfter = s?.channels?.input?.readyState || 'missing';
+                const newErrors = (s?.channelErrors || []).slice(errBefore).length;
+                const newCloses = (s?.channelCloses || []).slice(closeBefore).length;
+                const sessionAlive =
+                  samePeer && connAfter === 'connected' && inputAfter === 'open' && newErrors === 0 && newCloses === 0;
+                const videoFlowOk = deltaFramesDecoded >= 3;
+                const videoPortraitOk = vAfter.frameWidth > 0 && vAfter.frameHeight > vAfter.frameWidth;
+
+                result = {
+                  ok: portraitOk && floorOk && hzOk && sessionAlive && videoFlowOk && videoPortraitOk,
+                  platform,
+                  requested: reqBody.width + 'x' + reqBody.height,
+                  applied: w + 'x' + h,
+                  expectedHz,
+                  appliedHz,
+                  hzOk,
+                  portraitOk,
+                  floorOk,
+                  streamingVdisp,
+                  switchedToVdisp,
+                  deltaFramesDecoded,
+                  videoRes: vAfter.frameWidth + 'x' + vAfter.frameHeight,
+                  videoPortraitOk,
+                  samePeer,
+                  connState: connAfter,
+                  inputState: inputAfter,
+                  errors: newErrors,
+                  closes: newCloses,
+                };
+              }
             }
           } finally {
-            let cleanupError = '';
-            try {
-              if (created && vdispId) {
+            const cleanupErrors = [];
+            if (switchedToVdisp && activeSessionId && origDisplayId && origDisplayId !== vdispId) {
+              try {
+                const backResp = await fetch(
+                  '/api/sessions/' + encodeURIComponent(activeSessionId) + '/display',
+                  {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ displayId: origDisplayId }),
+                  },
+                );
+                if (!backResp.ok) {
+                  cleanupErrors.push('restore session display failed: HTTP ' + backResp.status);
+                }
+              } catch (err) {
+                cleanupErrors.push('restore session display error: ' + String(err?.message || err));
+              }
+            }
+            if (created && vdispId) {
+              try {
                 const delResp = await fetch('/api/displays/' + encodeURIComponent(vdispId), { method: 'DELETE' });
-                if (!delResp.ok) cleanupError = 'DELETE /api/displays failed: HTTP ' + delResp.status;
-              } else if (origSpec && vdispId) {
+                if (!delResp.ok) {
+                  cleanupErrors.push('DELETE /api/displays failed: HTTP ' + delResp.status);
+                } else {
+                  let stillPresent = true;
+                  const cleanDeadline = Date.now() + 3000;
+                  while (Date.now() < cleanDeadline) {
+                    const checkResp = await fetch('/api/status', { cache: 'no-store' }).catch(() => null);
+                    if (checkResp?.ok) {
+                      const checkStatus = await checkResp.json().catch(() => null);
+                      const checkDisplays = Array.isArray(checkStatus?.displays) ? checkStatus.displays : [];
+                      if (!checkDisplays.some((d) => d && d.id === vdispId)) {
+                        stillPresent = false;
+                        break;
+                      }
+                    }
+                    await new Promise((r) => setTimeout(r, 200));
+                  }
+                  if (stillPresent) {
+                    cleanupErrors.push('virtual display still present after DELETE');
+                  }
+                }
+              } catch (err) {
+                cleanupErrors.push('DELETE /api/displays error: ' + String(err?.message || err));
+              }
+            } else if (origSpec && vdispId) {
+              try {
                 const restResp = await fetch('/api/displays/' + encodeURIComponent(vdispId) + '/mode', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify(origSpec),
                 });
-                if (!restResp.ok) cleanupError = 'restore POST /mode failed: HTTP ' + restResp.status;
+                if (!restResp.ok) {
+                  cleanupErrors.push('restore POST /mode failed: HTTP ' + restResp.status);
+                }
+              } catch (err) {
+                cleanupErrors.push('restore POST /mode error: ' + String(err?.message || err));
               }
-            } catch (err) {
-              cleanupError = 'cleanup error: ' + String(err?.message || err);
             }
+            const cleanupError = cleanupErrors.join('; ');
             if (cleanupError) {
               if (!result) result = { ok: false, reason: cleanupError };
               else {
@@ -191,7 +312,7 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
           return result || { ok: false, reason: 'unexpected virtual display check termination' };
         })()""",
         session_id,
-        timeout=25.0,
+        timeout=30.0,
     ) or {}
 
     if res.get("skipped"):

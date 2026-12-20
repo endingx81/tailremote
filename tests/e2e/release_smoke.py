@@ -174,9 +174,26 @@ PRELOAD_SCRIPT = r"""
 (() => {
   window.__smoke = {
     peer: null,
+    sessionId: null,
     channels: {},
     channelErrors: [],
     channelCloses: [],
+  };
+
+  const origFetch = window.fetch.bind(window);
+  window.fetch = async (...args) => {
+    const resp = await origFetch(...args);
+    try {
+      const url = typeof args[0] === 'string' ? args[0] : (args[0]?.url || '');
+      if (url.includes('/api/offer') && resp.ok) {
+        const body = await resp.clone().json();
+        const sid = body?.sessionID || body?.id;
+        if (typeof sid === 'string' && sid) {
+          window.__smoke.sessionId = sid;
+        }
+      }
+    } catch (_) {}
+    return resp;
   };
 
   const BasePC = window.RTCPeerConnection;
