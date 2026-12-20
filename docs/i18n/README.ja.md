@@ -8,7 +8,7 @@
 
 **最速のリモートデスクトップ。0.5 MB ネイティブホスト（macOS · Windows · Omarchy）、Tailscale・LAN 対応。**
 
-**[iPad・Android・Steam ネイティブアプリ · TestFlight 参加 →](https://tailremote.com/ja/apps)**
+**[iPad・Android・デスクトップ（macOS · Windows · Linux）ネイティブアプリ · TestFlight 参加 →](https://tailremote.com/ja/apps)**
 
 **[公式サイト](https://tailremote.com/ja)** &nbsp;·&nbsp; **[ドキュメント](https://tailremote.com/ja/docs)** &nbsp;·&nbsp; **[ベンチマーク1位](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac ベンチマーク](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[サポート](https://buymeacoffee.com/lewisorton)**
 

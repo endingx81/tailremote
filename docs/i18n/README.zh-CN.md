@@ -8,7 +8,7 @@
 
 **最快的远程桌面。0.5 MB 原生宿主（macOS · Windows · Omarchy），支持 Tailscale 与局域网直连。**
 
-**[iPad、Android 与 Steam 原生客户端 · 报名 TestFlight →](https://tailremote.com/zh/apps)**
+**[iPad、Android 与桌面端（macOS · Windows · Linux）原生客户端 · 报名 TestFlight →](https://tailremote.com/zh/apps)**
 
 **[官网](https://tailremote.com/zh)** &nbsp;·&nbsp; **[文档](https://tailremote.com/zh/docs)** &nbsp;·&nbsp; **[对比 UU 远程](https://tailremote.com/zh/compare/uu-remote)** &nbsp;·&nbsp; **[实测第一](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac 评测](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[赞助](https://buymeacoffee.com/lewisorton)**
 

@@ -8,7 +8,7 @@
 
 **가장 빠른 원격 데스크톱. Tailscale·LAN 기반 0.5 MB 네이티브 호스트 (macOS · Windows · Omarchy).**
 
-**[iPad · Android · Steam 네이티브 앱 · TestFlight 신청 →](https://tailremote.com/ko/apps)**
+**[iPad · Android · 데스크톱(macOS · Windows · Linux) 네이티브 앱 · TestFlight 신청 →](https://tailremote.com/ko/apps)**
 
 **[웹사이트](https://tailremote.com/ko)** &nbsp;·&nbsp; **[문서](https://tailremote.com/ko/docs)** &nbsp;·&nbsp; **[벤치마크 1위](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac 벤치마크](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[후원](https://buymeacoffee.com/lewisorton)**
 
