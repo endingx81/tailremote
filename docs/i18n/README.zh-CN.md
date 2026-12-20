@@ -164,7 +164,7 @@ TailRemote 是一个**独立维护的开源项目**（开放源码，不接受�
 <div align="center">
 
 <sub>
-基于 <a href="../../LICENSE">AGPL-3.0</a> 协议开源 · <a href="../../SECURITY.md">安全策略</a> · <a href="../../THIRD_PARTY_LICENSES.md">第三方许可</a><br />
+基于 <a href="../../LICENSE">AGPL-3.0</a> 协议开源 · <a href="../../SECURITY.md">安全策略</a> · <a href="../../THIRD_PARTY_LICENSES.md">第三方许可</a> · 与 Tailscale Inc. 无隶属关系<br />
 由 <a href="https://lewiso.com/about">Lewis Orton</a> 构建 · <a href="https://buymeacoffee.com/lewisorton">赞助支持</a>
 </sub>
 

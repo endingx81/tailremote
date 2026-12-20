@@ -164,7 +164,7 @@ Se o TailRemote substituiu uma assinatura paga de acesso remoto ou facilitou seu
 <div align="center">
 
 <sub>
-Licenciado sob <a href="../../LICENSE">AGPL-3.0</a> · <a href="../../SECURITY.md">Segurança</a> · <a href="../../THIRD_PARTY_LICENSES.md">Licenças de terceiros</a><br />
+Licenciado sob <a href="../../LICENSE">AGPL-3.0</a> · <a href="../../SECURITY.md">Segurança</a> · <a href="../../THIRD_PARTY_LICENSES.md">Licenças de terceiros</a> · Sem afiliação com a Tailscale Inc.<br />
 Criado por <a href="https://lewiso.com/about">Lewis Orton</a> · <a href="https://buymeacoffee.com/lewisorton">Apoiar</a>
 </sub>
 
