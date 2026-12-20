@@ -541,13 +541,23 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
               } catch (e) {
                 return { ok: false, reason: 'mouse burst threw: ' + (e?.message || String(e)) };
               }
+              let jsonExtraSent = 0;
+              try {
+                ch.send(JSON.stringify({ type: 'text', text: ' ' }));
+                ch.send(JSON.stringify({ type: 'magnify', phase: 'begin', x: 0.5, y: 0.5, amount: 0 }));
+                ch.send(JSON.stringify({ type: 'magnify', phase: 'change', x: 0.5, y: 0.5, amount: 0 }));
+                ch.send(JSON.stringify({ type: 'magnify', phase: 'end', x: 0.5, y: 0.5, amount: 0 }));
+                jsonExtraSent = 4;
+              } catch (e) {
+                return { ok: false, reason: 'text/magnify send threw: ' + (e?.message || String(e)) };
+              }
               await new Promise(r => setTimeout(r, 150));
               const newErrors = s.channelErrors.slice(errBefore);
               const newCloses = s.channelCloses.slice(closeBefore);
               const connAfter = s.peer?.connectionState || 'missing';
               const readyAfter = ch.readyState;
               const mouseAfter = mouseCh.readyState;
-              const mouseOk = mouseAfter === 'open' && mouseBurstSent === 3;
+              const mouseOk = mouseAfter === 'open' && mouseBurstSent === 3 && jsonExtraSent === 4;
               return {
                 ok: readyAfter === 'open' && mouseOk && connAfter === 'connected' && newErrors.length === 0 && newCloses.length === 0 && cur.visible,
                 bytesSent: 10,
@@ -555,6 +565,7 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
                 channelState: readyAfter,
                 mouseState: mouseAfter,
                 mouseBurstSent,
+                jsonExtraSent,
                 connState: connAfter,
                 errors: newErrors.length,
                 closes: newCloses.length,
@@ -578,6 +589,7 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
             c4_detail = (
                 f"channel=input ({input_res.get('channelState')}){mouse_part}, "
                 f"frame={input_res.get('bytesSent')}B ({input_res.get('opcode')}), "
+                f"json={input_res.get('jsonExtraSent')}, "
                 f"errors={input_res.get('errors')}, conn={input_res.get('connState')}, "
                 f"cursor={cursor_desc}"
             )

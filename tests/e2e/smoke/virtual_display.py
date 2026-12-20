@@ -67,8 +67,32 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
             if (createdHz > 0) expectedHz = createdHz;
           }
 
+          const parts = location.pathname.split('/');
+          const routeId = parts[1] === 'display' ? decodeURIComponent(parts[2] || '') : null;
+          const activeDisp = (routeId && displays.find((d) => d && d.id === routeId))
+            || displays.find((d) => d && d.primary)
+            || displays[0]
+            || null;
+          const streamingVdisp = Boolean(activeDisp && vdispId && activeDisp.id === vdispId);
+          const readVideoStats = async () => {
+            const pc = s?.peer;
+            const el = document.querySelector('video');
+            if (!pc) return { framesDecoded: 0, frameWidth: el?.videoWidth || 0, frameHeight: el?.videoHeight || 0 };
+            const stats = await pc.getStats();
+            let v = null;
+            for (const row of stats.values()) {
+              if (row.type === 'inbound-rtp' && row.kind === 'video') { v = row; break; }
+            }
+            return {
+              framesDecoded: Number(v?.framesDecoded || 0),
+              frameWidth: Number(v?.frameWidth || el?.videoWidth || 0),
+              frameHeight: Number(v?.frameHeight || el?.videoHeight || 0),
+            };
+          };
+
           let result = null;
           try {
+            const pcBefore = s?.peer || null;
             const errBefore = (s?.channelErrors || []).length;
             const closeBefore = (s?.channelCloses || []).length;
             const reqBody = platform === 'macos'
@@ -104,15 +128,22 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
               const hzOk = !(expectedHz > 0) || (appliedHz > 0 && Math.abs(appliedHz - expectedHz) <= 1.0);
 
               await new Promise((r) => setTimeout(r, 350));
+              const vBefore = await readVideoStats();
+              await new Promise((r) => setTimeout(r, 1600));
+              const vAfter = await readVideoStats();
+              const deltaFramesDecoded = Math.max(0, vAfter.framesDecoded - vBefore.framesDecoded);
+              const samePeer = !pcBefore || s?.peer === pcBefore;
               const connAfter = s?.peer?.connectionState || 'missing';
               const inputAfter = s?.channels?.input?.readyState || 'missing';
               const newErrors = (s?.channelErrors || []).slice(errBefore).length;
               const newCloses = (s?.channelCloses || []).slice(closeBefore).length;
               const sessionAlive =
-                connAfter === 'connected' && inputAfter === 'open' && newErrors === 0 && newCloses === 0;
+                samePeer && connAfter === 'connected' && inputAfter === 'open' && newErrors === 0 && newCloses === 0;
+              const videoFlowOk = deltaFramesDecoded >= 3;
+              const videoPortraitOk = !streamingVdisp || (vAfter.frameWidth > 0 && vAfter.frameHeight > vAfter.frameWidth);
 
               result = {
-                ok: portraitOk && floorOk && hzOk && sessionAlive,
+                ok: portraitOk && floorOk && hzOk && sessionAlive && videoFlowOk && videoPortraitOk,
                 platform,
                 requested: reqBody.width + 'x' + reqBody.height,
                 applied: w + 'x' + h,
@@ -121,6 +152,11 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
                 hzOk,
                 portraitOk,
                 floorOk,
+                streamingVdisp,
+                deltaFramesDecoded,
+                videoRes: vAfter.frameWidth + 'x' + vAfter.frameHeight,
+                videoPortraitOk,
+                samePeer,
                 connState: connAfter,
                 inputState: inputAfter,
                 errors: newErrors,
@@ -178,7 +214,8 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
         )
         detail = (
             f"platform={res.get('platform')}, req={res.get('requested')}, "
-            f"applied={res.get('applied')}{hz_part}, conn={res.get('connState')}, "
+            f"applied={res.get('applied')}{hz_part}, Δframes={res.get('deltaFramesDecoded')}, "
+            f"video={res.get('videoRes')}, conn={res.get('connState')}, "
             f"input={res.get('inputState')}, errors={res.get('errors')}"
         )
     if res.get("cleanupError"):

@@ -25,29 +25,13 @@ from typing import Any
 if __package__:
     from .e2e.smoke.cdp import CDPClient
     from .e2e.smoke.web_checks import run_direct_touch_pan_and_drag_check, run_display_panel_scroll_check, run_folder_drop_error_check, run_touch_cursor_pulse_check
-    from .e2e.smoke.web_harness import (
-        MOCK_STATUS,
-        Diagnostics,
-        SmokeHTTPHandler,
-        find_chrome,
-        launch_chrome,
-        run_ios_auto_hevc_check,
-        run_presentation_watchdog_check,
-        run_swap_ctrl_cmd_check,
-    )
+    from .e2e.smoke.web_desktop_checks import run_desktop_and_orientation_checks
+    from .e2e.smoke.web_harness import MOCK_STATUS, Diagnostics, SmokeHTTPHandler, find_chrome, launch_chrome, run_ios_auto_hevc_check, run_presentation_watchdog_check, run_swap_ctrl_cmd_check
 else:
     from e2e.smoke.cdp import CDPClient
     from e2e.smoke.web_checks import run_direct_touch_pan_and_drag_check, run_display_panel_scroll_check, run_folder_drop_error_check, run_touch_cursor_pulse_check
-    from e2e.smoke.web_harness import (
-        MOCK_STATUS,
-        Diagnostics,
-        SmokeHTTPHandler,
-        find_chrome,
-        launch_chrome,
-        run_ios_auto_hevc_check,
-        run_presentation_watchdog_check,
-        run_swap_ctrl_cmd_check,
-    )
+    from e2e.smoke.web_desktop_checks import run_desktop_and_orientation_checks
+    from e2e.smoke.web_harness import MOCK_STATUS, Diagnostics, SmokeHTTPHandler, find_chrome, launch_chrome, run_ios_auto_hevc_check, run_presentation_watchdog_check, run_swap_ctrl_cmd_check
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -755,11 +739,12 @@ def main() -> int:
             # 9) Real-browser iOS WebKit Auto H.265 selection with stale cache
             run_ios_auto_hevc_check(cdp, session_id, status_state, offer_requests, wait_until)
 
-            # 10-13) Display scroll, touch cursor pulse, direct touch pan/drag, and folder-drop error checks
+            # 10-15) Display scroll, touch cursor pulse, direct touch pan/drag, folder-drop, orientation, desktop 1:1 scaling
             run_display_panel_scroll_check(cdp, session_id, status_state, wait_until)
             run_touch_cursor_pulse_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
             run_direct_touch_pan_and_drag_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
             run_folder_drop_error_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
+            run_desktop_and_orientation_checks(cdp, f"http://127.0.0.1:{port}", status_state, mode_requests, wait_until)
 
             time.sleep(0.15)
 
