@@ -3,13 +3,16 @@
 All notable changes are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## CokacRemote 1.3.1 (2026-12-20)
+
+- **Requests to other devices are bounded**: when the host asks another device on the tailnet what it is, or passes a wake request on to it, the reply is now limited to 64 KB and a few seconds in total, and a redirect is no longer followed. Before, one device on the tailnet could answer with an endless reply to use up the host's memory and keep the peer list from loading, or redirect the host's request to another address.
+- **The login window copy is always the app itself**: if the installed app's path was a symbolic link, the link was copied into the root-only folder instead of the app, and its signature check, which follows links, still passed. The program run as root at the login window would then have stayed in a place that can be changed afterwards. The app behind a link is now what gets copied, and a copy in which the app, its `Contents` or its program is a link is refused.
+
 ## CokacRemote 1.3.0 (2026-12-20)
 
 - **Remote access at the login window (macOS, experimental)**: a new option, off by default, makes the Mac reachable after a restart or a logout, before anyone has logged in. Connect with the usual address and remote password to see the login window, then log in with your account password. Turn it on from the menu bar icon (Allow Remote Access at the Login Window) or with `cokacremote login-window on`. It needs Remote Unlock on, FileVault off, and Tailscale running as a system daemon. Before login only the screen, keyboard and mouse are available. Turning it on takes an administrator's password. It runs a restricted, signature-checked copy of the host as root at the login window, and its sign-ins appear in `cokacremote log`; see [SECURITY.md](SECURITY.md). Not yet confirmed on a real Mac.
 - **Media is tied to the Tailscale interface**: the UDP socket of a session used to listen on every network interface and drop packets by source address, which a device on the same Wi-Fi could forge to get its packets looked at (not to connect). It is now bound to the Tailscale interface, and a session is refused if that cannot be done.
 - **Access log (macOS)**: connections that pass the password check but cannot be started are now recorded as `session-failed` with the reason.
-- **Requests to other devices are bounded**: when the host asks another device on the tailnet what it is, or passes a wake request on to it, the reply is now limited to 64 KB and a few seconds in total, and a redirect is no longer followed. Before, one device on the tailnet could answer with an endless reply to use up the host's memory and keep the peer list from loading, or redirect the host's request to another address.
-- **The login window copy is always the app itself**: if the installed app's path was a symbolic link, the link was copied into the root-only folder instead of the app, and its signature check, which follows links, still passed. The program run as root at the login window would then have stayed in a place that can be changed afterwards. The app behind a link is now what gets copied, and a copy in which the app, its `Contents` or its program is a link is refused.
 - **macOS only: the Windows and Linux hosts were removed.** They were carried over from upstream and never verified here. Their sources, tests, packaging and the Windows build workflow are no longer in the repository; they remain in upstream TailRemote and in this repository's history up to `cokacremote-v1.1.0`. The web viewer still works from Windows, Linux and mobile browsers.
 
 ## CokacRemote 1.1.0 (2026-12-19)
