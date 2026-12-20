@@ -643,7 +643,7 @@ private final class ActiveSession {
                     self.lastCursorShape = shape
                     self.sendMessage("{\"type\":\"cursor-shape\",\"cursor\":\"\(shape)\"}")
                 }
-                try? await Task.sleep(for: .milliseconds(75))
+                try? await Task.sleep(for: .milliseconds(25))
             }
         }
     }

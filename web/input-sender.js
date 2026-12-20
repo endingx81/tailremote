@@ -49,8 +49,9 @@ export function inputSender(channel, mouseChannel) {
   const DRAG_STORM_INTERVAL_MS = 14.0;
   const DRAG_MAX_INTERVAL_MS = 32.0;
   const JUMP_BYPASS_U16 = 1000;
+  const SETTLE_JUMP_IDLE_MS = 35;
   const WHEEL_MIN_INTERVAL_MS = 8;
-  const UNREL_SETTLE_NORMAL_MS = [9, 22, 48, 100, 185];
+  const UNREL_SETTLE_NORMAL_MS = [22, 48, 100, 185];
   const UNREL_SETTLE_JUMP_MS = [4, 12, 28, 70, 160];
   const moveBuf = new ArrayBuffer(10);
   const moveView = new DataView(moveBuf);
@@ -160,14 +161,16 @@ export function inputSender(channel, mouseChannel) {
     const isReliable = target === channel;
     const atEdge = ux === 0 || ux === 65535 || uy === 0 || uy === 65535;
     if (!atEdge && ux === lastSentX && uy === lastSentY && mods === lastSentMods && (!isReliable || lastSentOnReliable)) return;
+    const hadPrevPos = lastSentX >= 0;
     const jumped = target === mouseChannel && isLargeJump(event);
     sendMoveRaw(target, event);
     const now = performance.now();
     if (target === mouseChannel) {
+      const idleJump = jumped && (!hadPrevPos || now - lastMoveTime >= SETTLE_JUMP_IDLE_MS);
       lastMoveTime = now;
       settleMove = event;
       settleStage = 0;
-      settleSchedule = jumped ? UNREL_SETTLE_JUMP_MS : UNREL_SETTLE_NORMAL_MS;
+      settleSchedule = idleJump ? UNREL_SETTLE_JUMP_MS : UNREL_SETTLE_NORMAL_MS;
       settleDueAt = now + settleSchedule[0];
       if (!settleTimer) {
         settleTimer = setTimeout(onSettleTimer, settleSchedule[0]);
