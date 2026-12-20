@@ -251,7 +251,10 @@ void registerTailnetAuth(http::Server& server, HostState& state) {
         auto host = r.get_header_value("Host");
         bool allowed = hostLocal;
         if (!allowed && !state.test && !r.has_header("Tailscale-Funnel-Request")) {
-            if (isLoopbackPeerSystemTailscaled(r.remote_port, state.port)) {
+            const bool proxyOk = state.tailscaleProxyVerifier
+                ? state.tailscaleProxyVerifier(r.remote_port, state.port)
+                : isLoopbackPeerSystemTailscaled(r.remote_port, state.port);
+            if (proxyOk) {
                 std::lock_guard lock(state.mutex);
                 if (host == state.net.authority && !host.empty()) {
                     auto ip = peerIP(r);

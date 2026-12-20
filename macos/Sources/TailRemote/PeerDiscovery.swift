@@ -428,4 +428,52 @@ enum PeerDiscovery {
             }
         }
     }
+
+    static func peersJSONPayload(peers: [DesktopPeer], nodes: [TSAccess.Node]) -> [[String: Any]] {
+        let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.ID, $0) })
+        return peers.map { peer in
+            let node = nodesByID[peer.id]
+            let dns = (node?.DNSName ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            let urlStr = peer.url?.absoluteString ?? (dns.isEmpty ? "" : "https://\(dns):\(TSAccess.remotePort)")
+            var row: [String: Any] = [
+                "id": peer.id,
+                "name": peer.name,
+                "dns": dns,
+                "os": node?.OS ?? "",
+                "url": urlStr,
+                "deviceType": peer.deviceType ?? "laptop",
+                "available": peer.available,
+                "canWake": peer.canWake,
+                "viewing": peer.viewing,
+            ]
+            if let primary = peer.primaryLAN {
+                row["mac"] = primary.mac
+                row["broadcast"] = primary.broadcast
+                row["subnet"] = primary.subnet
+            }
+            if let latencyMs = peer.latencyMs {
+                row["latencyMs"] = latencyMs
+            }
+            if let networkPath = peer.networkPath, !networkPath.isEmpty {
+                row["networkPath"] = networkPath
+            }
+            if let lastSeen = node?.LastSeen, !lastSeen.isEmpty {
+                row["lastSeen"] = lastSeen
+            }
+            return row
+        }
+    }
+
+    static func discoverJSONPayload(
+        nodes: [TSAccess.Node],
+        wolCacheURL: URL = SettingsStore.defaultURL
+    ) async throws -> [[String: Any]] {
+        guard !nodes.isEmpty else { return [] }
+        let peers: [DesktopPeer] = try await withCheckedThrowingContinuation { cont in
+            discover(recent: [:], nodes: nodes, wolCacheURL: wolCacheURL) { result in
+                cont.resume(with: result)
+            }
+        }
+        return peersJSONPayload(peers: peers, nodes: nodes)
+    }
 }

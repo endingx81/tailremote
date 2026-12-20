@@ -517,6 +517,15 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
         return;
     }
 
+    if (strcmp(req->method, "GET") == 0 && strcmp(req->path, "/api/peers") == 0) {
+        if (is_direct_req) {
+            tailhttp_send_error(conn, 403, "Tailnet access required.", NULL, false);
+            return;
+        }
+        tr_host_handle_peers(host, conn, req);
+        return;
+    }
+
     if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/update/install") == 0) {
         tr_host_handle_update_install(host, conn);
         return;

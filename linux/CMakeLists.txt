@@ -134,6 +134,7 @@ set(TR_LINUX_SOURCES
   src/host/tr_host_http.c
   src/host/tr_tailscale_proxy_peer.c
   src/host/tr_host_status.c
+  src/host/tr_host_peers.c
   src/host/tr_host_media.c
   src/host/tr_host_offer.c
   src/host/tr_host_sessions.c
@@ -518,6 +519,31 @@ if(BUILD_TESTING)
   )
   target_link_libraries(test_sway_displays PRIVATE pthread)
   add_test(NAME test_sway_displays COMMAND test_sway_displays)
+
+  add_executable(test_peers_auth
+    tests/test_peers_auth.c
+    src/host/tr_host_http.c
+    src/host/tr_host_peers.c
+    ${TR_WOL_SOURCES}
+    src/util/tr_curl.c
+    src/tr_tailscale.c
+    src/tr_settings.c
+    src/tr_json.c
+    src/tr_proc.c
+    src/util/tr_proc_spawn.c
+  )
+  target_include_directories(test_peers_auth PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc/include"
+  )
+  target_compile_definitions(test_peers_auth PRIVATE _GNU_SOURCE)
+  target_compile_options(test_peers_auth PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_peers_auth PRIVATE tailhttp dl pthread)
+  add_test(NAME test_peers_auth COMMAND test_peers_auth)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)

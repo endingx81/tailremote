@@ -28,6 +28,94 @@ void replyError(Res& res, std::string_view msg, int status) {
 JsonDoc parseBody(const std::string& text) {
     return JsonDoc::parse(text);
 }
+void registerPeersRoute(http::Server& server, HostState& state, ProgressiveDiscovery& progDisc,
+                        std::atomic<bool>& quitting, std::function<void()> onLocalRequest) {
+    server.Get("/api/peers", [&state, &progDisc, &quitting, onLocalRequest = std::move(onLocalRequest)](const Req& r, Res& res) {
+        if (onLocalRequest && state.local && state.local(r)) onLocalRequest();
+        std::vector<TailnetPeer> peers;
+        bool online = false;
+        {
+            std::lock_guard lock(state.mutex);
+            online = !state.net.authority.empty();
+            peers = state.net.peers;
+        }
+        auto writePeers = [&](const std::vector<TailnetPeer>& list, bool complete) {
+            auto outDoc = MutJsonDoc::array();
+            for (const auto& p : list) {
+                auto row = outDoc.root().pushObj();
+                row.set("id", p.id)
+                   .set("name", p.name)
+                   .set("dns", p.dns)
+                   .set("os", p.os)
+                   .set("url", p.url.empty() ? (p.dns.empty() ? std::string() : ("https://" + p.dns + ":7443")) : p.url)
+                   .set("deviceType", p.deviceType.empty() ? "laptop" : p.deviceType)
+                   .set("available", p.available)
+                   .set("canWake", !p.lan.empty())
+                   .set("viewing", p.viewing);
+                if (!p.lan.empty()) {
+                    row.set("mac", p.lan.front().mac)
+                       .set("broadcast", p.lan.front().broadcast)
+                       .set("subnet", p.lan.front().subnet);
+                }
+                if (p.latencyMs) row.set("latencyMs", *p.latencyMs);
+                if (!p.networkPath.empty()) row.set("networkPath", p.networkPath);
+                if (!p.lastSeen.empty()) row.set("lastSeen", p.lastSeen);
+            }
+            res.set_header("X-Discovery-Complete", complete ? "1" : "0");
+            reply(res, outDoc);
+        };
+        if (!online) return writePeers({}, true);
+
+        const bool progressive = r.has_param("progressive") && r.get_param_value("progressive") == "1";
+        if (!progressive) {
+            auto found = availableDesktops(peers);
+            return writePeers(found, true);
+        }
+
+        size_t seen = 0;
+        if (r.has_param("seen")) {
+            auto val = r.get_param_value("seen");
+            uint64_t parsed = 0;
+            auto [end, ec] = std::from_chars(val.data(), val.data() + val.size(), parsed);
+            if (ec == std::errc{} && end == val.data() + val.size()) seen = static_cast<size_t>(parsed);
+        }
+        std::thread prevWorker;
+        std::vector<TailnetPeer> snapshot;
+        bool complete = true;
+        {
+            std::unique_lock lock(progDisc.mu);
+            if (!progDisc.running && (!progDisc.finished || seen == 0)) {
+                if (progDisc.worker.joinable()) prevWorker = std::move(progDisc.worker);
+                progDisc.running = true;
+                progDisc.finished = false;
+                progDisc.partial.clear();
+                progDisc.worker = std::thread([&progDisc, peers = std::move(peers)]() {
+                    auto finalList = availableDesktops(peers, [&](const std::vector<TailnetPeer>& partial) {
+                        std::lock_guard lk(progDisc.mu);
+                        progDisc.partial = partial;
+                        progDisc.cv.notify_all();
+                    });
+                    std::lock_guard lk(progDisc.mu);
+                    progDisc.partial = std::move(finalList);
+                    progDisc.running = false;
+                    progDisc.finished = true;
+                    progDisc.cv.notify_all();
+                });
+            }
+            if (prevWorker.joinable()) {
+                lock.unlock();
+                prevWorker.join();
+                lock.lock();
+            }
+            progDisc.cv.wait_for(lock, std::chrono::seconds(15), [&] {
+                return quitting.load() || !progDisc.running || progDisc.partial.size() > seen;
+            });
+            snapshot = progDisc.partial;
+            complete = !progDisc.running || quitting.load();
+        }
+        writePeers(snapshot, complete);
+    });
+}
 } // namespace host_detail
 using namespace host_detail;
 
@@ -285,14 +373,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         return true;
     };
 
-    struct ProgressiveDiscovery {
-        std::mutex mu;
-        std::condition_variable cv;
-        bool running = false;
-        bool finished = false;
-        std::vector<TailnetPeer> partial;
-        std::thread worker;
-    } progDisc;
+    ProgressiveDiscovery progDisc;
     auto joinProgDisc = [&] {
         std::thread toJoin;
         {
@@ -304,87 +385,8 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     };
 
     registerCommonRoutes(server, false, state);
-    server.Get("/api/peers", [&](const Req& r, Res& res){
-        if (!state.local(r)) return replyError(res, "Local settings required", 403);
+    registerPeersRoute(server, state, progDisc, quitting, [&] {
         if (!test) updaterMgr.checkIfStale(resolvedLanguage(), skippedUpdateVersion());
-        std::vector<TailnetPeer> peers;
-        bool online = false;
-        {std::lock_guard lock(mutex); online = !net.authority.empty(); peers = net.peers;}
-        auto writePeers = [&](const std::vector<TailnetPeer>& list, bool complete) {
-            auto outDoc = MutJsonDoc::array();
-            for (const auto& p : list) {
-                auto row = outDoc.root().pushObj();
-                row.set("id", p.id)
-                   .set("name", p.name)
-                   .set("dns", p.dns)
-                   .set("os", p.os)
-                   .set("url", p.url.empty() ? (p.dns.empty() ? std::string() : ("https://" + p.dns + ":7443")) : p.url)
-                   .set("deviceType", p.deviceType.empty() ? "laptop" : p.deviceType)
-                   .set("available", p.available)
-                   .set("canWake", !p.lan.empty())
-                   .set("viewing", p.viewing);
-                if (!p.lan.empty()) {
-                    row.set("mac", p.lan.front().mac)
-                       .set("broadcast", p.lan.front().broadcast)
-                       .set("subnet", p.lan.front().subnet);
-                }
-                if (p.latencyMs) row.set("latencyMs", *p.latencyMs);
-                if (!p.networkPath.empty()) row.set("networkPath", p.networkPath);
-                if (!p.lastSeen.empty()) row.set("lastSeen", p.lastSeen);
-            }
-            res.set_header("X-Discovery-Complete", complete ? "1" : "0");
-            reply(res, outDoc);
-        };
-        if (!online) return writePeers({}, true);
-
-        const bool progressive = r.has_param("progressive") && r.get_param_value("progressive") == "1";
-        if (!progressive) {
-            auto found = availableDesktops(peers);
-            return writePeers(found, true);
-        }
-
-        size_t seen = 0;
-        if (r.has_param("seen")) {
-            auto val = r.get_param_value("seen");
-            uint64_t parsed = 0;
-            auto [end, ec] = std::from_chars(val.data(), val.data() + val.size(), parsed);
-            if (ec == std::errc{} && end == val.data() + val.size()) seen = static_cast<size_t>(parsed);
-        }
-        std::thread prevWorker;
-        std::vector<TailnetPeer> snapshot;
-        bool complete = true;
-        {
-            std::unique_lock lock(progDisc.mu);
-            if (!progDisc.running && (!progDisc.finished || seen == 0)) {
-                if (progDisc.worker.joinable()) prevWorker = std::move(progDisc.worker);
-                progDisc.running = true;
-                progDisc.finished = false;
-                progDisc.partial.clear();
-                progDisc.worker = std::thread([&progDisc, peers = std::move(peers)]() {
-                    auto finalList = availableDesktops(peers, [&](const std::vector<TailnetPeer>& partial) {
-                        std::lock_guard lk(progDisc.mu);
-                        progDisc.partial = partial;
-                        progDisc.cv.notify_all();
-                    });
-                    std::lock_guard lk(progDisc.mu);
-                    progDisc.partial = std::move(finalList);
-                    progDisc.running = false;
-                    progDisc.finished = true;
-                    progDisc.cv.notify_all();
-                });
-            }
-            if (prevWorker.joinable()) {
-                lock.unlock();
-                prevWorker.join();
-                lock.lock();
-            }
-            progDisc.cv.wait_for(lock, std::chrono::seconds(15), [&] {
-                return quitting.load() || !progDisc.running || progDisc.partial.size() > seen;
-            });
-            snapshot = progDisc.partial;
-            complete = !progDisc.running || quitting.load();
-        }
-        writePeers(snapshot, complete);
     });
     server.Post("/api/settings", [&](const Req& r,Res& res){
         if (!state.local(r) || test) return replyError(res, "Local settings required", 403);

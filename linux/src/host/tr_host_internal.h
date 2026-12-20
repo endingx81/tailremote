@@ -168,6 +168,9 @@ void tr_host_handle_device(tr_host_t *host, tailhttp_conn_t *conn,
 void tr_host_handle_wake(tr_host_t *host, tailhttp_conn_t *conn,
                          const tailhttp_req_t *req, bool is_direct_req, bool local);
 
+/* tr_host_peers.c */
+void tr_host_handle_peers(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);
+
 /* tr_host_media.c */
 tailrtc_t *tr_host_create_rtc(tr_session_t *s);
 tr_capture_t *tr_host_create_capture(tr_session_t *s);

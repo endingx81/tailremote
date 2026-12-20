@@ -26,6 +26,7 @@ final class HostController {
     }
     private var deviceName: String { Host.current().localizedName ?? "Mac" }
     var access: TSAccess?
+    var peersDiscoverer: (@Sendable ([TSAccess.Node]) async throws -> [[String: Any]])?
     var networkError: String?
     var displayError: String?
     var directConfig: DirectNetworkConfig = SettingsStore.loadDirectNetwork()
@@ -696,6 +697,17 @@ final class HostController {
             case ("GET", "/api/status"):
                 let sessions = await media.sessionSummaries()
                 response = buildStatusPayload(req, sessions: sessions)
+            case ("GET", "/api/peers"):
+                guard !req.direct else { throw PlatformError("Tailnet access required.", status: 403) }
+                guard let access, access.online else {
+                    response = [[String: Any]]()
+                    break
+                }
+                if let peersDiscoverer {
+                    response = try await peersDiscoverer(access.peers)
+                } else {
+                    response = try await PeerDiscovery.discoverJSONPayload(nodes: access.peers)
+                }
             case ("POST", "/api/wake"):
                 response = try await handleWake(req)
             case ("POST", "/api/update/check"):
