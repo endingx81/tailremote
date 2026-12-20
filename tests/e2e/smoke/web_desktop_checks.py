@@ -5,31 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-
-def _open_target(cdp: Any) -> tuple[str, str]:
-    target_id = cdp.call("Target.createTarget", {"url": "about:blank"})["targetId"]
-    sid = cdp.call("Target.attachToTarget", {"targetId": target_id, "flatten": True})["sessionId"]
-    cdp.call("Target.activateTarget", {"targetId": target_id})
-    cdp.call("Page.enable", session_id=sid)
-    cdp.call("Runtime.enable", session_id=sid)
-    cdp.call("Network.enable", session_id=sid)
-    return target_id, sid
-
-
-def _close_target(cdp: Any, target_id: str, sid: str, *, clear_touch: bool = False) -> None:
-    try:
-        cdp.call("Emulation.clearDeviceMetricsOverride", session_id=sid)
-    except Exception:
-        pass
-    if clear_touch:
-        try:
-            cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": False}, session_id=sid)
-        except Exception:
-            pass
-    try:
-        cdp.call("Target.closeTarget", {"targetId": target_id})
-    except Exception:
-        pass
+from .web_harness import close_cdp_target, open_cdp_target
 
 
 def run_match_screen_orientation_check(
@@ -67,7 +43,7 @@ def run_match_screen_orientation_check(
         "language": "en",
         "update": None,
     })
-    target_id, sid = _open_target(cdp)
+    target_id, sid = open_cdp_target(cdp)
     try:
         cdp.call(
             "Emulation.setTouchEmulationEnabled",
@@ -164,7 +140,7 @@ def run_match_screen_orientation_check(
     finally:
         status_state.clear()
         status_state.update(prev_status)
-        _close_target(cdp, target_id, sid, clear_touch=True)
+        close_cdp_target(cdp, target_id, sid, clear_touch=True)
 
 
 def run_desktop_actual_scaling_check(
@@ -175,7 +151,7 @@ def run_desktop_actual_scaling_check(
 ) -> None:
     """Verify desktop 1:1 (actual) scaling at DPR 2 renders 1x 1920px at 1920 CSS px and 2x 2880px at 1440 CSS px."""
     prev_status = dict(status_state)
-    target_id, sid = _open_target(cdp)
+    target_id, sid = open_cdp_target(cdp)
     try:
         cdp.call(
             "Emulation.setDeviceMetricsOverride",
@@ -281,7 +257,7 @@ def run_desktop_actual_scaling_check(
             pass
         status_state.clear()
         status_state.update(prev_status)
-        _close_target(cdp, target_id, sid)
+        close_cdp_target(cdp, target_id, sid)
 
 
 def run_direct_touch_thumb_zoom_and_bounce_check(
@@ -466,7 +442,7 @@ def run_desktop_hover_60hz_pacing_check(
         "language": "en",
         "update": None,
     })
-    target_id, sid = _open_target(cdp)
+    target_id, sid = open_cdp_target(cdp)
     try:
         cdp.call(
             "Emulation.setDeviceMetricsOverride",
@@ -610,7 +586,7 @@ def run_desktop_hover_60hz_pacing_check(
             pass
         status_state.clear()
         status_state.update(prev_status)
-        _close_target(cdp, target_id, sid)
+        close_cdp_target(cdp, target_id, sid)
 
 
 def run_desktop_and_orientation_checks(

@@ -14,6 +14,8 @@ using Headless Chrome over CDP (zero third-party Python dependencies):
   4. Binary Input   - DataChannel opens, sends a 10-byte 0x01 mouse-move frame
                       cleanly without DataChannel error or session drop, and
                       keeps the stage cursor visible (embedded or CSS != none)
+  4b. Video Cadence - 2.0s 1px 0x01 mouse oscillation while sampling rVFC
+                      presentationTime deltas (presented >= 15, max_gap <= 500ms)
   5. CLI 0-JSON     - `tailremote status` exits 0 with human-readable output
                       (local host or `--cli <path>`)
   6. Virtual /mode  - Phone-aspect virtual display `/mode` request succeeds
@@ -50,53 +52,17 @@ if __package__:
     from .smoke.audio import run_audio_smoke
     from .smoke.cdp import CDPClient
     from .smoke.clipboard import run_clipboard_smoke
+    from .smoke.video_cadence import run_video_cadence_smoke
     from .smoke.virtual_display import run_virtual_display_smoke
+    from .smoke.web_harness import find_chrome, launch_chrome
 else:
     from smoke import CheckResult, is_loopback_url
     from smoke.audio import run_audio_smoke
     from smoke.cdp import CDPClient
     from smoke.clipboard import run_clipboard_smoke
+    from smoke.video_cadence import run_video_cadence_smoke
     from smoke.virtual_display import run_virtual_display_smoke
-
-
-def find_chrome(explicit: str | None = None) -> str:
-    candidates: list[str] = []
-    if explicit:
-        candidates.append(explicit)
-    env_chrome = os.environ.get("CHROME")
-    if env_chrome:
-        candidates.append(env_chrome)
-
-    system = platform.system()
-    if system == "Darwin":
-        candidates.extend([
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
-            "/Applications/Chromium.app/Contents/MacOS/Chromium",
-            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-        ])
-    elif system == "Windows":
-        for root in (
-            os.environ.get("PROGRAMFILES", r"C:\Program Files"),
-            os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
-            os.environ.get("LOCALAPPDATA", ""),
-        ):
-            if not root:
-                continue
-            candidates.append(os.path.join(root, "Google", "Chrome", "Application", "chrome.exe"))
-            candidates.append(os.path.join(root, "Microsoft", "Edge", "Application", "msedge.exe"))
-    else:
-        for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
-            found = shutil.which(name)
-            if found:
-                candidates.append(found)
-
-    for path in candidates:
-        if path and os.path.isfile(path):
-            return path
-    raise FileNotFoundError(
-        "Could not locate Chrome/Chromium executable. Set CHROME env var or pass --chrome."
-    )
+    from smoke.web_harness import find_chrome, launch_chrome
 
 
 def _read_local_key() -> str | None:
@@ -273,50 +239,11 @@ class PageDiagnostics:
 # Main smoke runner
 # ---------------------------------------------------------------------------
 
-def launch_chrome(chrome_path: str, profile_dir: Path, headed: bool) -> tuple[subprocess.Popen[bytes], str]:
-    flags = [
-        chrome_path,
-        *([] if headed else ["--headless=new"]),
-        "--remote-debugging-port=0",
-        f"--user-data-dir={profile_dir}",
-        "--autoplay-policy=no-user-gesture-required",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--ignore-certificate-errors",
-        "--disable-background-timer-throttling",
-        "--window-size=1280,900",
-        "about:blank",
-    ]
-    proc = subprocess.Popen(
-        flags,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    port_file = profile_dir / "DevToolsActivePort"
-    deadline = time.monotonic() + 15.0
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            raise RuntimeError(f"Chrome exited unexpectedly with code {proc.returncode}")
-        if port_file.is_file():
-            try:
-                lines = port_file.read_text(encoding="utf-8").strip().splitlines()
-                if len(lines) >= 2 and lines[0].isdigit():
-                    return proc, f"ws://127.0.0.1:{lines[0]}{lines[1]}"
-            except OSError:
-                pass
-        time.sleep(0.08)
-    if proc.poll() is None:
-        try:
-            proc.terminate()
-            proc.wait(timeout=5.0)
-        except Exception:
-            try:
-                proc.kill()
-                proc.wait(timeout=3.0)
-            except Exception:
-                pass
-    raise TimeoutError("Timed out waiting for Chrome DevToolsActivePort")
+RELEASE_CHROME_FLAGS = [
+    "--autoplay-policy=no-user-gesture-required",
+    "--ignore-certificate-errors",
+    "--disable-background-timer-throttling",
+]
 
 
 def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
@@ -330,7 +257,13 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
 
     try:
         target_url, restore_direct = resolve_viewer_target(args.url)
-        chrome_proc, ws_url = launch_chrome(chrome_path, profile_dir, headed=args.headed)
+        chrome_proc, ws_url = launch_chrome(
+            chrome_path,
+            profile_dir,
+            headed=args.headed,
+            extra_flags=RELEASE_CHROME_FLAGS,
+            startup_timeout=15.0,
+        )
         cdp = CDPClient(ws_url)
 
         targets = cdp.call("Target.getTargets").get("targetInfos") or []
@@ -595,6 +528,9 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
             )
         results.append(CheckResult("4. Binary Input", c4_ok, c4_detail))
 
+        # ---- Check 4b: Video Cadence (rVFC) ----
+        results.append(run_video_cadence_smoke(cdp, session_id))
+
         # ---- Check 5: CLI 0-JSON ----
         results.append(run_cli_smoke(args))
 
@@ -718,7 +654,7 @@ def main() -> int:
         return 1
 
     elapsed = time.monotonic() - start
-    expected_checks = 7 if args.clipboard else 6
+    expected_checks = 8 if args.clipboard else 7
     print_summary(args.url, results, elapsed, expected_checks)
     return 0 if (len(results) == expected_checks and all(r.passed for r in results)) else 1
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from .web_harness import open_cdp_target
+
 
 def run_display_panel_scroll_check(
     cdp: Any,
@@ -678,15 +680,6 @@ def _desktop_status(display_id: str) -> dict[str, Any]:
     }
 
 
-def _open_check_target(cdp: Any) -> tuple[str, str]:
-    target_id = cdp.call("Target.createTarget", {"url": "about:blank"})["targetId"]
-    sid = cdp.call("Target.attachToTarget", {"targetId": target_id, "flatten": True})["sessionId"]
-    cdp.call("Page.enable", session_id=sid)
-    cdp.call("Runtime.enable", session_id=sid)
-    cdp.call("Network.enable", session_id=sid)
-    return target_id, sid
-
-
 def run_folder_drop_error_check(
     cdp: Any,
     base_url: str,
@@ -697,7 +690,7 @@ def run_folder_drop_error_check(
     prev_status = dict(status_state)
     status_state.clear()
     status_state.update(_desktop_status("drop-1"))
-    target_id, sid = _open_check_target(cdp)
+    target_id, sid = open_cdp_target(cdp)
     try:
         cdp.call(
             "Page.addScriptToEvaluateOnNewDocument",
