@@ -146,10 +146,26 @@ typedef struct {
     char host_fqdn[128];
     char host_ip[64];
     char scheme[16];
+    char url[256];
     uint16_t port;
     uint32_t ipv4_net;
     bool has_ipv4;
 } mdns_names_t;
+
+static void trim_ascii_copy(const char *src, char *dst, size_t cap) {
+    if (!dst || cap == 0) return;
+    dst[0] = '\0';
+    if (!src) return;
+    while (*src == ' ' || *src == '\t' || *src == '\r' || *src == '\n') src++;
+    size_t len = strlen(src);
+    while (len > 0 && (src[len - 1] == ' ' || src[len - 1] == '\t' ||
+                       src[len - 1] == '\r' || src[len - 1] == '\n')) {
+        len--;
+    }
+    if (len >= cap) len = cap - 1;
+    memcpy(dst, src, len);
+    dst[len] = '\0';
+}
 
 static void prepare_names(const tr_mdns_config_t *cfg, mdns_names_t *out) {
     memset(out, 0, sizeof(*out));
@@ -163,6 +179,7 @@ static void prepare_names(const tr_mdns_config_t *cfg, mdns_names_t *out) {
     snprintf(out->instance_fqdn, sizeof(out->instance_fqdn), "%s.%s", inst_label, TR_MDNS_SVC_TYPE);
     snprintf(out->host_fqdn, sizeof(out->host_fqdn), "%s.local", host_label);
     snprintf(out->scheme, sizeof(out->scheme), "%s", cfg->scheme[0] ? cfg->scheme : "http");
+    trim_ascii_copy(cfg->url, out->url, sizeof(out->url));
     out->port = cfg->port;
 
     if (cfg->host_ip[0]) {
@@ -233,11 +250,15 @@ static void w_rr_txt(dns_writer_t *w, const mdns_names_t *n, uint32_t ttl) {
 
     w_txt_kv(w, "name", n->display_name);
     w_txt_kv(w, "os", "Linux");
-    if (n->has_ipv4) {
-        w_txt_kv(w, "host", n->host_ip);
+    if (n->url[0]) {
+        w_txt_kv(w, "url", n->url);
+    } else {
+        if (n->has_ipv4) {
+            w_txt_kv(w, "host", n->host_ip);
+        }
+        w_txt_kv(w, "port", port_str);
+        w_txt_kv(w, "scheme", n->scheme);
     }
-    w_txt_kv(w, "port", port_str);
-    w_txt_kv(w, "scheme", n->scheme);
 
     if (!w->overflow) {
         uint16_t rdlen = (uint16_t)(w->pos - rdata_start);
@@ -613,5 +634,6 @@ bool tr_mdns_matches(const tr_mdns_t *mdns, const tr_mdns_config_t *cfg) {
     return mdns->cfg.port == cfg->port &&
            strcmp(mdns->cfg.display_name, cfg->display_name) == 0 &&
            strcmp(mdns->cfg.host_ip, cfg->host_ip) == 0 &&
-           strcmp(mdns->cfg.scheme, cfg->scheme) == 0;
+           strcmp(mdns->cfg.scheme, cfg->scheme) == 0 &&
+           strcmp(mdns->cfg.url, cfg->url) == 0;
 }

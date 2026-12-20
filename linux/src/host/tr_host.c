@@ -459,6 +459,7 @@ static void *reaper_thread_main(void *arg) {
         if (ts_needs_recovery || periodic_check) {
             last_ts_check_ms = now;
             ts_needs_recovery = refresh_tailscale_state(host, periodic_check);
+            tr_host_sync_direct_mdns(host);
         }
         if (now >= next_update_check_ms) {
             next_update_check_ms = run_update_check(host, tr_host_now_ms());
@@ -747,25 +748,30 @@ static void pick_primary_lan_ip(char *out, size_t cap) {
 void tr_host_sync_direct_mdns(tr_host_t *host) {
     if (!host) return;
     pthread_mutex_lock(&host->direct_ctrl_mu);
-
     pthread_mutex_lock(&host->mu);
-    bool active = !host->stopping &&
-                  ((host->cfg.direct_mode && host->http != NULL) || host->direct_http != NULL);
-    uint16_t port = 0;
-    if (active) {
-        port = host->cfg.direct_mode
-                   ? (host->http ? tailhttp_port(host->http) : host->cfg.port)
-                   : (host->direct_http ? tailhttp_port(host->direct_http) : host->direct_port);
-    }
+    bool ts_active = !host->stopping && !host->cfg.direct_mode && host->ts.running &&
+                     host->ts.url[0] != '\0' && (host->cfg.no_serve || host->serve_started) &&
+                     host->ts.error[0] == '\0';
+    bool direct_active = !host->stopping &&
+                         ((host->cfg.direct_mode && host->http != NULL) || host->direct_http != NULL);
+    uint16_t ts_port = host->cfg.https_port ? host->cfg.https_port : TR_TS_DEFAULT_HTTPS_PORT;
+    uint16_t direct_port = host->cfg.direct_mode
+                               ? (host->http ? tailhttp_port(host->http) : host->cfg.port)
+                               : (host->direct_http ? tailhttp_port(host->direct_http) : host->direct_port);
+    char ts_url[256] = {0};
+    if (ts_active) snprintf(ts_url, sizeof(ts_url), "%s", host->ts.url);
     char hostname[128];
     snprintf(hostname, sizeof(hostname), "%s", host->hostname);
     pthread_mutex_unlock(&host->mu);
 
-    if (!active || port == 0) {
-        if (host->direct_mdns) {
-            tr_mdns_stop(host->direct_mdns);
-            host->direct_mdns = NULL;
-        }
+    if (ts_active && !tr_tailscale_serve_is_active(ts_port)) {
+        ts_active = false;
+        ts_url[0] = '\0';
+    }
+    uint16_t port = ts_active ? ts_port : (direct_active ? direct_port : 0);
+    if ((!ts_active && !direct_active) || port == 0) {
+        tr_mdns_stop(host->direct_mdns);
+        host->direct_mdns = NULL;
         pthread_mutex_unlock(&host->direct_ctrl_mu);
         return;
     }
@@ -775,13 +781,10 @@ void tr_host_sync_direct_mdns(tr_host_t *host) {
     snprintf(cfg.display_name, sizeof(cfg.display_name), "%s", hostname);
     pick_primary_lan_ip(cfg.host_ip, sizeof(cfg.host_ip));
     cfg.port = port;
-    snprintf(cfg.scheme, sizeof(cfg.scheme), "http");
-
+    if (ts_url[0]) snprintf(cfg.url, sizeof(cfg.url), "%s", ts_url);
+    else snprintf(cfg.scheme, sizeof(cfg.scheme), "http");
     if (!tr_mdns_matches(host->direct_mdns, &cfg)) {
-        if (host->direct_mdns) {
-            tr_mdns_stop(host->direct_mdns);
-            host->direct_mdns = NULL;
-        }
+        tr_mdns_stop(host->direct_mdns);
         host->direct_mdns = tr_mdns_start(&cfg);
     }
     pthread_mutex_unlock(&host->direct_ctrl_mu);

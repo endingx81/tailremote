@@ -325,6 +325,27 @@ int tr_tailscale_serve_stop(uint16_t https_port) {
     return rc == 0 ? 0 : -1;
 }
 
+bool tr_tailscale_serve_is_active(uint16_t https_port) {
+    if (https_port == 0) https_port = TR_TS_DEFAULT_HTTPS_PORT;
+    char ts_bin[PATH_MAX];
+    if (!resolve_trusted_tailscale_bin(ts_bin, sizeof(ts_bin))) {
+        return false;
+    }
+    const char *argv[] = { ts_bin, "serve", "status", "--json", NULL };
+    char *out = NULL;
+    size_t out_len = 0;
+    int rc = run_cmd_capture(argv, false, &out, &out_len, 65536);
+    if (rc != 0 || !out) {
+        free(out);
+        return false;
+    }
+    char port_key[24];
+    snprintf(port_key, sizeof(port_key), ":%u\"", (unsigned)https_port);
+    bool active = strstr(out, port_key) != NULL;
+    free(out);
+    return active;
+}
+
 bool tr_tailscale_peer_network_path(const tr_ts_status_t *st, const char *peer_ip,
                                     char *out, size_t out_cap) {
     if (!st || !peer_ip || !peer_ip[0] || !out || out_cap == 0) return false;

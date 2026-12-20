@@ -116,6 +116,57 @@ static void verify_records(const uint8_t *pkt, size_t len, uint32_t expect_ttl) 
     CHECK(saw_ptr && saw_srv && saw_txt && saw_a);
 }
 
+static bool txt_has_key(const uint8_t *rdata, uint16_t rdlen, const char *key_eq) {
+    size_t klen = strlen(key_eq);
+    size_t pos = 0;
+    while (pos < rdlen) {
+        uint8_t l = rdata[pos++];
+        if (pos + l > rdlen) return false;
+        if (l >= klen && memcmp(rdata + pos, key_eq, klen) == 0) return true;
+        pos += l;
+    }
+    return false;
+}
+
+static void verify_tailscale_records(const uint8_t *pkt, size_t len, uint32_t expect_ttl) {
+    CHECK(len >= 12);
+    CHECK(rd_u16(pkt + 2) == 0x8400u);
+    uint16_t total_rr = (uint16_t)(rd_u16(pkt + 6) + rd_u16(pkt + 10));
+    CHECK(total_rr >= 3);
+
+    bool saw_ptr = false, saw_srv = false, saw_txt = false;
+    size_t off = 12;
+    for (uint16_t i = 0; i < total_rr; ++i) {
+        off = skip_dns_name(pkt, len, off);
+        CHECK(off + 10 <= len);
+        uint16_t rtype = rd_u16(pkt + off);
+        uint32_t ttl = rd_u32(pkt + off + 4);
+        uint16_t rdlen = rd_u16(pkt + off + 8);
+        off += 10;
+        CHECK(off + rdlen <= len);
+        CHECK(ttl == expect_ttl);
+
+        if (rtype == 12) {
+            saw_ptr = true;
+        } else if (rtype == 33) {
+            saw_srv = true;
+            CHECK(rdlen >= 6);
+            CHECK(rd_u16(pkt + off + 4) == 7443);
+        } else if (rtype == 16) {
+            saw_txt = true;
+            CHECK(txt_contains(pkt + off, rdlen, "name=Omarchy Box"));
+            CHECK(txt_contains(pkt + off, rdlen, "os=Linux"));
+            CHECK(txt_contains(pkt + off, rdlen, "url=https://omarchy.tail1234.ts.net:7443"));
+            CHECK(!txt_has_key(pkt + off, rdlen, "host="));
+            CHECK(!txt_has_key(pkt + off, rdlen, "port="));
+            CHECK(!txt_has_key(pkt + off, rdlen, "scheme="));
+            CHECK(!txt_has_key(pkt + off, rdlen, "token="));
+        }
+        off += rdlen;
+    }
+    CHECK(saw_ptr && saw_srv && saw_txt);
+}
+
 int main(void) {
     tr_mdns_config_t cfg;
     memset(&cfg, 0, sizeof(cfg));
@@ -182,6 +233,42 @@ int main(void) {
 
     close(sock);
     tr_mdns_stop(mdns);
+
+    /* Tailscale Serve URL mode: announce, query, and live multicast round-trip */
+    tr_mdns_config_t ts_cfg;
+    memset(&ts_cfg, 0, sizeof(ts_cfg));
+    snprintf(ts_cfg.display_name, sizeof(ts_cfg.display_name), "Omarchy Box");
+    snprintf(ts_cfg.host_ip, sizeof(ts_cfg.host_ip), "192.168.1.55");
+    ts_cfg.port = 7443;
+    snprintf(ts_cfg.url, sizeof(ts_cfg.url), "https://omarchy.tail1234.ts.net:7443");
+
+    ann_len = tr_mdns_build_announce(&ts_cfg, 120, pkt, sizeof(pkt));
+    verify_tailscale_records(pkt, ann_len, 120);
+
+    qlen = build_query(q, sizeof(q), 0x5678, "_tailremote._tcp.local", 12, 1);
+    rlen = tr_mdns_handle_query(&ts_cfg, q, qlen, 54321, resp, sizeof(resp), &unicast);
+    CHECK(rlen > 0 && unicast);
+    CHECK(rd_u16(resp) == 0x5678);
+    verify_tailscale_records(resp, rlen, 10);
+
+    tr_mdns_t *ts_mdns = tr_mdns_start(&ts_cfg);
+    CHECK(ts_mdns != NULL);
+    CHECK(tr_mdns_matches(ts_mdns, &ts_cfg));
+    CHECK(!tr_mdns_matches(ts_mdns, &cfg));
+
+    int ts_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    CHECK(ts_sock >= 0);
+    setsockopt(ts_sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    qlen = build_query(q, sizeof(q), 0xCAFE, "_tailremote._tcp.local", 12, 1);
+    sent = sendto(ts_sock, q, qlen, 0, (const struct sockaddr *)&dst, sizeof(dst));
+    CHECK(sent == (ssize_t)qlen);
+    got = recvfrom(ts_sock, resp, sizeof(resp), 0, NULL, NULL);
+    CHECK(got > 12);
+    CHECK(rd_u16(resp) == 0xCAFE);
+    verify_tailscale_records(resp, (size_t)got, 10);
+
+    close(ts_sock);
+    tr_mdns_stop(ts_mdns);
 
     printf("test_mdns: ALL PASSED\n");
     return 0;

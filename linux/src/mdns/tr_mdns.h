@@ -10,6 +10,7 @@ typedef struct {
     char host_ip[64];
     uint16_t port;
     char scheme[16];
+    char url[256];
 } tr_mdns_config_t;
 
 typedef struct tr_mdns tr_mdns_t;

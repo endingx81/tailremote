@@ -135,9 +135,19 @@ std::vector<std::pair<std::string, std::string>> buildDirectMdnsTxtProperties(
     const std::string& displayName,
     const std::string& hostIP,
     uint16_t port,
-    const std::string& scheme) {
+    const std::string& scheme,
+    const std::string& url) {
     std::string name = trimAscii(displayName);
     if (name.empty()) name = "Windows";
+    std::string trimmedUrl = trimAscii(url);
+    if (!trimmedUrl.empty()) {
+        std::vector<std::pair<std::string, std::string>> props;
+        props.reserve(3);
+        props.emplace_back("name", std::move(name));
+        props.emplace_back("os", "Windows");
+        props.emplace_back("url", std::move(trimmedUrl));
+        return props;
+    }
     std::string proto = trimAscii(scheme);
     if (proto.empty()) proto = "http";
 
@@ -168,6 +178,11 @@ struct DirectMdnsAdvertiser::Impl {
     FnDnsServiceFreeInstance fnFreeInstance = nullptr;
     std::shared_ptr<RegistrationData> active;
     bool advertising = false;
+    std::string activeName;
+    std::string activeHostIP;
+    uint16_t activePort = 0;
+    std::string activeScheme;
+    std::string activeUrl;
 
     bool ensureLoadedLocked() {
         if (fnRegister && fnRegisterCancel && fnDeRegister && fnFreeInstance) return true;
@@ -224,6 +239,11 @@ struct DirectMdnsAdvertiser::Impl {
     void deregisterLocked() {
         auto reg = std::move(active);
         advertising = false;
+        activeName.clear();
+        activeHostIP.clear();
+        activePort = 0;
+        activeScheme.clear();
+        activeUrl.clear();
         deregisterRegLocked(std::move(reg));
     }
 
@@ -239,9 +259,23 @@ DirectMdnsAdvertiser::~DirectMdnsAdvertiser() = default;
 bool DirectMdnsAdvertiser::start(const std::string& displayName,
                                  const std::string& hostIP,
                                  uint16_t port,
-                                 const std::string& scheme) {
+                                 const std::string& scheme,
+                                 const std::string& url) {
     if (port == 0) return false;
+    std::string trimmedName = trimAscii(displayName);
+    std::string trimmedUrl = trimAscii(url);
+    std::string trimmedIP = trimmedUrl.empty() ? trimAscii(hostIP) : std::string{};
+    std::string trimmedScheme = trimmedUrl.empty() ? trimAscii(scheme) : std::string{};
+
     std::lock_guard lock(impl_->mu);
+    if (impl_->advertising &&
+        impl_->activeName == trimmedName &&
+        impl_->activeHostIP == trimmedIP &&
+        impl_->activePort == port &&
+        impl_->activeScheme == trimmedScheme &&
+        impl_->activeUrl == trimmedUrl) {
+        return true;
+    }
     impl_->deregisterLocked();
     if (!impl_->ensureLoadedLocked()) return false;
 
@@ -249,7 +283,7 @@ bool DirectMdnsAdvertiser::start(const std::string& displayName,
     reg->instanceName = buildDirectMdnsInstanceName(displayName);
     reg->hostName = localHostFqdn();
 
-    auto props = buildDirectMdnsTxtProperties(displayName, hostIP, port, scheme);
+    auto props = buildDirectMdnsTxtProperties(displayName, trimmedIP, port, trimmedScheme, trimmedUrl);
     reg->keyStorage.reserve(props.size());
     reg->valStorage.reserve(props.size());
     reg->keyPtrs.reserve(props.size());
@@ -263,7 +297,6 @@ bool DirectMdnsAdvertiser::start(const std::string& displayName,
         reg->valPtrs.push_back(reg->valStorage[i].data());
     }
 
-    std::string trimmedIP = trimAscii(hostIP);
     if (!trimmedIP.empty()) {
         in_addr addr{};
         if (InetPtonA(AF_INET, trimmedIP.c_str(), &addr) == 1) {
@@ -307,6 +340,11 @@ bool DirectMdnsAdvertiser::start(const std::string& displayName,
             if (cbStatus != ERROR_SUCCESS) return false;
             impl_->active = std::move(reg);
             impl_->advertising = true;
+            impl_->activeName = std::move(trimmedName);
+            impl_->activeHostIP = std::move(trimmedIP);
+            impl_->activePort = port;
+            impl_->activeScheme = std::move(trimmedScheme);
+            impl_->activeUrl = std::move(trimmedUrl);
             return true;
         }
         if (impl_->fnRegisterCancel) {
@@ -329,6 +367,11 @@ bool DirectMdnsAdvertiser::start(const std::string& displayName,
     if (rc == ERROR_SUCCESS) {
         impl_->active = std::move(reg);
         impl_->advertising = true;
+        impl_->activeName = std::move(trimmedName);
+        impl_->activeHostIP = std::move(trimmedIP);
+        impl_->activePort = port;
+        impl_->activeScheme = std::move(trimmedScheme);
+        impl_->activeUrl = std::move(trimmedUrl);
         return true;
     }
     return false;

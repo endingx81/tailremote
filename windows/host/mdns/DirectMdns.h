@@ -12,7 +12,8 @@ std::vector<std::pair<std::string, std::string>> buildDirectMdnsTxtProperties(
     const std::string& displayName,
     const std::string& hostIP,
     uint16_t port,
-    const std::string& scheme = "http");
+    const std::string& scheme = "http",
+    const std::string& url = {});
 
 std::wstring buildDirectMdnsInstanceName(const std::string& displayName);
 
@@ -27,7 +28,8 @@ public:
     bool start(const std::string& displayName,
                const std::string& hostIP,
                uint16_t port,
-               const std::string& scheme = "http");
+               const std::string& scheme = "http",
+               const std::string& url = {});
     void stop();
     bool isAdvertising() const;
 

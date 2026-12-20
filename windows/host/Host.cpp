@@ -185,6 +185,41 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     auto& restorePending = state.restorePending;
     auto& idleSince = state.idleSince;
 
+    auto syncMdnsLocked = [&] {
+        if (test || options || quitting) {
+            directMdns.stop();
+            return;
+        }
+        std::string authority;
+        bool directOn = false;
+        {
+            std::lock_guard lock(mutex);
+            authority = net.authority;
+            directOn = directCfg.enabled;
+        }
+        if (!authority.empty()) {
+            uint16_t servePort = 7443;
+            if (auto colon = authority.rfind(':'); colon != std::string::npos) {
+                unsigned long parsed = std::strtoul(authority.c_str() + colon + 1, nullptr, 10);
+                if (parsed > 0 && parsed <= 65535) servePort = static_cast<uint16_t>(parsed);
+            }
+            directMdns.start(deviceName(), {}, servePort, {}, "https://" + authority);
+            return;
+        }
+        if (directOn && directServer && boundDirectPort > 0) {
+            auto ifaces = listDirectInterfaces();
+            std::string hostIP = ifaces.empty() ? std::string{} : ifaces.front().address;
+            directMdns.start(deviceName(), hostIP, boundDirectPort, "http");
+            return;
+        }
+        directMdns.stop();
+    };
+
+    auto syncMdns = [&] {
+        std::lock_guard dlock(directServerMutex);
+        syncMdnsLocked();
+    };
+
     auto refresh = [&] {
         bool wasConnected = false;
         {
@@ -215,8 +250,11 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             current.authority.clear();
             current.error = res.error;
         }
-        std::lock_guard lock(mutex);
-        net = std::move(current);
+        {
+            std::lock_guard lock(mutex);
+            net = std::move(current);
+        }
+        syncMdns();
     };
     state.available = [test, fixtureWindow, testOutput] {
         auto outputs = displays();
@@ -277,13 +315,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         boundDirectPort = 0;
     };
 
-    auto startDirectMdns = [&](uint16_t port) {
-        if (test || options) return;
-        auto ifaces = listDirectInterfaces();
-        std::string hostIP = ifaces.empty() ? std::string{} : ifaces.front().address;
-        directMdns.start(deviceName(), hostIP, port, "http");
-    };
-
     bool directFirewallSynced = true;
     auto applyDirectConfigLocked = [&](const DirectConfig& next, bool persist, std::string* applyErr = nullptr, bool* appliedOut = nullptr) -> bool {
         if (appliedOut) *appliedOut = false;
@@ -295,43 +326,47 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         };
         if (!next.enabled) {
             if (persist && !saveDirectConfig(next, applyErr)) return false;
-            directMdns.stop();
             if (directServer) directServer->stop();
             if (directThread.joinable()) directThread.join();
             directServer.reset();
             boundDirectPort = 0;
             directBindPending.store(false, std::memory_order_release);
             directFirewallSynced = syncDirectFirewall(0);
-            std::lock_guard lock(mutex);
-            directCfg = next;
-            if (appliedOut) *appliedOut = true;
-            authFailures.clear();
-            if (!directFirewallSynced && persist) {
-                directError = "Could not update Windows Firewall rule";
-                if (applyErr) *applyErr = directError;
-                return false;
+            {
+                std::lock_guard lock(mutex);
+                directCfg = next;
+                if (appliedOut) *appliedOut = true;
+                authFailures.clear();
+                if (!directFirewallSynced && persist) {
+                    directError = "Could not update Windows Firewall rule";
+                    if (applyErr) *applyErr = directError;
+                } else {
+                    directError.clear();
+                }
             }
-            directError.clear();
-            return true;
+            syncMdnsLocked();
+            return directFirewallSynced || !persist;
         }
         if (directServer && boundDirectPort == next.port) {
             if (persist && !saveDirectConfig(next, applyErr)) return false;
             directBindPending.store(false, std::memory_order_release);
-            if (!directMdns.isAdvertising()) startDirectMdns(next.port);
             if (persist && !directFirewallSynced) {
                 directFirewallSynced = syncDirectFirewall(next.port);
             }
-            std::lock_guard lock(mutex);
-            directCfg = next;
-            if (appliedOut) *appliedOut = true;
-            authFailures.clear();
-            if (!directFirewallSynced && persist) {
-                directError = "Could not update Windows Firewall rule for port " + std::to_string(next.port);
-                if (applyErr) *applyErr = directError;
-                return false;
+            {
+                std::lock_guard lock(mutex);
+                directCfg = next;
+                if (appliedOut) *appliedOut = true;
+                authFailures.clear();
+                if (!directFirewallSynced && persist) {
+                    directError = "Could not update Windows Firewall rule for port " + std::to_string(next.port);
+                    if (applyErr) *applyErr = directError;
+                } else {
+                    directError.clear();
+                }
             }
-            directError.clear();
-            return true;
+            syncMdnsLocked();
+            return directFirewallSynced || !persist;
         }
 
         auto srv = std::make_unique<http::Server>();
@@ -374,7 +409,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         boundDirectPort = next.port;
         directBindPending.store(false, std::memory_order_release);
         directThread = std::move(nextThread);
-        startDirectMdns(next.port);
+        syncMdnsLocked();
         directFirewallSynced = syncDirectFirewall(next.port);
         if (!directFirewallSynced && persist) {
             std::string err = "Could not update Windows Firewall rule for port " + std::to_string(next.port);
@@ -582,6 +617,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     stopDirectServer();
     maintenance.request_stop();
     maintenance.join();
+    directMdns.stop();
     joinProgDisc();
     sessions.clear();
     if (state.physicalModes) restoreModes();

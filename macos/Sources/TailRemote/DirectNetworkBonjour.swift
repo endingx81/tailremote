@@ -4,11 +4,20 @@ final class DirectNetworkAdvertiser: NSObject, NetServiceDelegate, @unchecked Se
     static let serviceType = "_tailremote._tcp."
     static let serviceDomain = "local."
 
+    private struct AdvertisedConfig: Equatable {
+        let name: String
+        let host: String?
+        let port: UInt16
+        let scheme: String
+        let url: String?
+    }
+
     private let lock = NSLock()
     private var thread: Thread?
     private var runLoop: CFRunLoop?
     private var service: NetService?
     private var published = false
+    private var activeConfig: AdvertisedConfig?
 
     deinit {
         stop()
@@ -18,10 +27,21 @@ final class DirectNetworkAdvertiser: NSObject, NetServiceDelegate, @unchecked Se
         name: String,
         host: String?,
         port: UInt16,
-        scheme: String = "http"
+        scheme: String = "http",
+        url: String? = nil
     ) -> [String: Data] {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = trimmedName.isEmpty ? "Mac" : trimmedName
+        if let url {
+            let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedURL.isEmpty {
+                return [
+                    "name": Data(displayName.utf8),
+                    "os": Data("macOS".utf8),
+                    "url": Data(trimmedURL.utf8),
+                ]
+            }
+        }
         var txt: [String: Data] = [
             "name": Data(displayName.utf8),
             "os": Data("macOS".utf8),
@@ -37,25 +57,66 @@ final class DirectNetworkAdvertiser: NSObject, NetServiceDelegate, @unchecked Se
         return txt
     }
 
+    func sync(remoteURL: String?, directPort: UInt16?) {
+        if let remoteURL {
+            let trimmed = remoteURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let parsed = URL(string: trimmed),
+               parsed.scheme?.lowercased() == "https",
+               let host = parsed.host, !host.isEmpty {
+                let port = parsed.port.flatMap { UInt16(exactly: $0) } ?? UInt16(TSAccess.remotePort)
+                start(port: port, url: trimmed)
+                return
+            }
+        }
+        if let directPort, directPort > 0 {
+            start(port: directPort)
+            return
+        }
+        stop()
+    }
+
     func start(
         name: String? = nil,
         host: String? = nil,
         port: UInt16,
-        scheme: String = "http"
+        scheme: String = "http",
+        url: String? = nil
     ) {
-        stop()
-        guard port > 0 else { return }
+        guard port > 0 else {
+            stop()
+            return
+        }
 
         let resolvedName = (name ?? Host.current().localizedName ?? "Mac")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = resolvedName.isEmpty ? "Mac" : resolvedName
-        let resolvedHost = host ?? DirectNetwork.interfaces().first?.address
+        let trimmedURL = url?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedURL = (trimmedURL?.isEmpty == false) ? trimmedURL : nil
+        let resolvedHost = resolvedURL == nil ? (host ?? DirectNetwork.interfaces().first?.address) : nil
+        let nextConfig = AdvertisedConfig(
+            name: displayName,
+            host: resolvedHost,
+            port: port,
+            scheme: scheme,
+            url: resolvedURL
+        )
+
+        lock.lock()
+        if published && activeConfig == nextConfig {
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+
+        stop()
+
         let txtData = NetService.data(
             fromTXTRecord: Self.buildTXTRecord(
                 name: displayName,
                 host: resolvedHost,
                 port: port,
-                scheme: scheme
+                scheme: scheme,
+                url: resolvedURL
             )
         )
 
@@ -82,6 +143,7 @@ final class DirectNetworkAdvertiser: NSObject, NetServiceDelegate, @unchecked Se
             self.runLoop = cfRL
             self.service = svc
             self.published = true
+            self.activeConfig = nextConfig
             self.lock.unlock()
             ready.signal()
 
@@ -92,6 +154,7 @@ final class DirectNetworkAdvertiser: NSObject, NetServiceDelegate, @unchecked Se
             self.service = nil
             self.runLoop = nil
             self.published = false
+            self.activeConfig = nil
             self.lock.unlock()
 
             if let activeService {
@@ -119,6 +182,7 @@ final class DirectNetworkAdvertiser: NSObject, NetServiceDelegate, @unchecked Se
         runLoop = nil
         service = nil
         published = false
+        activeConfig = nil
         lock.unlock()
 
         if let activeRunLoop {

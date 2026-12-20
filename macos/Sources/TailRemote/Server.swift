@@ -97,6 +97,7 @@ actor HostHTTPServer {
     private var directTask: Task<Void, Never>?
     private let directAdvertiser = DirectNetworkAdvertiser()
     private var directConfig = DirectNetworkConfig()
+    private var directBoundPort: UInt16 = 0
     private var directGeneration: UInt64 = 0
     private var authFailures: [String: [Date]] = [:]
 
@@ -178,10 +179,19 @@ actor HostHTTPServer {
     func setRemoteURL(_ url: URL?) {
         remoteOrigin = url?.absoluteString
         remoteAvailable = url != nil
+        syncAdvertiser()
     }
 
     func markRemoteUnavailable() {
         remoteAvailable = false
+        syncAdvertiser()
+    }
+
+    private func syncAdvertiser() {
+        directAdvertiser.sync(
+            remoteURL: remoteAvailable ? remoteOrigin : nil,
+            directPort: directConfig.enabled ? directBoundPort : nil
+        )
     }
     func waitUntilListening() async throws { try await listener.waitUntilListening() }
 
@@ -194,6 +204,8 @@ actor HostHTTPServer {
     func stop() async {
         directGeneration &+= 1
         directConfig.enabled = false
+        remoteOrigin = nil
+        remoteAvailable = false
         await stopDirect()
         await listener.stop()
         if persistedLocalKey, let localKeyURL {
@@ -239,11 +251,9 @@ actor HostHTTPServer {
         guard needsRestart else {
             directConfig = config
             clearAllAuthFailures()
-            if !directAdvertiser.isAdvertising {
-                let boundPort = await directListener?.listeningPort ?? config.port
-                guard gen == directGeneration else { return }
-                directAdvertiser.start(port: boundPort)
-            }
+            directBoundPort = await directListener?.listeningPort ?? config.port
+            guard gen == directGeneration else { return }
+            syncAdvertiser()
             return
         }
 
@@ -276,8 +286,9 @@ actor HostHTTPServer {
         directListener = newServer
         directTask = newTask
         directConfig = config
+        directBoundPort = boundPort
         clearAllAuthFailures()
-        directAdvertiser.start(port: boundPort)
+        syncAdvertiser()
 
         if let oldServer {
             await oldServer.stop()
@@ -286,7 +297,8 @@ actor HostHTTPServer {
     }
 
     private func stopDirect() async {
-        directAdvertiser.stop()
+        directBoundPort = 0
+        syncAdvertiser()
         let server = directListener
         let task = directTask
         directListener = nil
