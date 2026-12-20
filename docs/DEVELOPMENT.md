@@ -18,25 +18,8 @@ This builds `CokacRemote.app`, installs it to `~/Applications/CokacRemote.app`, 
 
 Settings are persisted in `~/Library/Application Support/CokacRemote/settings.json`.
 
-### Windows
-Requires CMake 3.24+ and Visual Studio 2022 Build Tools. See [windows/README.md](../windows/README.md) for full Windows setup and build instructions:
-
-```powershell
-.\windows\build.ps1 -Architecture x64
-```
-
-### Omarchy / Arch Linux
-Requires CMake, Ninja, GCC, `wayland`, `wayland-protocols`, `libpipewire`, `wl-clipboard`, and `curl`:
-
-```sh
-./tailrtc/scripts/build_mbedtls_min.sh
-cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build linux/build
-ctest --test-dir linux/build --output-on-failure
-```
-
 ### Slim WebRTC Source Build (macOS Benchmark / Receiver Harness Only)
-Production macOS, Windows, and Linux builds use the in-tree C `tailrtc/` engine. If you want to run the macOS head-to-head `MediaTransport` benchmark against libwebrtc M158 as a reference receiver:
+The production build uses the in-tree C `tailrtc/` engine. If you want to run the macOS head-to-head `MediaTransport` benchmark against libwebrtc M158 as a reference receiver:
 
 ```sh
 # macOS: build slim WebRTC.xcframework for the reference receiver / benchmark harness
