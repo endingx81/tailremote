@@ -21,7 +21,7 @@ Enable HTTPS Certificates in your [Tailscale Admin Console](https://login.tailsc
 
 ### Tested & Supported
 
-These environments are actively tested on real hardware and receive full bugfix support:
+These environments are actively tested on real x86_64 and ARM64 (`.deb`) setups and receive full bugfix support:
 
 | Environment | Packaging | Capture & Input | Audio | Virtual Display | Hardware Video |
 | :--- | :--- | :--- | :---: | :---: | :--- |
@@ -38,7 +38,6 @@ These environments are actively tested on real hardware and receive full bugfix 
 
 May work via standard Wayland protocols, without per-compositor guarantees:
 
-- **Linux ARM64** (prebuilt `arm64.deb` is built and contract-tested in CI on `ubuntu-24.04-arm`, though real-hardware desktop/GPU validation is currently focused on x86_64).
 - Other Wayland compositors implementing `xdg-desktop-portal` (`ScreenCast` + `RemoteDesktop`) + PipeWire, or standard `wlroots` screencopy / virtual-pointer / virtual-keyboard protocols (e.g. Niri, River, COSMIC).
 - Other Linux distributions (e.g. Fedora, NixOS, openSUSE) built from source with CMake + Ninja.
 

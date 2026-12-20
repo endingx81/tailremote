@@ -521,7 +521,8 @@ static void *portal_monitor_thread_main(void *arg) {
 
         if (rc > 0 && idx_wake >= 0 && (pfds[idx_wake].revents & POLLIN)) {
             uint64_t val = 0;
-            (void)read(ps->monitor_wake_fd, &val, sizeof(val));
+            ssize_t n = read(ps->monitor_wake_fd, &val, sizeof(val));
+            (void)n;
             break;
         }
     }
@@ -555,7 +556,8 @@ void tr_portal_monitor_stop(tr_portal_session_t *ps) {
     atomic_store(&ps->monitor_stop, true);
     if (ps->monitor_wake_fd >= 0) {
         uint64_t one = 1;
-        (void)write(ps->monitor_wake_fd, &one, sizeof(one));
+        ssize_t n = write(ps->monitor_wake_fd, &one, sizeof(one));
+        (void)n;
     }
     pthread_mutex_lock(&ps->monitor_join_mu);
     if (ps->monitor_started && !ps->monitor_joined) {
