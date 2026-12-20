@@ -1172,6 +1172,270 @@ static void run_tailscale_only_rejection_scenario(void)
     tailrtc_sock_close(peer6_sock);
 }
 
+static void run_nack_evicted_keyframe_scenario(void)
+{
+    session_cb_state_t cb_state;
+    memset(&cb_state, 0, sizeof(cb_state));
+    atomic_init(&cb_state.connected_count, 0);
+    atomic_init(&cb_state.disconnected_count, 0);
+    atomic_init(&cb_state.keyframe_req_count, 0);
+
+    tailrtc_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.user_data = &cb_state;
+    cfg.on_connected = on_connected_cb;
+    cfg.on_request_keyframe = on_keyframe_cb;
+    cfg.max_bitrate_bps = 10000000u;
+    cfg.mtu = 1200u;
+
+    tailrtc_t *rtc = tailrtc_create(&cfg);
+    CHECK(rtc != NULL);
+
+    uint16_t server_port = tailrtc_local_port(rtc);
+    uint16_t peer_port = 0;
+    tailrtc_sock_t peer_sock = make_loopback_udp_sock(&peer_port);
+    tailrtc_dtls_t *peer_dtls = tailrtc_dtls_create();
+    CHECK(peer_dtls != NULL);
+
+    const char *peer_ufrag = "nackufrg";
+    const char *peer_pwd = "nackpassword123456789012";
+    char offer_sdp[2048];
+    int olen = snprintf(
+        offer_sdp, sizeof(offer_sdp),
+        "v=0\r\n"
+        "o=- 5001 2 IN IP4 127.0.0.1\r\n"
+        "s=-\r\n"
+        "t=0 0\r\n"
+        "a=group:BUNDLE 0\r\n"
+        "m=video 9 UDP/TLS/RTP/SAVPF 104 105\r\n"
+        "c=IN IP4 127.0.0.1\r\n"
+        "a=candidate:1 1 udp 2122260223 127.0.0.1 %u typ host generation 0\r\n"
+        "a=ice-ufrag:%s\r\n"
+        "a=ice-pwd:%s\r\n"
+        "a=fingerprint:sha-256 %s\r\n"
+        "a=setup:active\r\n"
+        "a=mid:0\r\n"
+        "a=recvonly\r\n"
+        "a=rtcp-mux\r\n"
+        "a=rtpmap:104 H264/90000\r\n"
+        "a=rtcp-fb:104 nack\r\n"
+        "a=rtcp-fb:104 nack pli\r\n"
+        "a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032\r\n"
+        "a=rtpmap:105 rtx/90000\r\n"
+        "a=fmtp:105 apt=104\r\n",
+        (unsigned)peer_port, peer_ufrag, peer_pwd, tailrtc_dtls_fingerprint(peer_dtls));
+    CHECK(olen > 0 && (size_t)olen < sizeof(offer_sdp));
+
+    const char *host_ips[] = {"127.0.0.1"};
+    char answer_sdp[4096];
+    CHECK(tailrtc_handle_offer(rtc, offer_sdp, host_ips, 1, answer_sdp, sizeof(answer_sdp)) == 0);
+
+    char srv_ufrag[64], srv_pwd[128], srv_fp[128];
+    CHECK(parse_answer_field(answer_sdp, "a=ice-ufrag:", srv_ufrag, sizeof(srv_ufrag)) == 0);
+    CHECK(parse_answer_field(answer_sdp, "a=ice-pwd:", srv_pwd, sizeof(srv_pwd)) == 0);
+    CHECK(parse_answer_field(answer_sdp, "a=fingerprint:sha-256 ", srv_fp, sizeof(srv_fp)) == 0);
+    uint32_t srv_ssrc = parse_answer_ssrc(answer_sdp);
+
+    peer_udp_ctx_t pctx;
+    tailrtc_srtp_keys_t peer_keys;
+    const uint8_t tx_id[12] = {5, 4, 3, 2, 1, 0, 9, 8, 7, 6, 5, 4};
+    establish_peer_ice_dtls(rtc, &cb_state, peer_dtls, &pctx, peer_sock, server_port,
+                            srv_ufrag, srv_pwd, srv_fp, peer_ufrag,
+                            0x5566778899AABBCCULL, tx_id, &peer_keys);
+
+    tailrtc_srtp_t *peer_srtp = tailrtc_srtp_create(&peer_keys);
+    CHECK(peer_srtp != NULL);
+
+    uint8_t sps[8] = {0x67, 0x64, 0x00, 0x32, 0xAC, 0xD9, 0x40, 0x50};
+    uint8_t pps[4] = {0x68, 0xEB, 0xEC, 0xB2};
+    uint8_t avcc[4 + 64];
+    avcc[0] = 0; avcc[1] = 0; avcc[2] = 0; avcc[3] = 64;
+    avcc[4] = 0x65;
+    memset(avcc + 5, 0xAB, 63);
+    tailrtc_video_frame_t vf = {0};
+    vf.codec = TAILRTC_CODEC_H264;
+    vf.data = avcc;
+    vf.len = sizeof(avcc);
+    vf.is_avcc = 1;
+    vf.rtp_timestamp_90khz = 90000;
+    vf.is_keyframe = 1;
+    vf.sps = sps;
+    vf.sps_len = sizeof(sps);
+    vf.pps = pps;
+    vf.pps_len = sizeof(pps);
+    CHECK(tailrtc_send_video_frame_ex(rtc, &vf) == 2);
+
+    int rtp_received = 0;
+    uint16_t first_orig_seq = 0;
+    uint64_t deadline = tailrtc_now_ms() + 2000ULL;
+    while (tailrtc_now_ms() < deadline && rtp_received < 2) {
+        if (test_poll_read(peer_sock, 10)) {
+            uint8_t rx[2048];
+            for (;;) {
+                ssize_t n = tailrtc_recvfrom(peer_sock, rx, sizeof(rx), 0, NULL, NULL);
+                if (n <= 0) break;
+                if (tailrtc_demux_packet(rx, (size_t)n) == TAILRTC_PKT_RTP) {
+                    int rlen = (int)n;
+                    CHECK(tailrtc_srtp_unprotect_rtp(peer_srtp, rx, &rlen) == 0);
+                    if (rtp_received == 0) {
+                        first_orig_seq = (uint16_t)(((uint16_t)rx[2] << 8) | rx[3]);
+                    }
+                    rtp_received++;
+                }
+            }
+        }
+    }
+    CHECK(rtp_received == 2);
+    CHECK(atomic_load(&cb_state.keyframe_req_count) == 0);
+
+    uint8_t pframe[4 + 32];
+    pframe[0] = 0; pframe[1] = 0; pframe[2] = 0; pframe[3] = 32;
+    pframe[4] = 0x41;
+    memset(pframe + 5, 0xCD, 31);
+    tailrtc_video_frame_t pf = {0};
+    pf.codec = TAILRTC_CODEC_H264;
+    pf.data = pframe;
+    pf.len = sizeof(pframe);
+    pf.is_avcc = 1;
+    pf.is_keyframe = 0;
+    for (int i = 0; i < 2060; i++) {
+        pf.rtp_timestamp_90khz = 90000u + (uint32_t)(i + 1) * 1500u;
+        int sent = tailrtc_send_video_frame_ex(rtc, &pf);
+        if (sent == 0) {
+            test_usleep(1000);
+            i--;
+        }
+        if ((i & 31) == 31) {
+            uint8_t rx[2048];
+            while (tailrtc_recvfrom(peer_sock, rx, sizeof(rx), 0, NULL, NULL) > 0) {}
+        }
+    }
+    deadline = tailrtc_now_ms() + 2000ULL;
+    while (tailrtc_now_ms() < deadline) {
+        tailrtc_stats_t drain_st;
+        tailrtc_get_stats(rtc, &drain_st);
+        uint8_t rx[2048];
+        while (tailrtc_recvfrom(peer_sock, rx, sizeof(rx), 0, NULL, NULL) > 0) {}
+        if (drain_st.packets_sent >= 2062u) break;
+        test_usleep(2000);
+    }
+    {
+        tailrtc_stats_t pre_st;
+        tailrtc_get_stats(rtc, &pre_st);
+        CHECK(pre_st.packets_sent >= 2062u);
+    }
+    CHECK(atomic_load(&cb_state.keyframe_req_count) == 0);
+
+    uint16_t evicted_seq = first_orig_seq;
+    uint8_t nack[64];
+    memset(nack, 0, sizeof(nack));
+    nack[0] = 0x81u;
+    nack[1] = 205u;
+    nack[2] = 0x00u;
+    nack[3] = 0x03u;
+    nack[4] = 0x00u; nack[5] = 0x00u; nack[6] = 0x00u; nack[7] = 0x01u;
+    nack[8]  = (uint8_t)((srv_ssrc >> 24) & 0xFFu);
+    nack[9]  = (uint8_t)((srv_ssrc >> 16) & 0xFFu);
+    nack[10] = (uint8_t)((srv_ssrc >> 8) & 0xFFu);
+    nack[11] = (uint8_t)(srv_ssrc & 0xFFu);
+    nack[12] = (uint8_t)((evicted_seq >> 8) & 0xFFu);
+    nack[13] = (uint8_t)(evicted_seq & 0xFFu);
+    int nack_len = 16;
+    CHECK(tailrtc_srtp_protect_rtcp(peer_srtp, nack, &nack_len, (int)sizeof(nack)) == 0);
+    CHECK(tailrtc_sendto(peer_sock, nack, (size_t)nack_len, 0,
+                 (const struct sockaddr *)&pctx.server_addr, sizeof(pctx.server_addr)) == nack_len);
+
+    deadline = tailrtc_now_ms() + 200ULL;
+    while (tailrtc_now_ms() < deadline && atomic_load(&cb_state.keyframe_req_count) == 0) {
+        test_usleep(5000);
+    }
+    CHECK(atomic_load(&cb_state.keyframe_req_count) >= 1);
+
+    tailrtc_stats_t st;
+    tailrtc_get_stats(rtc, &st);
+    CHECK(st.retransmitted_packets_sent == 0u);
+
+    tailrtc_destroy(rtc);
+    tailrtc_srtp_destroy(peer_srtp);
+    tailrtc_dtls_destroy(peer_dtls);
+    tailrtc_sock_close(peer_sock);
+}
+
+static void run_h265_main10_negotiation_scenario(void)
+{
+    const char *host_ips[] = {"127.0.0.1"};
+    char answer_sdp[4096];
+    tailrtc_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+
+    const char *dual_offer =
+        "v=0\r\n"
+        "o=- 6001 2 IN IP4 127.0.0.1\r\n"
+        "s=-\r\n"
+        "t=0 0\r\n"
+        "a=group:BUNDLE 0\r\n"
+        "m=video 9 UDP/TLS/RTP/SAVPF 114 115 116 117 104\r\n"
+        "c=IN IP4 127.0.0.1\r\n"
+        "a=ice-ufrag:m10ufrag\r\n"
+        "a=ice-pwd:m10password1234567890123\r\n"
+        "a=fingerprint:sha-256 11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00\r\n"
+        "a=setup:active\r\n"
+        "a=mid:0\r\n"
+        "a=recvonly\r\n"
+        "a=rtcp-mux\r\n"
+        "a=rtpmap:114 H265/90000\r\n"
+        "a=fmtp:114 level-id=120;profile-id=1;tier-flag=0;tx-mode=SRST\r\n"
+        "a=rtpmap:115 rtx/90000\r\n"
+        "a=fmtp:115 apt=114\r\n"
+        "a=rtpmap:116 H265/90000\r\n"
+        "a=fmtp:116 level-id=120;profile-id=2;tier-flag=0;tx-mode=SRST\r\n"
+        "a=rtpmap:117 rtx/90000\r\n"
+        "a=fmtp:117 apt=116\r\n"
+        "a=rtpmap:104 H264/90000\r\n"
+        "a=fmtp:104 packetization-mode=1;profile-level-id=640032\r\n";
+
+    tailrtc_t *rtc_dual = tailrtc_create(&cfg);
+    CHECK(rtc_dual != NULL);
+    tailrtc_set_preferred_codec(rtc_dual, "H265");
+    tailrtc_set_prefer_h265_main10(rtc_dual, 1);
+    CHECK(tailrtc_handle_offer(rtc_dual, dual_offer, host_ips, 1, answer_sdp, sizeof(answer_sdp)) == 0);
+    tailrtc_stats_t st;
+    tailrtc_get_stats(rtc_dual, &st);
+    CHECK(st.negotiated_h265_profile_id == 2);
+    CHECK(strstr(answer_sdp, "profile-id=2") != NULL);
+    tailrtc_destroy(rtc_dual);
+
+    const char *main_only_offer =
+        "v=0\r\n"
+        "o=- 6002 2 IN IP4 127.0.0.1\r\n"
+        "s=-\r\n"
+        "t=0 0\r\n"
+        "a=group:BUNDLE 0\r\n"
+        "m=video 9 UDP/TLS/RTP/SAVPF 114 104\r\n"
+        "c=IN IP4 127.0.0.1\r\n"
+        "a=ice-ufrag:m08ufrag\r\n"
+        "a=ice-pwd:m08password1234567890123\r\n"
+        "a=fingerprint:sha-256 11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00\r\n"
+        "a=setup:active\r\n"
+        "a=mid:0\r\n"
+        "a=recvonly\r\n"
+        "a=rtcp-mux\r\n"
+        "a=rtpmap:114 H265/90000\r\n"
+        "a=fmtp:114 level-id=120;profile-id=1;tier-flag=0;tx-mode=SRST\r\n"
+        "a=rtpmap:104 H264/90000\r\n"
+        "a=fmtp:104 packetization-mode=1;profile-level-id=640032\r\n";
+
+    tailrtc_t *rtc_main = tailrtc_create(&cfg);
+    CHECK(rtc_main != NULL);
+    tailrtc_set_preferred_codec(rtc_main, "H265");
+    tailrtc_set_prefer_h265_main10(rtc_main, 1);
+    CHECK(tailrtc_handle_offer(rtc_main, main_only_offer, host_ips, 1, answer_sdp, sizeof(answer_sdp)) == 0);
+    tailrtc_get_stats(rtc_main, &st);
+    CHECK(st.negotiated_h265_profile_id == 1);
+    CHECK(strstr(answer_sdp, "profile-id=1") != NULL);
+    tailrtc_destroy(rtc_main);
+}
+
 int main(void)
 {
 #if defined(_WIN32)
@@ -1194,6 +1458,12 @@ int main(void)
 
     /* Scenario 5: Tailscale-only enforcement rejects non-Tailscale candidates & packets */
     run_tailscale_only_rejection_scenario();
+
+    /* Scenario 6: Evicted out-of-history NACK triggers keyframe request without RTX */
+    run_nack_evicted_keyframe_scenario();
+
+    /* Scenario 7: Live H.265 Main10 negotiation and Main-only fallback */
+    run_h265_main10_negotiation_scenario();
 
     printf("test_session: PASS\n");
     return 0;

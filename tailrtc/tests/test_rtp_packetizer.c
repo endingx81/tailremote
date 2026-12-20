@@ -657,6 +657,72 @@ static void test_stale_flush_sets_pending_and_retries(void)
     free_test_rtc(rtc);
 }
 
+static void parse_wire_playout_delay(const uint8_t *pkt, size_t len, uint8_t ext_id,
+                                     unsigned *out_min_10ms, unsigned *out_max_10ms)
+{
+    CHECK(len >= 16u);
+    CHECK((pkt[0] & 0x10u) != 0u);
+    CHECK(pkt[12] == 0xBEu && pkt[13] == 0xDEu);
+    size_t ext_bytes = (size_t)(((uint16_t)pkt[14] << 8) | pkt[15]) * 4u;
+    CHECK(16u + ext_bytes <= len);
+    size_t pos = 16u;
+    size_t end = 16u + ext_bytes;
+    int found = 0;
+    while (pos < end) {
+        if (pkt[pos] == 0x00u) {
+            pos++;
+            continue;
+        }
+        uint8_t id = (uint8_t)(pkt[pos] >> 4);
+        size_t elen = (size_t)(pkt[pos] & 0x0Fu) + 1u;
+        pos++;
+        CHECK(pos + elen <= end);
+        if (id == ext_id) {
+            CHECK(elen == 3u);
+            *out_min_10ms = ((unsigned)pkt[pos] << 4) | ((unsigned)pkt[pos + 1u] >> 4);
+            *out_max_10ms = (((unsigned)pkt[pos + 1u] & 0x0Fu) << 8) | (unsigned)pkt[pos + 2u];
+            found = 1;
+            break;
+        }
+        pos += elen;
+    }
+    CHECK(found == 1);
+}
+
+static void test_playout_delay_rtt_wire_extension(void)
+{
+    tailrtc_rtp_sender_t sender;
+    tailrtc_rtp_sender_init(&sender, 0x12345678u, 104u, 1180u);
+    tailrtc_rtp_sender_set_playout_delay(&sender, 5u);
+
+    cap_ctx_t *cap = (cap_ctx_t *)calloc(1, sizeof(*cap));
+    CHECK(cap != NULL);
+    tailrtc_slab_init(&cap->slab);
+
+    uint8_t frame[4 + 32];
+    frame[0] = 0; frame[1] = 0; frame[2] = 0; frame[3] = 1;
+    frame[4] = 0x41u;
+    memset(frame + 5, 0x5Au, 31u);
+
+    const double rtts[3] = {1.5, 8.0, 45.0};
+    const unsigned exp_min[3] = {0u, 0u, 0u};
+    const unsigned exp_max[3] = {0u, 2u, 10u};
+
+    for (int i = 0; i < 3; i++) {
+        tailrtc_rtp_sender_update_playout_delay(&sender, rtts[i]);
+        cap->count = 0;
+        int pkts = tailrtc_h264_packetize_frame(
+            &sender, frame, sizeof(frame), 0, 90000u + (uint32_t)i * 3000u, 0,
+            NULL, 0, NULL, 0, test_acquire, test_commit, cap);
+        CHECK(pkts == 1 && cap->count == 1);
+        unsigned min_10ms = 999u, max_10ms = 999u;
+        parse_wire_playout_delay(cap->pkts[0], cap->lens[0], 5u, &min_10ms, &max_10ms);
+        CHECK(min_10ms == exp_min[i] && max_10ms == exp_max[i]);
+    }
+
+    free(cap);
+}
+
 int main(void)
 {
     test_h264_and_h265_packetization();
@@ -664,6 +730,7 @@ int main(void)
     test_oversized_frame_triggers_bitrate_stepdown();
     test_slab_recovery_retries_after_debounce();
     test_stale_flush_sets_pending_and_retries();
+    test_playout_delay_rtt_wire_extension();
     printf("test_rtp_packetizer: PASS\n");
     return 0;
 }

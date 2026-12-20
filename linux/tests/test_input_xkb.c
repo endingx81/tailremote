@@ -3,6 +3,7 @@
 #include "tr_input_keymap.h"
 #include "input/tr_input_xkb.h"
 
+#include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +43,24 @@ static void test_real_libxkbcommon_if_present(void) {
     CHECK(tr_xkb_load_keymap(&xkb, k_us_evdev_keymap, sizeof(k_us_evdev_keymap), NULL) == 1);
     CHECK(xkb.state != NULL);
     CHECK(xkb.num_layouts == 1u);
+
+    /* Verify standard keyboard LEDs are present in the compiled keymap */
+    {
+        typedef uint32_t (*pfn_num_leds_t)(struct xkb_keymap *);
+        typedef uint32_t (*pfn_led_idx_t)(struct xkb_keymap *, const char *);
+        const uint32_t k_xkb_led_invalid = 0xffffffffu;
+        pfn_num_leds_t num_leds = NULL;
+        pfn_led_idx_t led_idx = NULL;
+        void *sym_num = dlsym(xkb.api.dl_handle, "xkb_keymap_num_leds");
+        void *sym_idx = dlsym(xkb.api.dl_handle, "xkb_keymap_led_get_index");
+        CHECK(sym_num != NULL && sym_idx != NULL);
+        memcpy(&num_leds, &sym_num, sizeof(num_leds));
+        memcpy(&led_idx, &sym_idx, sizeof(led_idx));
+        CHECK(num_leds(xkb.keymap) >= 3u);
+        CHECK(led_idx(xkb.keymap, "Caps Lock") != k_xkb_led_invalid);
+        CHECK(led_idx(xkb.keymap, "Num Lock") != k_xkb_led_invalid);
+        CHECK(led_idx(xkb.keymap, "Scroll Lock") != k_xkb_led_invalid);
+    }
 
     /* Verify AltRight -> Mod1 on US keymap */
     uint64_t pressed[4] = {0};
