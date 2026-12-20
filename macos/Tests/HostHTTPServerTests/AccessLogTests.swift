@@ -56,6 +56,59 @@ final class AccessLogTests: XCTestCase {
         XCTAssertTrue(AccessLog(url: root.appendingPathComponent("missing.log")).tail(3).isEmpty)
     }
 
+    /// The events in a log, without their timestamps.
+    private func events(_ log: AccessLog) -> [String] {
+        log.tail(1000).map { String($0.split(separator: " ", maxSplits: 1).last ?? "") }
+    }
+
+    func testAnEventRepeatedAtWillCostsOneLineAndIsStillCounted() {
+        let log = AccessLog(url: root.appendingPathComponent("access.log"), repeatInterval: 0.5)
+        log.record("login-ok", ["peer": "100.64.0.9"])
+        for attempt in 0..<2000 {
+            log.recordRepeating("login-blocked", ["peer": "100.64.0.66", "retry-after": String(attempt % 64)],
+                                ignoring: ["retry-after"])
+        }
+        log.recordRepeating("login-blocked", ["peer": "100.64.0.67", "retry-after": "3"], ignoring: ["retry-after"])
+        log.flush()
+        XCTAssertEqual(events(log), [
+            "login-ok peer=100.64.0.9",
+            "login-blocked peer=100.64.0.66 retry-after=0",
+            "login-blocked peer=100.64.0.67 retry-after=3"
+        ])
+
+        // When the interval ends, how many more there were is written as one line, and
+        // an event that was not repeated adds nothing.
+        Thread.sleep(forTimeInterval: 1.5)
+        log.flush()
+        XCTAssertEqual(events(log), [
+            "login-ok peer=100.64.0.9",
+            "login-blocked peer=100.64.0.66 retry-after=0",
+            "login-blocked peer=100.64.0.67 retry-after=3",
+            "login-blocked peer=100.64.0.66 repeated=1999 within=1s"
+        ])
+
+        // After a quiet interval the next one is written in full again.
+        log.recordRepeating("login-blocked", ["peer": "100.64.0.66", "retry-after": "9"], ignoring: ["retry-after"])
+        log.recordRepeating("login-blocked", ["peer": "100.64.0.66", "retry-after": "8"], ignoring: ["retry-after"])
+        log.flush(writingRepeats: true)
+        XCTAssertEqual(Array(events(log).suffix(2)), [
+            "login-blocked peer=100.64.0.66 retry-after=9",
+            "login-blocked peer=100.64.0.66 repeated=1 within=1s"
+        ])
+    }
+
+    func testManyDifferentRepeatedEventsShareOneCount() {
+        let log = AccessLog(url: root.appendingPathComponent("access.log"), repeatInterval: 60)
+        for source in 0..<(AccessLog.maxRepeatKeys + 200) {
+            log.recordRepeating("login-failed", ["peer": "100.64.1.\(source)"])
+        }
+        log.flush()
+        // One line for each of the first sources, one for all the rest together.
+        XCTAssertEqual(events(log).count, AccessLog.maxRepeatKeys + 1)
+        log.flush(writingRepeats: true)
+        XCTAssertEqual(events(log).last, "login-failed detail=\"from many sources\" repeated=199 within=60s")
+    }
+
     func testConcurrentWritersKeepWholeLines() {
         let log = AccessLog(url: root.appendingPathComponent("access.log"))
         DispatchQueue.concurrentPerform(iterations: 200) { index in

@@ -10,6 +10,12 @@ import Foundation
 /// It never holds a password, a session token, anything typed or shown, or a file name.
 /// The file is private to the user (0600 in a 0700 folder) and is kept small: when it
 /// passes `maxBytes` it becomes `access.log.1`, replacing the previous one.
+///
+/// Because old lines are dropped to make room, events that someone can cause at will
+/// without signing in (a refused sign-in attempt, a refused request) must not be able to
+/// fill the file and push real sign-ins out of it. Those go through `recordRepeating`,
+/// which writes the first one at once and then at most one line per `repeatInterval`
+/// saying how many more there were.
 final class AccessLog: @unchecked Sendable {
     /// `~/Library/Logs/CokacRemote/access.log`, where macOS apps keep their logs and
     /// Console.app lists them. `COKACREMOTE_ACCESS_LOG_PATH` overrides it.
@@ -23,13 +29,43 @@ final class AccessLog: @unchecked Sendable {
 
     static let shared = AccessLog(url: defaultURL)
 
+    /// One log per file for the life of the process, so that code which only knows the
+    /// file's path still shares the count of repeated events.
+    static func shared(for url: URL) -> AccessLog {
+        registryLock.lock()
+        defer { registryLock.unlock() }
+        let key = url.standardizedFileURL.path
+        if let existing = registry[key] { return existing }
+        let log = AccessLog(url: url)
+        registry[key] = log
+        return log
+    }
+
+    private static let registryLock = NSLock()
+    private static var registry: [String: AccessLog] = [:]
+
+    /// How many different repeated events are counted separately. Past this they share
+    /// one count, so that many callers cannot each claim a line per interval.
+    static let maxRepeatKeys = 64
+
     let url: URL
     private let maxBytes: Int
+    private let repeatInterval: TimeInterval
     private let queue = DispatchQueue(label: "com.cokacdir.cokacremote.access-log", qos: .utility)
 
-    init(url: URL, maxBytes: Int = 1_048_576) {
+    /// A repeated event that has had its line and is being counted until the interval
+    /// ends. Touched only on `queue`.
+    private struct Repeat {
+        let event: String
+        let fields: [(String, String?)]
+        var suppressed = 0
+    }
+    private var repeats: [String: Repeat] = [:]
+
+    init(url: URL, maxBytes: Int = 1_048_576, repeatInterval: TimeInterval = 60) {
         self.url = url
         self.maxBytes = maxBytes
+        self.repeatInterval = repeatInterval
     }
 
     private var previousURL: URL { url.appendingPathExtension("1") }
@@ -41,9 +77,67 @@ final class AccessLog: @unchecked Sendable {
         queue.async { [self] in append(line) }
     }
 
-    /// Waits until everything recorded so far is on disk.
-    func flush() {
-        queue.sync {}
+    /// Records an event that can be caused over and over without signing in. The first
+    /// is written at once. Further ones with the same event and fields, leaving out the
+    /// fields named in `ignoring`, are only counted, and written as one line with
+    /// `repeated=<count>` when `repeatInterval` has passed, for as long as they keep
+    /// coming. So such an event costs at most one line per interval, however often it
+    /// happens, and how often it happened is still on record.
+    func recordRepeating(
+        _ event: String, _ fields: KeyValuePairs<String, String?> = [:], ignoring: Set<String> = [], at date: Date = Date()
+    ) {
+        let all = fields.map { ($0.key, $0.value) }
+        let counted = all.filter { !ignoring.contains($0.0) }
+        let ownKey = ([event] + counted.map { $0.0 + "=" + ($0.1 ?? "") }).joined(separator: "\u{1F}")
+        queue.async { [self] in
+            var key = ownKey
+            var kept = counted
+            if repeats[key] == nil, repeats.count >= Self.maxRepeatKeys {
+                // Too many different ones at once: count the rest together.
+                key = event
+                kept = [("detail", "from many sources")]
+            }
+            if repeats[key] != nil {
+                repeats[key]?.suppressed += 1
+                return
+            }
+            repeats[key] = Repeat(event: event, fields: kept)
+            append(Self.line(date: date, event: event, fields: all))
+            scheduleRepeatSummary(for: key)
+        }
+    }
+
+    private func scheduleRepeatSummary(for key: String) {
+        queue.asyncAfter(deadline: .now() + repeatInterval) { [self] in
+            guard let entry = repeats[key] else { return }
+            guard entry.suppressed > 0 else {
+                repeats[key] = nil
+                return
+            }
+            append(Self.repeatLine(entry, within: repeatInterval))
+            repeats[key]?.suppressed = 0
+            scheduleRepeatSummary(for: key)
+        }
+    }
+
+    private static func repeatLine(_ entry: Repeat, within interval: TimeInterval) -> String {
+        let count: [(String, String?)] = [
+            ("repeated", String(entry.suppressed)), ("within", String(Int(interval.rounded(.up))) + "s")
+        ]
+        return line(date: Date(), event: entry.event, fields: entry.fields + count)
+    }
+
+    /// Waits until everything recorded so far is on disk. Before the process ends, pass
+    /// `writingRepeats` so that the count of repeated events still being collected is
+    /// written too; at other times that would turn every repeat back into a line.
+    func flush(writingRepeats: Bool = false) {
+        queue.sync {
+            guard writingRepeats else { return }
+            for (key, entry) in repeats where entry.suppressed > 0 {
+                append(Self.repeatLine(entry, within: repeatInterval))
+                repeats[key]?.suppressed = 0
+            }
+        }
     }
 
     /// The newest `count` lines, oldest first, read across the rotated file too.
@@ -62,6 +156,10 @@ final class AccessLog: @unchecked Sendable {
     // MARK: - Formatting
 
     static func line(date: Date, event: String, fields: KeyValuePairs<String, String?>) -> String {
+        line(date: date, event: event, fields: fields.map { ($0.key, $0.value) })
+    }
+
+    static func line(date: Date, event: String, fields: [(String, String?)]) -> String {
         var parts = [timestamp(date), clean(event, limit: 40)]
         for (key, value) in fields {
             guard let value, !value.isEmpty else { continue }

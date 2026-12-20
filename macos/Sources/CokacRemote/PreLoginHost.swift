@@ -119,7 +119,7 @@ final class PreLoginHost: NSObject, NSApplicationDelegate {
     private func handOver() async -> Never {
         accessLog.record("prelogin-host-stopped", ["reason": "user logged in"])
         await server.stop()
-        accessLog.flush()
+        accessLog.flush(writingRepeats: true)
         exit(0)
     }
 }

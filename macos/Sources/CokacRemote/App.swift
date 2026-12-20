@@ -268,6 +268,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #endif
         if !uiTestMode, let server {
             LocalKeyStore.remove(at: LocalKeyStore.defaultURL, matching: server.localKey)
+            // Repeated sign-in attempts still being counted would otherwise go unwritten.
+            AccessLog.shared.flush(writingRepeats: true)
         }
         tailnetRecovery.stop()
         menuDiscoveryGen &+= 1

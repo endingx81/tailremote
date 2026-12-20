@@ -275,9 +275,14 @@ enum PreLoginAccess {
         guard request["action"] as? String == "prelogin" else { return nil }
         // Who turned this on or off, and every refusal, goes to the login window's
         // access log, where `cokacremote log` shows it. `peer` is the caller's user ID.
-        func note(_ event: String, _ detail: String? = nil) {
-            let log = AccessLog(url: paths.accessLog)
-            log.record(event, ["by": peer.map { "uid:" + $0 }, "detail": detail])
+        // A request can be repeated at will by whoever is logged in, so the same line is
+        // counted rather than written again (see `AccessLog.recordRepeating`).
+        // Turning the option on takes an administrator's password each time, so that and
+        // turning it off are always written.
+        func note(_ event: String, _ detail: String? = nil, always: Bool = false) {
+            let log = AccessLog.shared(for: paths.accessLog)
+            let fields: KeyValuePairs<String, String?> = ["by": peer.map { "uid:" + $0 }, "detail": detail]
+            if always { log.record(event, fields) } else { log.recordRepeating(event, fields) }
             log.flush()
         }
         func reply(error: String? = nil) -> [String: Any] {
@@ -303,11 +308,11 @@ enum PreLoginAccess {
                     return reply(error: "An administrator's password is required to turn this on.")
                 }
                 try installAgent(source: source, paths: paths)
-                note("login-window-on")
+                note("login-window-on", always: true)
             case "disable":
                 let wasOn = isEnabled(paths: paths)
                 try removeAgent(paths: paths)
-                if wasOn { note("login-window-off") }
+                if wasOn { note("login-window-off", always: true) }
             case "sync":
                 guard let state = State(dictionary: request["state"] as? [String: Any] ?? [:]) else {
                     note("login-window-refused", "sync: settings not valid")

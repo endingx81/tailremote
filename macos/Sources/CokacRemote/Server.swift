@@ -412,16 +412,20 @@ actor HostHTTPServer {
             accessLog.record("login-ok", ["peer": peer])
             return
         }
+        // Attempts that did not sign in can be made without limit by any device on the
+        // tailnet, so they are counted rather than written one by one: otherwise they
+        // could fill the log and push earlier sign-ins out of it.
         let code = ((try? JSONSerialization.jsonObject(with: reply.body)) as? [String: Any])?["code"] as? String
         switch code {
         case "password-invalid":
-            accessLog.record("login-failed", ["peer": peer])
+            accessLog.recordRepeating("login-failed", ["peer": peer])
         case "password-wait":
-            accessLog.record("login-blocked", ["peer": peer, "retry-after": reply.headers["retry-after"]])
+            accessLog.recordRepeating(
+                "login-blocked", ["peer": peer, "retry-after": reply.headers["retry-after"]], ignoring: ["retry-after"])
         case "password-unset":
-            accessLog.record("login-refused", ["peer": peer, "reason": "no password is set on this host"])
+            accessLog.recordRepeating("login-refused", ["peer": peer, "reason": "no password is set on this host"])
         default:
-            accessLog.record("login-error", ["peer": peer, "status": String(reply.status), "code": code])
+            accessLog.recordRepeating("login-error", ["peer": peer, "status": String(reply.status), "code": code])
         }
     }
 
