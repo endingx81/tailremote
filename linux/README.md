@@ -25,10 +25,10 @@ These environments are actively tested on real hardware and receive full bugfix 
 
 | Environment | Packaging | Capture & Input | Audio | Virtual Display | Hardware Video |
 | :--- | :--- | :--- | :---: | :--- | :--- |
-| **Hyprland** (Omarchy / Arch) | `.pkg.tar.zst` | Native Wayland / wlroots | PipeWire | Yes (`--headless` + Match Screen) | NVENC / VA-API (Intel & AMD) / SW |
-| **Sway** (Arch / Ubuntu / Debian) | `.pkg.tar.zst` / `.deb` | Native Wayland / wlroots | PipeWire | Yes (`swaymsg` + Match Screen) | NVENC / VA-API / SW |
-| **GNOME Wayland** (Ubuntu 24.04+ / Arch) | `.deb` / `.pkg.tar.zst` | `xdg-desktop-portal` + PipeWire | PipeWire | Yes (Portal `VIRTUAL` + Match Screen) | NVENC / VA-API / SW |
-| **KDE Plasma 6 Wayland** (Arch / Ubuntu / Debian) | `.pkg.tar.zst` / `.deb` | `xdg-desktop-portal` + PipeWire | PipeWire | Plasma 6.5+ (Match Screen on 6.8+) | NVENC / VA-API / SW |
+| **Hyprland** (Omarchy / Arch) | `.pkg.tar.zst` | Native Wayland / wlroots | Yes (PipeWire) | Yes (`--headless` + Match Screen) | NVENC / VA-API (Intel & AMD) / SW |
+| **Sway** (Arch / Ubuntu / Debian) | `.pkg.tar.zst` / `.deb` | Native Wayland / wlroots | Yes (PipeWire) | Yes (`swaymsg` + Match Screen) | NVENC / VA-API / SW |
+| **GNOME Wayland** (Ubuntu 24.04+ / Arch) | `.deb` / `.pkg.tar.zst` | `xdg-desktop-portal` + PipeWire | Yes (PipeWire) | Yes (Portal `VIRTUAL` + Match Screen) | NVENC / VA-API / SW |
+| **KDE Plasma 6 Wayland** (Arch / Ubuntu / Debian) | `.pkg.tar.zst` / `.deb` | `xdg-desktop-portal` + PipeWire | Yes (PipeWire) | Plasma 6.5+ (Match Screen on 6.8+) | NVENC / VA-API / SW |
 
 *GNOME and KDE show a one-time system permission dialog on first connect (and on first virtual display creation) and remember approval automatically afterward; an active unlocked session is required on GNOME. Display wake (DPMS) works on Hyprland and Sway; sleep inhibit works across all supported Wayland sessions.*
 
