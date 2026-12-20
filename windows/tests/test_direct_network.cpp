@@ -1,10 +1,14 @@
 #include "DirectNetwork.h"
+#include "mdns/DirectMdns.h"
 #include "SettingsStore.h"
 #include "WinFs.h"
 #include <winsock2.h>
+#include <windns.h>
 #include <aclapi.h>
 #include <sddl.h>
+#include <atomic>
 #include <cstdio>
+#include <string>
 
 using namespace tv;
 
@@ -115,6 +119,129 @@ int main() {
         settings::removeLocalKey(keyB, keyPath);
         CHECK(settings::readLocalKey(keyPath).empty());
         RemoveDirectoryW(dir.c_str());
+    }
+
+    // 4. Direct Network mDNS TXT contract and live Windows DNS-SD publish/resolve/withdraw
+    {
+        auto props = buildDirectMdnsTxtProperties("Workstation", "192.168.1.42", 7444, "http");
+        CHECK(props.size() == 5);
+        CHECK(props[0].first == "name" && props[0].second == "Workstation");
+        CHECK(props[1].first == "os" && props[1].second == "Windows");
+        CHECK(props[2].first == "host" && props[2].second == "192.168.1.42");
+        CHECK(props[3].first == "port" && props[3].second == "7444");
+        CHECK(props[4].first == "scheme" && props[4].second == "http");
+        for (const auto& [k, v] : props) {
+            CHECK(k != "token");
+        }
+        CHECK(buildDirectMdnsInstanceName("My.PC") == L"My-PC._tailremote._tcp.local");
+
+        const std::string instanceLabel = "TailRemoteTest-" + std::to_string(GetCurrentProcessId());
+        const std::wstring expectedInstance = buildDirectMdnsInstanceName(instanceLabel);
+
+        DirectMdnsAdvertiser adv;
+        CHECK(!adv.isAdvertising());
+        const bool started = adv.start(instanceLabel, "192.168.1.42", 17444, "http");
+        CHECK(started);
+        CHECK(adv.isAdvertising());
+
+        struct ResolveResult {
+            bool matched = false;
+            bool sawOsWindows = false;
+            bool sawPort = false;
+            bool sawToken = false;
+        };
+        auto resolveInstance = [&](const std::wstring& fullName, ResolveResult& out) -> bool {
+            HMODULE dnsapi = GetModuleHandleW(L"dnsapi.dll");
+            if (!dnsapi) dnsapi = LoadLibraryW(L"dnsapi.dll");
+            if (!dnsapi) return false;
+            using FnResolve = DNS_STATUS(WINAPI*)(PDNS_SERVICE_RESOLVE_REQUEST, PDNS_SERVICE_CANCEL);
+            using FnResolveCancel = DNS_STATUS(WINAPI*)(PDNS_SERVICE_CANCEL);
+            using FnFree = VOID(WINAPI*)(PDNS_SERVICE_INSTANCE);
+            auto fnResolve = reinterpret_cast<FnResolve>(GetProcAddress(dnsapi, "DnsServiceResolve"));
+            auto fnCancel = reinterpret_cast<FnResolveCancel>(GetProcAddress(dnsapi, "DnsServiceResolveCancel"));
+            auto fnFree = reinterpret_cast<FnFree>(GetProcAddress(dnsapi, "DnsServiceFreeInstance"));
+            if (!fnResolve || !fnCancel || !fnFree) return false;
+
+            struct ResolveState {
+                HANDLE event = nullptr;
+                FnFree freeFn = nullptr;
+                DNS_SERVICE_CANCEL cancel{};
+                std::atomic<bool> matched{false};
+                std::atomic<bool> sawOsWindows{false};
+                std::atomic<bool> sawPort{false};
+                std::atomic<bool> sawToken{false};
+                std::atomic<int> refs{2};
+
+                void release() {
+                    if (refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                        if (event) CloseHandle(event);
+                        delete this;
+                    }
+                }
+
+                static VOID WINAPI callback(DWORD status, PVOID ctx, PDNS_SERVICE_INSTANCE inst) {
+                    auto* s = static_cast<ResolveState*>(ctx);
+                    if (status == ERROR_SUCCESS && inst) {
+                        s->matched.store(true, std::memory_order_release);
+                        for (DWORD i = 0; i < inst->dwPropertyCount; ++i) {
+                            if (!inst->keys[i] || !inst->values[i]) continue;
+                            std::wstring k(inst->keys[i]);
+                            std::wstring v(inst->values[i]);
+                            if (k == L"os" && v == L"Windows") s->sawOsWindows.store(true, std::memory_order_release);
+                            if (k == L"port" && v == L"17444") s->sawPort.store(true, std::memory_order_release);
+                            if (k == L"token") s->sawToken.store(true, std::memory_order_release);
+                        }
+                        if (s->freeFn) s->freeFn(inst);
+                    }
+                    if (s->event) SetEvent(s->event);
+                    s->release();
+                }
+            };
+
+            auto* st = new ResolveState();
+            st->event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            st->freeFn = fnFree;
+
+            DNS_SERVICE_RESOLVE_REQUEST rreq{};
+            rreq.Version = DNS_QUERY_REQUEST_VERSION1;
+            rreq.InterfaceIndex = 0;
+            rreq.QueryName = const_cast<PWSTR>(fullName.c_str());
+            rreq.pResolveCompletionCallback = ResolveState::callback;
+            rreq.pQueryContext = st;
+
+            DNS_STATUS rc = fnResolve(&rreq, &st->cancel);
+            if (rc == DNS_REQUEST_PENDING) {
+                if (st->event && WaitForSingleObject(st->event, 3000) != WAIT_OBJECT_0) {
+                    fnCancel(&st->cancel);
+                    WaitForSingleObject(st->event, 1000);
+                }
+                out.matched = st->matched.load(std::memory_order_acquire);
+                out.sawOsWindows = st->sawOsWindows.load(std::memory_order_acquire);
+                out.sawPort = st->sawPort.load(std::memory_order_acquire);
+                out.sawToken = st->sawToken.load(std::memory_order_acquire);
+                st->release();
+            } else {
+                out.matched = st->matched.load(std::memory_order_acquire);
+                out.sawOsWindows = st->sawOsWindows.load(std::memory_order_acquire);
+                out.sawPort = st->sawPort.load(std::memory_order_acquire);
+                out.sawToken = st->sawToken.load(std::memory_order_acquire);
+                st->release();
+                st->release();
+            }
+            return out.matched;
+        };
+
+        ResolveResult rctx{};
+        CHECK(resolveInstance(expectedInstance, rctx));
+        CHECK(rctx.sawOsWindows);
+        CHECK(rctx.sawPort);
+        CHECK(!rctx.sawToken);
+
+        adv.stop();
+        CHECK(!adv.isAdvertising());
+
+        ResolveResult afterCtx{};
+        CHECK(!resolveInstance(expectedInstance, afterCtx));
     }
 
     std::puts("test_direct_network: ALL PASSED");

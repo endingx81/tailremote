@@ -130,6 +130,7 @@ set(TR_LINUX_SOURCES
   src/transfer/tr_transfer.c
   src/transfer/tr_transfer_clipboard.c
   ${TR_WOL_SOURCES}
+  src/mdns/tr_mdns.c
   src/host/tr_host.c
   src/host/tr_host_http.c
   src/host/tr_tailscale_proxy_peer.c
@@ -524,6 +525,7 @@ if(BUILD_TESTING)
     tests/test_peers_auth.c
     src/host/tr_host_http.c
     src/host/tr_host_peers.c
+    src/mdns/tr_mdns.c
     ${TR_WOL_SOURCES}
     src/util/tr_curl.c
     src/tr_tailscale.c
@@ -544,6 +546,21 @@ if(BUILD_TESTING)
   )
   target_link_libraries(test_peers_auth PRIVATE tailhttp dl pthread)
   add_test(NAME test_peers_auth COMMAND test_peers_auth)
+
+  add_executable(test_mdns
+    tests/test_mdns.c
+    src/mdns/tr_mdns.c
+  )
+  target_include_directories(test_mdns PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_mdns PRIVATE _GNU_SOURCE)
+  target_compile_options(test_mdns PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_mdns PRIVATE pthread)
+  add_test(NAME test_mdns COMMAND test_mdns)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)

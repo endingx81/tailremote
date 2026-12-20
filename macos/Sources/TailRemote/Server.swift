@@ -95,6 +95,7 @@ actor HostHTTPServer {
     private let pacer: HTTPTransferPacer
     private var directListener: TailHTTPServer?
     private var directTask: Task<Void, Never>?
+    private let directAdvertiser = DirectNetworkAdvertiser()
     private var directConfig = DirectNetworkConfig()
     private var directGeneration: UInt64 = 0
     private var authFailures: [String: [Date]] = [:]
@@ -238,6 +239,11 @@ actor HostHTTPServer {
         guard needsRestart else {
             directConfig = config
             clearAllAuthFailures()
+            if !directAdvertiser.isAdvertising {
+                let boundPort = await directListener?.listeningPort ?? config.port
+                guard gen == directGeneration else { return }
+                directAdvertiser.start(port: boundPort)
+            }
             return
         }
 
@@ -258,6 +264,7 @@ actor HostHTTPServer {
             throw error
         }
 
+        let boundPort = await newServer.listeningPort ?? config.port
         guard gen == directGeneration else {
             await newServer.stop()
             newTask.cancel()
@@ -270,6 +277,7 @@ actor HostHTTPServer {
         directTask = newTask
         directConfig = config
         clearAllAuthFailures()
+        directAdvertiser.start(port: boundPort)
 
         if let oldServer {
             await oldServer.stop()
@@ -278,6 +286,7 @@ actor HostHTTPServer {
     }
 
     private func stopDirect() async {
+        directAdvertiser.stop()
         let server = directListener
         let task = directTask
         directListener = nil

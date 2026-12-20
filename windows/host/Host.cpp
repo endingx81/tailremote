@@ -1,6 +1,7 @@
 #include <winsock2.h>
 #include "Host.h"
 #include "HostInternal.h"
+#include "mdns/DirectMdns.h"
 #include "DisplayModes.h"
 #include "Firewall.h"
 #include "Service.h"
@@ -168,6 +169,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     std::atomic_bool directBindPending{false};
     std::unique_ptr<http::Server> directServer;
     std::thread directThread;
+    DirectMdnsAdvertiser directMdns;
 
     auto& mutex = state.mutex;
     auto& net = state.net;
@@ -266,12 +268,20 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
 
     auto stopDirectServer = [&] {
         std::lock_guard dlock(directServerMutex);
+        directMdns.stop();
         if (directServer) {
             directServer->stop();
         }
         if (directThread.joinable()) directThread.join();
         directServer.reset();
         boundDirectPort = 0;
+    };
+
+    auto startDirectMdns = [&](uint16_t port) {
+        if (test || options) return;
+        auto ifaces = listDirectInterfaces();
+        std::string hostIP = ifaces.empty() ? std::string{} : ifaces.front().address;
+        directMdns.start(deviceName(), hostIP, port, "http");
     };
 
     bool directFirewallSynced = true;
@@ -285,6 +295,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         };
         if (!next.enabled) {
             if (persist && !saveDirectConfig(next, applyErr)) return false;
+            directMdns.stop();
             if (directServer) directServer->stop();
             if (directThread.joinable()) directThread.join();
             directServer.reset();
@@ -306,6 +317,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         if (directServer && boundDirectPort == next.port) {
             if (persist && !saveDirectConfig(next, applyErr)) return false;
             directBindPending.store(false, std::memory_order_release);
+            if (!directMdns.isAdvertising()) startDirectMdns(next.port);
             if (persist && !directFirewallSynced) {
                 directFirewallSynced = syncDirectFirewall(next.port);
             }
@@ -362,6 +374,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         boundDirectPort = next.port;
         directBindPending.store(false, std::memory_order_release);
         directThread = std::move(nextThread);
+        startDirectMdns(next.port);
         directFirewallSynced = syncDirectFirewall(next.port);
         if (!directFirewallSynced && persist) {
             std::string err = "Could not update Windows Firewall rule for port " + std::to_string(next.port);

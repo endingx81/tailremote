@@ -1,6 +1,7 @@
 #include "tr_host_internal.h"
 #include "tr_serve_error_log.h"
 #include "tr_settings.h"
+#include "wol/tr_wol.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -627,6 +628,8 @@ int tr_host_start(tr_host_t *host) {
         pthread_mutex_unlock(&host->mu);
     }
 
+    tr_host_sync_direct_mdns(host);
+
     host->reaper_stop = false;
     atomic_store(&host->update_stop, false);
     if (pthread_create(&host->reaper_thread, NULL, reaper_thread_main, host) == 0) {
@@ -663,6 +666,7 @@ void tr_host_stop(tr_host_t *host) {
         tr_settings_remove_local_key(host->local_key);
         host->local_key_written = false;
     }
+    tr_host_sync_direct_mdns(host);
     if (host->direct_http) {
         tailhttp_stop(host->direct_http);
         tailhttp_destroy(host->direct_http);
@@ -718,6 +722,69 @@ uint16_t tr_host_http_port(const tr_host_t *host) {
 
 const char *tr_host_url(const tr_host_t *host) {
     return host ? host->url : "";
+}
+
+static void pick_primary_lan_ip(char *out, size_t cap) {
+    out[0] = '\0';
+    tr_lan_iface_t lans[16];
+    if (tr_wol_active_lan_interfaces(lans, 16) > 0 && lans[0].ip[0]) {
+        snprintf(out, cap, "%s", lans[0].ip);
+        return;
+    }
+    char ips[8][64];
+    size_t n = tr_tailscale_local_ipv4s(ips, 8);
+    for (size_t i = 0; i < n; ++i) {
+        unsigned a = 0, b = 0, c = 0, d = 0;
+        if (sscanf(ips[i], "%u.%u.%u.%u", &a, &b, &c, &d) == 4 &&
+            !(a == 169 && b == 254) && !(a == 100 && b >= 64 && b <= 127)) {
+            snprintf(out, cap, "%s", ips[i]);
+            return;
+        }
+    }
+    if (n > 0) snprintf(out, cap, "%s", ips[0]);
+}
+
+void tr_host_sync_direct_mdns(tr_host_t *host) {
+    if (!host) return;
+    pthread_mutex_lock(&host->direct_ctrl_mu);
+
+    pthread_mutex_lock(&host->mu);
+    bool active = !host->stopping &&
+                  ((host->cfg.direct_mode && host->http != NULL) || host->direct_http != NULL);
+    uint16_t port = 0;
+    if (active) {
+        port = host->cfg.direct_mode
+                   ? (host->http ? tailhttp_port(host->http) : host->cfg.port)
+                   : (host->direct_http ? tailhttp_port(host->direct_http) : host->direct_port);
+    }
+    char hostname[128];
+    snprintf(hostname, sizeof(hostname), "%s", host->hostname);
+    pthread_mutex_unlock(&host->mu);
+
+    if (!active || port == 0) {
+        if (host->direct_mdns) {
+            tr_mdns_stop(host->direct_mdns);
+            host->direct_mdns = NULL;
+        }
+        pthread_mutex_unlock(&host->direct_ctrl_mu);
+        return;
+    }
+
+    tr_mdns_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    snprintf(cfg.display_name, sizeof(cfg.display_name), "%s", hostname);
+    pick_primary_lan_ip(cfg.host_ip, sizeof(cfg.host_ip));
+    cfg.port = port;
+    snprintf(cfg.scheme, sizeof(cfg.scheme), "http");
+
+    if (!tr_mdns_matches(host->direct_mdns, &cfg)) {
+        if (host->direct_mdns) {
+            tr_mdns_stop(host->direct_mdns);
+            host->direct_mdns = NULL;
+        }
+        host->direct_mdns = tr_mdns_start(&cfg);
+    }
+    pthread_mutex_unlock(&host->direct_ctrl_mu);
 }
 
 const char *tr_host_direct_token(const tr_host_t *host) {

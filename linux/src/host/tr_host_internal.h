@@ -12,6 +12,7 @@
 #include "tr_json.h"
 #include "tr_omarchy.h"
 #include "tr_tailscale.h"
+#include "mdns/tr_mdns.h"
 #include "transfer/tr_transfer.h"
 #include "tailrtc.h"
 
@@ -100,6 +101,7 @@ struct tr_host {
 
     tailhttp_server_t *http;
     tailhttp_server_t *direct_http;
+    tr_mdns_t *direct_mdns;
     uint16_t direct_port;
     bool direct_want_enabled;
     char direct_error[192];
@@ -154,6 +156,7 @@ void tr_host_get_caller_ip(const tr_host_t *host, const tailhttp_req_t *req, boo
                            char *out, size_t cap);
 bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req);
 tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, uint16_t port);
+void tr_host_sync_direct_mdns(tr_host_t *host);
 int tr_host_start_http(tr_host_t *host);
 
 /* tr_host_status.c */
