@@ -92,9 +92,10 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_str(&jb, "networkError", host->ts.error);
     tr_jb_kv_bool(&jb, "launchAtLogin", false);
     tr_jb_kv_bool(&jb, "remoteUnlock", false);
-    tr_jb_kv_bool(&jb, "displayModes", true);
-    tr_jb_kv_bool(&jb, "virtualDisplays", true);
-    tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", true);
+    bool vdisp_ok = tr_capture_supports_virtual_display();
+    tr_jb_kv_bool(&jb, "displayModes", vdisp_ok);
+    tr_jb_kv_bool(&jb, "virtualDisplays", vdisp_ok);
+    tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", vdisp_ok);
 
     tr_jb_kv_arr_begin(&jb, "sessions");
     for (int i = 0; i < TR_MAX_SESSIONS; ++i) {

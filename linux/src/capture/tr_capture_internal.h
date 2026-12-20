@@ -155,8 +155,23 @@ struct tr_capture {
     tr_capture_pw_t     *pw_cap;
 };
 
+bool tr_capture_has_sway_sock(void);
+bool tr_capture_sway_is_owned_headless(const char *display_id);
+int  tr_capture_parse_sway_outputs_json(const char *json, size_t json_len,
+                                        const char *owned_headless,
+                                        tr_display_t *out, int max_out);
+int  tr_capture_sway_list_displays(tr_display_t *out, int max_out);
+int  tr_capture_sway_ensure_headless(int width, int height, int fps, float scale,
+                                     char *out_name, size_t out_cap, bool *out_created);
+int  tr_capture_sway_remove_headless(const char *name);
+void tr_capture_sway_wake_dpms(void);
+
 static inline bool is_headless_display_id(const char *display_id) {
-    return display_id && strcmp(display_id, "TAILREMOTE") == 0;
+    if (!display_id || !display_id[0]) {
+        return false;
+    }
+    return strcmp(display_id, "TAILREMOTE") == 0 ||
+           tr_capture_sway_is_owned_headless(display_id);
 }
 
 void tr_capture_wake_dpms(void);

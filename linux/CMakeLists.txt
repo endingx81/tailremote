@@ -141,6 +141,7 @@ set(TR_LINUX_SOURCES
   src/host/tr_update.c
   src/capture/tr_capture_hypr.c
   src/capture/tr_capture_displays.c
+  src/capture/tr_capture_sway.c
   src/capture/tr_capture_wayland.c
   src/capture/tr_capture_wayland_dmabuf.c
   src/capture/tr_portal_session.c
@@ -493,6 +494,26 @@ if(BUILD_TESTING)
     target_link_libraries(test_portal_pipewire PRIVATE PkgConfig::SYSTEMD)
   endif()
   add_test(NAME test_portal_pipewire COMMAND test_portal_pipewire)
+
+  add_executable(test_sway_displays
+    tests/test_sway_displays.c
+    src/capture/tr_capture_sway.c
+    src/util/tr_hypr.c
+    src/tr_proc.c
+    src/util/tr_proc_spawn.c
+    src/tr_json.c
+  )
+  target_include_directories(test_sway_displays PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_sway_displays PRIVATE _GNU_SOURCE)
+  target_compile_options(test_sway_displays PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_sway_displays PRIVATE pthread)
+  add_test(NAME test_sway_displays COMMAND test_sway_displays)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)

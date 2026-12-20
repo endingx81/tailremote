@@ -48,15 +48,18 @@ typedef void (*tr_frame_cb)(const tr_frame_t *frame, void *userdata);
 typedef struct tr_capture tr_capture_t;
 struct tr_portal_session;
 
-/* Enumerate Hyprland / Wayland outputs. Returns count written (<= max_out), or < 0 on error. */
+/* Return true when the active compositor supports headless virtual displays. */
+bool tr_capture_supports_virtual_display(void);
+
+/* Enumerate Hyprland / Sway / Wayland outputs. Returns count written (<= max_out), or < 0 on error. */
 int tr_capture_list_displays(tr_display_t *out, int max_out);
 
-/* Create or resize a headless Hyprland output (e.g. "TAILREMOTE"). Returns 0 on success.
- * If out_created is non-NULL, sets *out_created to true when this call created the output. */
+/* Create or resize a headless compositor output (Hyprland "TAILREMOTE" or Sway "HEADLESS-*").
+ * Returns 0 on success. If out_created is non-NULL, sets *out_created when newly created. */
 int tr_capture_ensure_headless(int width, int height, int fps, float scale,
                                char *out_name, size_t out_cap, bool *out_created);
 
-/* Remove a previously created headless Hyprland output. Returns 0 on success. */
+/* Remove a previously created headless compositor output. Returns 0 on success. */
 int tr_capture_remove_headless(const char *name);
 
 /* Create a Wayland capture session targeting display_id (NULL/"" = primary or first output). */

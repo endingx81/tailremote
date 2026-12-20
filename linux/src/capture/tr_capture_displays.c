@@ -23,6 +23,10 @@ static bool has_hyprland_sig(void) {
     return sig != NULL && sig[0] != '\0';
 }
 
+bool tr_capture_supports_virtual_display(void) {
+    return has_hyprland_sig() || tr_capture_has_sway_sock();
+}
+
 static int run_hyprctl(const char *const argv[], char **out_buf, size_t *out_len) {
     return tr_hypr_ctl_run(argv, TR_HYPRCTL_TIMEOUT_MS, TR_HYPRCTL_MAX_BYTES, out_buf, out_len);
 }
@@ -72,7 +76,7 @@ static int list_displays_hypr(tr_display_t *out, int max_out) {
             snprintf(disp.id, sizeof(disp.id), "%s", mon_name);
             snprintf(disp.name, sizeof(disp.name), "%s",
                      mon_desc[0] ? mon_desc : mon_name);
-            disp.headless = (strcmp(mon_name, "TAILREMOTE") == 0);
+            disp.headless = is_headless_display_id(mon_name);
             if (disp.primary) {
                 any_primary = true;
             }
@@ -351,7 +355,7 @@ static int list_displays_wayland(tr_display_t *out, int max_out) {
         disp.refresh_hz = e->refresh_hz;
         disp.scale = scale;
         disp.primary = (count == 0);
-        disp.headless = (strcmp(disp.id, "TAILREMOTE") == 0);
+        disp.headless = is_headless_display_id(disp.id);
         out[count++] = disp;
     }
 
@@ -385,6 +389,11 @@ int tr_capture_list_displays(tr_display_t *out, int max_out) {
         if (n >= 0) {
             return n;
         }
+    } else if (tr_capture_has_sway_sock()) {
+        int n = tr_capture_sway_list_displays(out, max_out);
+        if (n >= 0) {
+            return n;
+        }
     }
     return list_displays_wayland(out, max_out);
 }
@@ -392,13 +401,18 @@ int tr_capture_list_displays(tr_display_t *out, int max_out) {
 int tr_capture_ensure_headless(int width, int height, int fps, float scale,
                                char *out_name, size_t out_cap, bool *out_created) {
     if (out_created) *out_created = false;
-    if (!has_hyprland_sig()) {
-        return -1;
-    }
     if (width <= 0)  width = 1920;
     if (height <= 0) height = 1080;
     if (fps <= 0)    fps = 60;
     if (scale <= 0.0f) scale = 1.0f;
+
+    if (!has_hyprland_sig()) {
+        if (tr_capture_has_sway_sock()) {
+            return tr_capture_sway_ensure_headless(width, height, fps, scale,
+                                                   out_name, out_cap, out_created);
+        }
+        return -1;
+    }
 
     const char *mon_name = "TAILREMOTE";
     tr_display_t list[TR_MAX_OUTPUTS];
@@ -475,12 +489,15 @@ int tr_capture_ensure_headless(int width, int height, int fps, float scale,
 }
 
 int tr_capture_remove_headless(const char *name) {
-    if (!has_hyprland_sig()) {
-        return -1;
+    if (has_hyprland_sig()) {
+        const char *target = (name && name[0]) ? name : "TAILREMOTE";
+        const char *argv[] = {"hyprctl", "output", "remove", target, NULL};
+        return run_hyprctl(argv, NULL, NULL);
     }
-    const char *target = (name && name[0]) ? name : "TAILREMOTE";
-    const char *argv[] = {"hyprctl", "output", "remove", target, NULL};
-    return run_hyprctl(argv, NULL, NULL);
+    if (tr_capture_has_sway_sock()) {
+        return tr_capture_sway_remove_headless(name);
+    }
+    return -1;
 }
 
 static bool json_has_dpms_off(const char *json, size_t json_len) {
@@ -510,6 +527,9 @@ static bool json_has_dpms_off(const char *json, size_t json_len) {
 
 void tr_capture_wake_dpms(void) {
     if (!has_hyprland_sig()) {
+        if (tr_capture_has_sway_sock()) {
+            tr_capture_sway_wake_dpms();
+        }
         return;
     }
     const char *argv_mon[] = {"hyprctl", "-j", "monitors", NULL};
