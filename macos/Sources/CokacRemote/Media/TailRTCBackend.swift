@@ -435,6 +435,18 @@ final class TailRTCSession {
         }
     }
 
+    private static func withCStrings(
+        _ strings: [String],
+        _ body: (UnsafePointer<UnsafePointer<CChar>?>?, Int) -> Int32
+    ) -> Int32 {
+        let copies: [UnsafeMutablePointer<CChar>] = strings.compactMap { strdup($0) }
+        defer {
+            for ptr in copies { free(ptr) }
+        }
+        let pointers: [UnsafePointer<CChar>?] = copies.map { UnsafePointer($0) }
+        return pointers.withUnsafeBufferPointer { body($0.baseAddress, $0.count) }
+    }
+
     private static func callOfferAPI(
         offerSDP: String,
         hostIPs: [String],
@@ -482,6 +494,16 @@ final class TailRTCSession {
 
         tailrtc_set_preferred_codec(rtc, wantHEVC ? "H265" : "H264")
         tailrtc_set_tailscale_only(rtc, options.direct ? 0 : 1)
+        if !options.direct {
+            // Tie the media socket to the Tailscale interface, so that nothing arriving
+            // on another network reaches it at all. No session is offered without it.
+            let bound = Self.withCStrings(options.hostIPs) { ips, count in
+                tailrtc_bind_to_tailscale_interface(rtc, ips, count)
+            }
+            guard bound == 0 else {
+                throw MediaError("Media could not be limited to the Tailscale network (rc=\(bound)).")
+            }
+        }
         if let fixedBps {
             tailrtc_set_bitrate_limits(rtc, UInt32(fixedBps), UInt32(fixedBps))
         } else {

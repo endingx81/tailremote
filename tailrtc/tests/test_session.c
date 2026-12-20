@@ -1172,6 +1172,44 @@ static void run_tailscale_only_rejection_scenario(void)
     tailrtc_sock_close(peer6_sock);
 }
 
+static void run_tailscale_interface_binding_scenario(void)
+{
+    tailrtc_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.tailscale_only = 1;
+    tailrtc_t *rtc = tailrtc_create(&cfg);
+    CHECK(rtc != NULL);
+
+    const char *loopback[] = { "127.0.0.1" };
+    const char *lan[] = { "192.168.1.20" };
+    const char *lan6[] = { "fe80::1" };
+    const char *garbage[] = { "not-an-address" };
+    const char *mixed[] = { "100.64.0.7", "10.0.0.5" };
+    const char *missing[] = { NULL };
+    /* Tailscale addresses that no interface of the test machine has. */
+    const char *absent[] = { "100.127.255.254", "fd7a:115c:a1e0::fffe" };
+
+    CHECK(tailrtc_bind_to_tailscale_interface(NULL, absent, 2) == -1);
+    CHECK(tailrtc_bind_to_tailscale_interface(rtc, NULL, 1) == -1);
+    CHECK(tailrtc_bind_to_tailscale_interface(rtc, absent, 0) == -1);
+    CHECK(tailrtc_bind_to_tailscale_interface(rtc, missing, 1) == -1);
+
+    /* The socket is never tied to anything but Tailscale. */
+    CHECK(tailrtc_bind_to_tailscale_interface(rtc, loopback, 1) == -3);
+    CHECK(tailrtc_bind_to_tailscale_interface(rtc, lan, 1) == -3);
+    CHECK(tailrtc_bind_to_tailscale_interface(rtc, lan6, 1) == -3);
+    CHECK(tailrtc_bind_to_tailscale_interface(rtc, garbage, 1) == -3);
+    CHECK(tailrtc_bind_to_tailscale_interface(rtc, mixed, 2) == -3);
+
+#if defined(__APPLE__)
+    CHECK(tailrtc_bind_to_tailscale_interface(rtc, absent, 2) == -3);
+#else
+    CHECK(tailrtc_bind_to_tailscale_interface(rtc, absent, 2) == -2);
+#endif
+
+    tailrtc_destroy(rtc);
+}
+
 int main(void)
 {
 #if defined(_WIN32)
@@ -1194,6 +1232,9 @@ int main(void)
 
     /* Scenario 5: Tailscale-only enforcement rejects non-Tailscale candidates & packets */
     run_tailscale_only_rejection_scenario();
+
+    /* Scenario 6: the media socket can only be tied to an interface that has a Tailscale address */
+    run_tailscale_interface_binding_scenario();
 
     printf("test_session: PASS\n");
     return 0;

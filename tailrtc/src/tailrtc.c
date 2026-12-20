@@ -16,6 +16,9 @@
 #include <sys/time.h>
 #if !defined(__APPLE__)
 #include <sys/random.h>
+#else
+#include <ifaddrs.h>
+#include <net/if.h>
 #endif
 #endif
 
@@ -441,6 +444,91 @@ void tailrtc_set_tailscale_only(tailrtc_t *rtc, int enabled)
     int v = enabled ? 1 : 0;
     rtc->config.tailscale_only = v;
     atomic_store_explicit(&rtc->tailscale_only, v, memory_order_release);
+}
+
+int tailrtc_bind_to_tailscale_interface(tailrtc_t *rtc,
+                                        const char *const *host_ips,
+                                        size_t host_ip_count)
+{
+    if (!rtc || !host_ips || host_ip_count == 0 || !tailrtc_sock_is_valid(rtc->sock)) {
+        return -1;
+    }
+    /* Only ever tie the socket to Tailscale: refuse any other kind of address. */
+    for (size_t i = 0; i < host_ip_count; i++) {
+        struct sockaddr_storage ss;
+        memset(&ss, 0, sizeof(ss));
+        if (!host_ips[i]) {
+            return -1;
+        }
+        if (inet_pton(AF_INET, host_ips[i], &((struct sockaddr_in *)&ss)->sin_addr) == 1) {
+            ss.ss_family = AF_INET;
+        } else if (inet_pton(AF_INET6, host_ips[i], &((struct sockaddr_in6 *)&ss)->sin6_addr) == 1) {
+            ss.ss_family = AF_INET6;
+        } else {
+            return -3;
+        }
+        if (!tailrtc_is_tailscale_sockaddr(&ss)) {
+            return -3;
+        }
+    }
+#if defined(__APPLE__)
+    struct ifaddrs *interfaces = NULL;
+    if (getifaddrs(&interfaces) != 0 || !interfaces) {
+        return -5;
+    }
+    unsigned int ifindex = 0;
+    int rc = 0;
+    for (size_t i = 0; i < host_ip_count && rc == 0; i++) {
+        struct in_addr want4;
+        struct in6_addr want6;
+        int family = inet_pton(AF_INET, host_ips[i], &want4) == 1 ? AF_INET : AF_INET6;
+        if (family == AF_INET6 && inet_pton(AF_INET6, host_ips[i], &want6) != 1) {
+            rc = -3;
+            break;
+        }
+        unsigned int found = 0;
+        for (struct ifaddrs *it = interfaces; it; it = it->ifa_next) {
+            if (!it->ifa_addr || !it->ifa_name || it->ifa_addr->sa_family != family) {
+                continue;
+            }
+            int same = (family == AF_INET)
+                ? memcmp(&((const struct sockaddr_in *)(const void *)it->ifa_addr)->sin_addr, &want4, sizeof(want4)) == 0
+                : memcmp(&((const struct sockaddr_in6 *)(const void *)it->ifa_addr)->sin6_addr, &want6, sizeof(want6)) == 0;
+            if (same) {
+                found = if_nametoindex(it->ifa_name);
+                break;
+            }
+        }
+        if (found == 0) {
+            rc = -3;
+        } else if (ifindex != 0 && ifindex != found) {
+            rc = -4;
+        } else {
+            ifindex = found;
+        }
+    }
+    freeifaddrs(interfaces);
+    if (rc != 0) {
+        return rc;
+    }
+    if (ifindex == 0) {
+        return -3;
+    }
+    int scope = (int)ifindex;
+    if (rtc->is_dual_stack) {
+        /* One socket carries both families: the IPv6 option scopes the socket, and the
+         * IPv4 one is set as well where the system takes it on such a socket. */
+        if (setsockopt(rtc->sock, IPPROTO_IPV6, IPV6_BOUND_IF, &scope, sizeof(scope)) != 0) {
+            return -5;
+        }
+        (void)setsockopt(rtc->sock, IPPROTO_IP, IP_BOUND_IF, &scope, sizeof(scope));
+    } else if (setsockopt(rtc->sock, IPPROTO_IP, IP_BOUND_IF, &scope, sizeof(scope)) != 0) {
+        return -5;
+    }
+    return 0;
+#else
+    return -2;
+#endif
 }
 
 void tailrtc_set_bitrate_limits(tailrtc_t *rtc, uint32_t min_bps, uint32_t max_bps)

@@ -111,6 +111,26 @@ void tailrtc_set_prefer_h265_main10(tailrtc_t *rtc, int enabled);
 void tailrtc_set_tailscale_only(tailrtc_t *rtc, int enabled);
 
 /*
+ * Ties the media socket to the network interface that carries the given Tailscale
+ * addresses of this host, so that the operating system delivers to it only what
+ * arrives on that interface and sends from it only through that interface. With
+ * tailrtc_set_tailscale_only() alone the socket listens on every interface and drops
+ * packets by their source address, which a host on another network can forge.
+ * Call before tailrtc_handle_offer().
+ *
+ * Returns 0 on success. On failure the socket is left as it was and the caller
+ * should not go on to offer a session:
+ *   -1 bad arguments
+ *   -2 not available on this platform
+ *   -3 an address is not a Tailscale address, or no interface has it
+ *   -4 the addresses belong to different interfaces
+ *   -5 the operating system refused
+ */
+int tailrtc_bind_to_tailscale_interface(tailrtc_t *rtc,
+                                        const char *const *host_ips,
+                                        size_t host_ip_count);
+
+/*
  * Updates BWE bitrate bounds (thread-safe). Pass 0 for min_bps to keep default (300 kbps).
  */
 void tailrtc_set_bitrate_limits(tailrtc_t *rtc, uint32_t min_bps, uint32_t max_bps);
