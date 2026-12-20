@@ -28,7 +28,7 @@ final class HostController {
     }
 
     /// The requests the login window host answers. Everything else is refused there.
-    static func isAllowedBeforeLogin(method: String, path: String) -> Bool {
+    nonisolated static func isAllowedBeforeLogin(method: String, path: String) -> Bool {
         switch (method, path) {
         case ("GET", "/api/device"), ("GET", "/api/status"),
              ("GET", "/api/control-state"), ("POST", "/api/control-state"),
