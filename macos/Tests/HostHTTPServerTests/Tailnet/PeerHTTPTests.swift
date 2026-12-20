@@ -38,7 +38,8 @@ final class PeerHTTPTests: XCTestCase {
             }
         }
         try await server.waitUntilListening()
-        let port = try XCTUnwrap(await server.listeningPort)
+        let listening = await server.listeningPort
+        let port = try XCTUnwrap(listening)
         base = URL(string: "http://127.0.0.1:\(port)")!
         self.server = server
     }
