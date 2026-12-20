@@ -132,6 +132,7 @@ bool tr_capture_pw_set_size(tr_capture_pw_t *pw,
 void tr_capture_pw_get_size(tr_capture_pw_t *pw, uint32_t *w, uint32_t *h);
 
 void tr_capture_pw_set_show_cursor(tr_capture_pw_t *pw, bool show);
+void tr_capture_pw_set_fps(tr_capture_pw_t *pw, int fps);
 void tr_capture_pw_disable_dmabuf(tr_capture_pw_t *pw);
 void tr_capture_pw_destroy(tr_capture_pw_t *pw);
 

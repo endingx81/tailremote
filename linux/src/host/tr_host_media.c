@@ -51,6 +51,21 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
     if (!atomic_load(&s->connected) || atomic_load(&s->tearing_down)) return;
 
     pthread_mutex_lock(&s->media_mu);
+    bool congested = false;
+    bool bitrate_updated = false;
+    if (atomic_exchange_explicit(&s->pending_bitrate_dirty, false, memory_order_acquire)) {
+        uint32_t bitrate_bps = atomic_load_explicit(&s->pending_bitrate_bps, memory_order_relaxed);
+        uint32_t cap = s->max_bitrate_bps > 0 ? s->max_bitrate_bps : bitrate_bps;
+        uint32_t clamped = bitrate_bps < 300000u ? 300000u : bitrate_bps;
+        if (cap > 0 && clamped > cap) {
+            clamped = cap;
+        }
+        uint32_t effective_prev = (cap > 0 && s->target_bitrate_bps > cap) ? cap : s->target_bitrate_bps;
+        congested = tr_pacer_bitrate_dropped(effective_prev, clamped);
+        s->target_bitrate_bps = clamped;
+        bitrate_updated = true;
+    }
+
     int cur_fps = s->fps > 0 ? s->fps : 60;
     uint32_t enc_w = frame->width;
     uint32_t enc_h = frame->height;
@@ -78,6 +93,9 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         if (!s->enc) {
             snprintf(s->last_error, sizeof(s->last_error), "Video encoder initialization failed");
             pthread_mutex_unlock(&s->media_mu);
+            if (congested) {
+                tailhttp_pacer_note_congestion();
+            }
             return;
         }
         s->frame_width = enc_w;
@@ -86,6 +104,8 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         const char *bname = tr_encoder_backend_name(s->enc);
         snprintf(s->backend, sizeof(s->backend), "%s", bname ? bname : "sw_h264");
         atomic_store(&s->force_idr, true);
+    } else if (bitrate_updated) {
+        tr_encoder_set_bitrate(s->enc, s->target_bitrate_bps);
     }
 
     bool idr = atomic_exchange(&s->force_idr, false);
@@ -115,6 +135,9 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         atomic_store(&s->capture_dmabuf, frame->is_dmabuf);
     }
     pthread_mutex_unlock(&s->media_mu);
+    if (congested) {
+        tailhttp_pacer_note_congestion();
+    }
 }
 
 static void on_audio_packet(const uint8_t *opus_data, size_t opus_len,
@@ -180,22 +203,8 @@ static void on_rtc_request_keyframe(void *userdata) {
 static void on_rtc_target_bitrate(void *userdata, uint32_t bitrate_bps) {
     tr_session_t *s = (tr_session_t *)userdata;
     if (!s) return;
-    pthread_mutex_lock(&s->media_mu);
-    uint32_t cap = s->max_bitrate_bps > 0 ? s->max_bitrate_bps : bitrate_bps;
-    uint32_t clamped = bitrate_bps < 300000u ? 300000u : bitrate_bps;
-    if (cap > 0 && clamped > cap) {
-        clamped = cap;
-    }
-    uint32_t effective_prev = (cap > 0 && s->target_bitrate_bps > cap) ? cap : s->target_bitrate_bps;
-    const bool congested = tr_pacer_bitrate_dropped(effective_prev, clamped);
-    s->target_bitrate_bps = clamped;
-    if (s->enc) {
-        tr_encoder_set_bitrate(s->enc, clamped);
-    }
-    pthread_mutex_unlock(&s->media_mu);
-    if (congested) {
-        tailhttp_pacer_note_congestion();
-    }
+    atomic_store_explicit(&s->pending_bitrate_bps, bitrate_bps, memory_order_relaxed);
+    atomic_store_explicit(&s->pending_bitrate_dirty, true, memory_order_release);
 }
 
 static void on_rtc_datachannel_open(void *userdata, const char *label) {

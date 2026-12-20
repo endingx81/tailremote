@@ -16,9 +16,6 @@ static int portal_send_notify_locked(tr_portal_session_t *ps, sd_bus_message *m)
     (void)sd_bus_message_set_expect_reply(m, 0);
     int r = sd_bus_send(ps->bus, m, NULL);
     sd_bus_message_unref(m);
-    if (r >= 0) {
-        (void)sd_bus_flush(ps->bus);
-    }
     return r < 0 ? -1 : 0;
 }
 
@@ -48,6 +45,9 @@ static int portal_notify_call(void *ctx, const char *method, const char *extra_t
     }
     r = portal_send_notify_locked(ps, m);
     pthread_mutex_unlock(&ps->mu);
+    if (r == 0) {
+        tr_portal_monitor_wake(ps);
+    }
     return r;
 }
 

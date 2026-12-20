@@ -334,6 +334,8 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     atomic_init(&s->pacer_active, false);
     atomic_init(&s->tearing_down, false);
     atomic_init(&s->codec_mismatch, false);
+    atomic_init(&s->pending_bitrate_bps, 0u);
+    atomic_init(&s->pending_bitrate_dirty, false);
     atomic_init(&s->frames_encoded, 0);
     atomic_init(&s->disconnected_ms, 0);
     s->input = tr_input_create_for_display(s->display_id);

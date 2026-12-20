@@ -649,6 +649,21 @@ void tr_capture_pw_set_show_cursor(tr_capture_pw_t *pw, bool show) {
     }
 }
 
+void tr_capture_pw_set_fps(tr_capture_pw_t *pw, int fps) {
+    if (!pw || fps <= 0) {
+        return;
+    }
+    if (atomic_exchange(&pw->target_fps, fps) != fps) {
+        pthread_mutex_lock(&pw->ctrl_mu);
+        if (!atomic_load(&pw->stopping) && pw->loop) {
+            pw_thread_loop_lock(pw->loop);
+            renegotiate_format_locked(pw);
+            pw_thread_loop_unlock(pw->loop);
+        }
+        pthread_mutex_unlock(&pw->ctrl_mu);
+    }
+}
+
 void tr_capture_pw_disable_dmabuf(tr_capture_pw_t *pw) {
     if (!pw) {
         return;
@@ -747,6 +762,7 @@ void tr_capture_pw_get_size(tr_capture_pw_t *pw, uint32_t *w, uint32_t *h) {
     if (h) *h = 0u;
 }
 void tr_capture_pw_set_show_cursor(tr_capture_pw_t *pw, bool show) { (void)pw; (void)show; }
+void tr_capture_pw_set_fps(tr_capture_pw_t *pw, int fps) { (void)pw; (void)fps; }
 void tr_capture_pw_disable_dmabuf(tr_capture_pw_t *pw) { (void)pw; }
 void tr_capture_pw_destroy(tr_capture_pw_t *pw) { (void)pw; }
 

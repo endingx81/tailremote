@@ -523,7 +523,9 @@ static void *portal_monitor_thread_main(void *arg) {
             uint64_t val = 0;
             ssize_t n = read(ps->monitor_wake_fd, &val, sizeof(val));
             (void)n;
-            break;
+            if (atomic_load(&ps->monitor_stop)) {
+                break;
+            }
         }
     }
 
@@ -549,16 +551,21 @@ void tr_portal_monitor_start(tr_portal_session_t *ps) {
     }
 }
 
+void tr_portal_monitor_wake(tr_portal_session_t *ps) {
+    if (!ps || ps->monitor_wake_fd < 0) {
+        return;
+    }
+    uint64_t one = 1;
+    ssize_t n = write(ps->monitor_wake_fd, &one, sizeof(one));
+    (void)n;
+}
+
 void tr_portal_monitor_stop(tr_portal_session_t *ps) {
     if (!ps) {
         return;
     }
     atomic_store(&ps->monitor_stop, true);
-    if (ps->monitor_wake_fd >= 0) {
-        uint64_t one = 1;
-        ssize_t n = write(ps->monitor_wake_fd, &one, sizeof(one));
-        (void)n;
-    }
+    tr_portal_monitor_wake(ps);
     pthread_mutex_lock(&ps->monitor_join_mu);
     if (ps->monitor_started && !ps->monitor_joined) {
         pthread_join(ps->monitor_thread, NULL);

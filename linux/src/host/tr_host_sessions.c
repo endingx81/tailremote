@@ -266,6 +266,8 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         const tr_jv_t *sc = tr_jv_get(body, "showCursor");
         bool has_cursor = tr_jv_is_bool(sc);
 
+        tr_capture_t *cap = NULL;
+        bool show_cursor = false;
         if (has_fps || has_bitrate || has_cursor) {
             pthread_mutex_lock(&s->media_mu);
             if (has_fps) s->fps = new_fps;
@@ -278,9 +280,14 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
             }
             if (has_cursor) {
                 s->show_cursor = tr_jv_bool(sc, s->show_cursor);
-                if (s->cap) tr_capture_set_show_cursor(s->cap, s->show_cursor);
             }
+            cap = s->cap;
+            show_cursor = s->show_cursor;
             pthread_mutex_unlock(&s->media_mu);
+        }
+        if (cap) {
+            if (has_cursor) tr_capture_set_show_cursor(cap, show_cursor);
+            if (has_fps) tr_capture_set_fps(cap, new_fps);
         }
         if (has_bitrate && s->rtc) {
             tailrtc_set_bitrate_limits(s->rtc, 300000u, new_cap);

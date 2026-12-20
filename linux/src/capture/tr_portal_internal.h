@@ -79,6 +79,7 @@ bool tr_portal_token_save_at(const char *path, const char *token);
 void tr_portal_token_clear_at(const char *path);
 
 void tr_portal_monitor_start(tr_portal_session_t *ps);
+void tr_portal_monitor_wake(tr_portal_session_t *ps);
 void tr_portal_monitor_stop(tr_portal_session_t *ps);
 void tr_portal_session_notify_closed(tr_portal_session_t *ps);
 

@@ -151,7 +151,8 @@ static void *capture_thread_main(void *arg) {
     }
     cap->worker_started = true;
 
-    int fps = cap->target_fps > 0 ? cap->target_fps : 60;
+    int fps = atomic_load(&cap->target_fps);
+    if (fps <= 0) fps = 60;
     int64_t frame_interval_us = 1000000LL / (int64_t)fps;
     int64_t next_capture_us   = 0;
     int64_t last_ready_us     = 0;
@@ -167,6 +168,16 @@ static void *capture_thread_main(void *arg) {
     int wl_fd = wl_display_get_fd(cap->dpy);
 
     while (!atomic_load(&cap->stop_req)) {
+        int cur_fps = atomic_load(&cap->target_fps);
+        if (cur_fps <= 0) cur_fps = 60;
+        if (cur_fps != fps) {
+            fps = cur_fps;
+            frame_interval_us = 1000000LL / (int64_t)fps;
+            int64_t now_fps = mono_us();
+            if (next_capture_us > now_fps) {
+                next_capture_us = now_fps;
+            }
+        }
         while (wl_display_prepare_read(cap->dpy) != 0) {
             if (wl_display_dispatch_pending(cap->dpy) < 0) {
                 goto exit_loop;
@@ -411,7 +422,7 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
     if (display_id && display_id[0] != '\0') {
         snprintf(cap->display_id, sizeof(cap->display_id), "%s", display_id);
     }
-    cap->target_fps = target_fps > 0 ? target_fps : 60;
+    atomic_init(&cap->target_fps, target_fps > 0 ? target_fps : 60);
     cap->on_frame   = on_frame;
     cap->userdata   = userdata;
     atomic_init(&cap->active, false);
@@ -445,7 +456,7 @@ int tr_capture_start(tr_capture_t *cap) {
             return -1;
         }
         tr_capture_pw_t *pw = tr_capture_pw_create_ex(
-            ps, req_w, req_h, cap->target_fps, atomic_load(&cap->dmabuf_disabled),
+            ps, req_w, req_h, atomic_load(&cap->target_fps), atomic_load(&cap->dmabuf_disabled),
             atomic_load(&cap->show_cursor), cap->on_frame, cap->userdata);
         if (!pw) {
             if (!want_virtual) {
@@ -517,6 +528,23 @@ void tr_capture_set_show_cursor(tr_capture_t *cap, bool show) {
         atomic_store(&cap->cursor_dirty, true);
         wake_capture_thread(cap);
     }
+}
+
+void tr_capture_set_fps(tr_capture_t *cap, int fps) {
+    if (!cap || fps <= 0) {
+        return;
+    }
+    int prev = atomic_exchange(&cap->target_fps, fps);
+    if (cap->use_portal) {
+        if (cap->pw_cap) {
+            tr_capture_pw_set_fps(cap->pw_cap, fps);
+        }
+        return;
+    }
+    if (prev == fps) {
+        return;
+    }
+    wake_capture_thread(cap);
 }
 
 void tr_capture_disable_dmabuf(tr_capture_t *cap) {
