@@ -237,6 +237,9 @@ bool Desktop::initSoftwareGdiFallback(std::string* err, bool recoverable) {
     rasterizer_.Reset();
     srvScratch_.Reset();
     srvScratchView_.Reset();
+    cachedSrcSrv_.Reset();
+    cachedSrcTex_.Reset();
+    cachedSrcFormat_ = DXGI_FORMAT_UNKNOWN;
     output_.Reset();
     processor_.Reset();
     formats_.Reset();

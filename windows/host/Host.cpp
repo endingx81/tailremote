@@ -526,6 +526,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             bool hasSessions = false;
             if (++ticks % 5 == 0) {
                 std::vector<std::shared_ptr<Session>> expired;
+                bool shouldRestore = false;
                 {
                     std::lock_guard lock(mutex);
                     for (const auto& [k, active] : sessions) {
@@ -544,9 +545,17 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                         auto now=Clock::now();
                         if (!idleSince) idleSince=now;
                         if (now-*idleSince >= std::chrono::seconds(3)) {
-                            restorePending=!restoreModes();
-                            idleSince=now;
+                            shouldRestore = true;
                         }
+                    }
+                }
+                if (shouldRestore) {
+                    std::lock_guard modeLock(state.displayModeMutex);
+                    std::lock_guard lock(mutex);
+                    if (restorePending && sessions.empty() &&
+                        idleSince && (Clock::now() - *idleSince >= std::chrono::seconds(3))) {
+                        restorePending = !restoreModes();
+                        idleSince = Clock::now();
                     }
                 }
                 // Release expired sessions outside `mutex`.

@@ -96,7 +96,7 @@ private:
     bool initNv12Shader();
     bool initVideoProcessorFallback(UINT srcWidth, UINT srcHeight, std::string* err);
     ID3D11ShaderResourceView* resolveSourceSrv(ID3D11Texture2D* texture, const D3D11_TEXTURE2D_DESC& srcDesc,
-                                               ComPtr<ID3D11ShaderResourceView>& directSrv, std::string* err);
+                                               std::string* err);
     bool convert(ID3D11Texture2D* texture, std::string* err);
     bool convertWithShader(ID3D11Texture2D* texture, std::string* err);
     ID3D11Texture2D* tonemapToBgra(ID3D11Texture2D* texture, const D3D11_TEXTURE2D_DESC& srcDesc);
@@ -151,6 +151,9 @@ private:
     ComPtr<ID3D11RasterizerState> rasterizer_;
     ComPtr<ID3D11Texture2D> srvScratch_;
     ComPtr<ID3D11ShaderResourceView> srvScratchView_;
+    ComPtr<ID3D11Texture2D> cachedSrcTex_;
+    DXGI_FORMAT cachedSrcFormat_ = DXGI_FORMAT_UNKNOWN;
+    ComPtr<ID3D11ShaderResourceView> cachedSrcSrv_;
     ComPtr<ID3D11VideoDevice> video_;
     ComPtr<ID3D11VideoContext> processorContext_;
     ComPtr<ID3D11VideoProcessorEnumerator> formats_;

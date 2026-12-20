@@ -170,8 +170,6 @@ std::wstring buildDirectMdnsInstanceName(const std::string& displayName) {
 
 struct DirectMdnsAdvertiser::Impl {
     mutable std::mutex mu;
-    HMODULE dnsapi = nullptr;
-    bool ownsModule = false;
     FnDnsServiceRegister fnRegister = nullptr;
     FnDnsServiceRegisterCancel fnRegisterCancel = nullptr;
     FnDnsServiceDeRegister fnDeRegister = nullptr;
@@ -201,8 +199,6 @@ struct DirectMdnsAdvertiser::Impl {
             if (owned) FreeLibrary(mod);
             return false;
         }
-        dnsapi = mod;
-        ownsModule = owned;
         fnRegister = regFn;
         fnRegisterCancel = cancelFn;
         fnDeRegister = deregFn;

@@ -35,6 +35,7 @@ struct HostState {
     std::string localKey;
     std::wstring web;
     std::mutex mutex;
+    std::mutex displayModeMutex;
     Tailnet net;
     DirectConfig directCfg;
     std::string directError;
@@ -63,6 +64,24 @@ struct ProgressiveDiscovery {
     std::vector<TailnetPeer> partial;
     std::thread worker;
 };
+struct PeerNetworkInfo {
+    std::string peerId;
+    std::string networkPath;
+};
+inline PeerNetworkInfo lookupPeerNetworkInfo(const std::vector<TailnetPeer>& peers, std::string_view owner) {
+    PeerNetworkInfo out;
+    for (const auto& peer : peers) {
+        for (const auto& ip : peer.ips) {
+            if (ip == owner) {
+                out.peerId = peer.id;
+                if (!peer.curAddr.empty()) out.networkPath = "direct";
+                else if (!peer.relay.empty()) out.networkPath = "relay:" + peer.relay;
+                return out;
+            }
+        }
+    }
+    return out;
+}
 inline void recordSessionDiagLocked(HostState& state, const SessionDiag& d) {
     if (!d.error.empty()) {
         state.lastSessionError = d.error;
