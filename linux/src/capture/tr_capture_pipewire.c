@@ -51,6 +51,8 @@ struct tr_capture_pw {
     uint64_t format_gen;
 
     struct pw_thread_loop *loop;
+    pthread_t loop_tid;
+    atomic_bool has_loop_tid;
     struct pw_context *ctx;
     struct pw_core *core;
     struct pw_stream *stream;
@@ -97,34 +99,48 @@ extern uint32_t tr_pw_build_enum_format_params(struct spa_pod_builder *b,
                                                uint32_t req_w,
                                                uint32_t req_h);
 
+extern uint32_t tr_pw_build_buffer_meta_params(struct spa_pod_builder *b,
+                                               const struct spa_pod **out,
+                                               bool allow_dmabuf);
+
+static bool pw_wants_dmabuf(const tr_capture_pw_t *pw) {
+    return !atomic_load(&pw->dmabuf_disabled) && !atomic_load(&pw->show_cursor);
+}
+
 static void update_buffer_params_locked(tr_capture_pw_t *pw) {
     if (!pw || !pw->stream || !pw->has_format) {
         return;
     }
-
-    uint32_t data_types = (1u << SPA_DATA_MemFd) | (1u << SPA_DATA_MemPtr);
-    if (!atomic_load(&pw->dmabuf_disabled) && !atomic_load(&pw->show_cursor) && pw->has_modifier) {
-        data_types |= (1u << SPA_DATA_DmaBuf);
-    }
-
     uint8_t pod_buf[512];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, sizeof(pod_buf));
     const struct spa_pod *params[2];
-    params[0] = spa_pod_builder_add_object(
-        &b,
-        SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
-        SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4, 2, 8),
-        SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int((int32_t)data_types));
-    params[1] = spa_pod_builder_add_object(
-        &b,
-        SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
-        SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Cursor),
-        SPA_PARAM_META_size, SPA_POD_CHOICE_RANGE_Int(
-            (int32_t)(sizeof(struct spa_meta_cursor) + sizeof(struct spa_meta_bitmap) + 64 * 64 * 4),
-            (int32_t)sizeof(struct spa_meta_cursor),
-            (int32_t)(sizeof(struct spa_meta_cursor) + sizeof(struct spa_meta_bitmap) + 512 * 512 * 4)));
+    uint32_t n = tr_pw_build_buffer_meta_params(&b, params, pw_wants_dmabuf(pw) && pw->has_modifier);
+    pw_stream_update_params(pw->stream, params, n);
+}
 
-    pw_stream_update_params(pw->stream, params, 2);
+static void renegotiate_format_locked(tr_capture_pw_t *pw) {
+    if (!pw || !pw->stream) {
+        return;
+    }
+    uint32_t req_w = pw->req_width;
+    uint32_t req_h = pw->req_height;
+    if ((req_w == 0u || req_h == 0u) && pw->has_format &&
+        tr_portal_session_is_virtual(pw->portal)) {
+        req_w = pw->width;
+        req_h = pw->height;
+    }
+    uint8_t pod_buf[2560];
+    struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, sizeof(pod_buf));
+    const struct spa_pod *params[6];
+    bool want_dmabuf = pw_wants_dmabuf(pw);
+    uint32_t n_params = tr_pw_build_enum_format_params(
+        &b, params, (uint32_t)pw->target_fps, want_dmabuf, false,
+        TR_DRM_FORMAT_MOD_INVALID, SPA_VIDEO_FORMAT_UNKNOWN, NULL, NULL,
+        req_w, req_h);
+    if (pw->has_format) {
+        n_params += tr_pw_build_buffer_meta_params(&b, &params[n_params], want_dmabuf && pw->has_modifier);
+    }
+    pw_stream_update_params(pw->stream, params, n_params);
 }
 
 static void on_stream_state_changed(void *userdata,
@@ -181,10 +197,10 @@ static void on_stream_param_changed(void *userdata, uint32_t id, const struct sp
         uint8_t pod_buf[2048];
         struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, sizeof(pod_buf));
         const struct spa_pod *params[4];
-        bool offer_dmabuf = !atomic_load(&pw->dmabuf_disabled) &&
+        bool offer_dmabuf = pw_wants_dmabuf(pw) &&
                             chosen != TR_DRM_FORMAT_MOD_INVALID;
         uint32_t n_params = tr_pw_build_enum_format_params(
-            &b, params, (uint32_t)pw->target_fps, offer_dmabuf, true, chosen,
+            &b, params, (uint32_t)pw->target_fps, offer_dmabuf, offer_dmabuf, chosen,
             info.info.raw.format, &info.info.raw.size, &info.info.raw.framerate,
             pw->req_width, pw->req_height);
         pw_stream_update_params(pw->stream, params, n_params);
@@ -306,6 +322,10 @@ static void on_stream_process(void *userdata) {
     if (!pw || !pw->stream || atomic_load(&pw->stopping) ||
         !tr_portal_session_is_open(pw->portal)) {
         return;
+    }
+    if (!atomic_load_explicit(&pw->has_loop_tid, memory_order_relaxed)) {
+        pw->loop_tid = pthread_self();
+        atomic_store_explicit(&pw->has_loop_tid, true, memory_order_release);
     }
 
     struct pw_buffer *b = pw_stream_dequeue_buffer(pw->stream);
@@ -457,6 +477,7 @@ tr_capture_pw_t *tr_capture_pw_create_ex(tr_portal_session_t *portal,
     atomic_init(&pw->dmabuf_disabled, dmabuf_disabled);
     atomic_init(&pw->show_cursor, show_cursor);
     atomic_init(&pw->stopping, false);
+    atomic_init(&pw->has_loop_tid, false);
     tr_pw_cursor_state_init(&pw->cursor, show_cursor);
 
     pw->loop = pw_thread_loop_new("tailremote-pw-cap", NULL);
@@ -499,7 +520,7 @@ tr_capture_pw_t *tr_capture_pw_create_ex(tr_portal_session_t *portal,
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, sizeof(pod_buf));
     const struct spa_pod *params[4];
     uint32_t n_params = tr_pw_build_enum_format_params(
-        &b, params, (uint32_t)pw->target_fps, !dmabuf_disabled, false,
+        &b, params, (uint32_t)pw->target_fps, pw_wants_dmabuf(pw), false,
         TR_DRM_FORMAT_MOD_INVALID, SPA_VIDEO_FORMAT_UNKNOWN, NULL, NULL,
         req_width, req_height);
 
@@ -612,7 +633,7 @@ bool tr_capture_pw_set_size(tr_capture_pw_t *pw,
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, sizeof(pod_buf));
     const struct spa_pod *params[4];
     uint32_t n_params = tr_pw_build_enum_format_params(
-        &b, params, (uint32_t)pw->target_fps, !atomic_load(&pw->dmabuf_disabled), false,
+        &b, params, (uint32_t)pw->target_fps, pw_wants_dmabuf(pw), false,
         TR_DRM_FORMAT_MOD_INVALID, SPA_VIDEO_FORMAT_UNKNOWN, NULL, NULL, width, height);
     int rc = pw_stream_update_params(pw->stream, params, n_params);
     pw_thread_loop_unlock(pw->loop);
@@ -662,10 +683,12 @@ void tr_capture_pw_set_show_cursor(tr_capture_pw_t *pw, bool show) {
     }
     if (atomic_exchange(&pw->show_cursor, show) != show) {
         pthread_mutex_lock(&pw->ctrl_mu);
-        if (pw->loop) {
+        if (!atomic_load(&pw->stopping) && pw->loop) {
             pw_thread_loop_lock(pw->loop);
             tr_pw_cursor_state_set_visible(&pw->cursor, show);
-            update_buffer_params_locked(pw);
+            if (!atomic_load(&pw->dmabuf_disabled)) {
+                renegotiate_format_locked(pw);
+            }
             pw_thread_loop_unlock(pw->loop);
         }
         pthread_mutex_unlock(&pw->ctrl_mu);
@@ -677,10 +700,17 @@ void tr_capture_pw_disable_dmabuf(tr_capture_pw_t *pw) {
         return;
     }
     if (!atomic_exchange(&pw->dmabuf_disabled, true)) {
+        if (atomic_load_explicit(&pw->has_loop_tid, memory_order_acquire) &&
+            pthread_equal(pthread_self(), pw->loop_tid)) {
+            if (!atomic_load(&pw->stopping) && pw->stream) {
+                renegotiate_format_locked(pw);
+            }
+            return;
+        }
         pthread_mutex_lock(&pw->ctrl_mu);
-        if (pw->loop) {
+        if (!atomic_load(&pw->stopping) && pw->loop) {
             pw_thread_loop_lock(pw->loop);
-            update_buffer_params_locked(pw);
+            renegotiate_format_locked(pw);
             pw_thread_loop_unlock(pw->loop);
         }
         pthread_mutex_unlock(&pw->ctrl_mu);

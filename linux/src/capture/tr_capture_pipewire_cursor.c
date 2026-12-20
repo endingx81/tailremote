@@ -8,6 +8,9 @@
 #include <string.h>
 
 #ifdef TAILREMOTE_HAS_PIPEWIRE
+#include <spa/buffer/buffer.h>
+#include <spa/buffer/meta.h>
+#include <spa/param/buffers.h>
 #include <spa/param/param.h>
 #include <spa/param/video/format-utils.h>
 #include <spa/pod/builder.h>
@@ -122,13 +125,36 @@ uint32_t tr_pw_build_enum_format_params(struct spa_pod_builder *b,
         params[n_params++] = spa_pod_builder_pop(b, &f[0]);
     }
 
-    if (has_req && !fixated_mod) {
+    if (has_req && (!offer_dmabuf || !fixated_mod)) {
         params[n_params++] = add_shm_format_pod(
             b, true, &def_size, &min_size, &max_size, &def_fps, &min_fps, &max_fps);
     }
     params[n_params++] = add_shm_format_pod(
         b, false, &def_size, &min_size, &max_size, &def_fps, &min_fps, &max_fps);
     return n_params;
+}
+
+uint32_t tr_pw_build_buffer_meta_params(struct spa_pod_builder *b,
+                                        const struct spa_pod **out,
+                                        bool allow_dmabuf) {
+    uint32_t data_types = (1u << SPA_DATA_MemFd) | (1u << SPA_DATA_MemPtr);
+    if (allow_dmabuf) {
+        data_types |= (1u << SPA_DATA_DmaBuf);
+    }
+    out[0] = spa_pod_builder_add_object(
+        b,
+        SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
+        SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4, 2, 8),
+        SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int((int32_t)data_types));
+    out[1] = spa_pod_builder_add_object(
+        b,
+        SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
+        SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Cursor),
+        SPA_PARAM_META_size, SPA_POD_CHOICE_RANGE_Int(
+            (int32_t)(sizeof(struct spa_meta_cursor) + sizeof(struct spa_meta_bitmap) + 64 * 64 * 4),
+            (int32_t)sizeof(struct spa_meta_cursor),
+            (int32_t)(sizeof(struct spa_meta_cursor) + sizeof(struct spa_meta_bitmap) + 512 * 512 * 4)));
+    return 2u;
 }
 #endif
 
