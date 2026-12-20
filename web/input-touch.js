@@ -1,3 +1,5 @@
+import { clearPendingWheel } from './input-sender.js';
+
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
 export function mouseGain(frameWidth, stepPx) {
@@ -203,6 +205,136 @@ export function installTouchInput({
   let edgePanRaf = 0;
   let edgePanLastTs = 0;
 
+  const INERTIA_FRICTION = 7.5;
+  const SCROLL_INERTIA_FRICTION = 5.5;
+  const INERTIA_MIN_SPEED = 140;
+  const INERTIA_MAX_SPEED = 2800;
+  const INERTIA_STOP_SPEED = 18;
+  const INERTIA_CATCH_SPEED = 180;
+  const INERTIA_MAX_IDLE_MS = 65;
+  const INERTIA_BOUNCE_MIN = 220;
+  const INERTIA_BOUNCE_CAP = 520;
+  const THUMB_ZOOM_WINDOW_MS = 280;
+  const THUMB_ZOOM_RADIUS = 32;
+  let inertiaRaf = 0;
+  let inertiaKind = '';
+  let inertiaLastTs = 0;
+  let inertiaVx = 0;
+  let inertiaVy = 0;
+  let inertiaScrollX = 0.5;
+  let inertiaScrollY = 0.5;
+  let lastTapTime = 0;
+  let lastTapX = 0;
+  let lastTapY = 0;
+
+  function trackVelocity(g, dx, dy) {
+    const now = performance.now();
+    const dt = (now - g.velTs) / 1000;
+    if (dt > 0.001) {
+      const ivx = dx / dt;
+      const ivy = dy / dt;
+      g.lastSpeed = Math.hypot(ivx, ivy);
+      if (dt > 0.08) {
+        g.vx = ivx;
+        g.vy = ivy;
+      } else {
+        const alpha = Math.min(1, dt / 0.03);
+        g.vx = g.vx * (1 - alpha) + ivx * alpha;
+        g.vy = g.vy * (1 - alpha) + ivy * alpha;
+      }
+      g.velTs = now;
+    }
+  }
+
+  function stopPanInertia() {
+    if (inertiaRaf) {
+      cancelAnimationFrame(inertiaRaf);
+      inertiaRaf = 0;
+    }
+    if (inertiaKind === 'scroll') clearPendingWheel();
+    inertiaKind = '';
+    inertiaLastTs = 0;
+    inertiaVx = 0;
+    inertiaVy = 0;
+  }
+
+  function stepPanInertia(ts) {
+    inertiaRaf = 0;
+    const beforeFrame = zoom.frame;
+    if (!beforeFrame || (inertiaKind === 'pan' && !zoom.isZoomed && zoom.keyboardInset <= 0)) {
+      stopPanInertia();
+      return;
+    }
+    const dt = inertiaLastTs ? Math.max(0, (ts - inertiaLastTs) / 1000) : 1 / 60;
+    inertiaLastTs = ts;
+    if (dt > 0) {
+      const friction = inertiaKind === 'scroll' ? SCROLL_INERTIA_FRICTION : INERTIA_FRICTION;
+      const decay = Math.exp(-friction * dt);
+      const scale = (1 - decay) / friction;
+      const stepX = inertiaVx * scale;
+      const stepY = inertiaVy * scale;
+      if (inertiaKind === 'scroll') {
+        if (Math.hypot(stepX, stepY) >= 0.05) {
+          send({ type: 'wheel', x: inertiaScrollX, y: inertiaScrollY, dx: -stepX, dy: -stepY, modifiers: modifiers() });
+        }
+      } else {
+        const prevLeft = beforeFrame.left;
+        const prevTop = beforeFrame.top;
+        zoom.panBy(stepX, stepY);
+        const afterFrame = zoom.frame;
+        if (!afterFrame) {
+          stopPanInertia();
+          return;
+        }
+        if (Math.abs(stepX) > 0.05 && Math.abs(afterFrame.left - prevLeft) < 0.01) {
+          const hitVx = inertiaVx;
+          inertiaVx = 0;
+          if (Math.abs(hitVx) >= INERTIA_BOUNCE_MIN && Math.abs(inertiaVy) < INERTIA_STOP_SPEED) {
+            const impulse = Math.max(-INERTIA_BOUNCE_CAP, Math.min(INERTIA_BOUNCE_CAP, hitVx * 0.28));
+            stopPanInertia();
+            zoom.settle?.(impulse, 0);
+            return;
+          }
+        }
+        if (Math.abs(stepY) > 0.05 && Math.abs(afterFrame.top - prevTop) < 0.01) {
+          const hitVy = inertiaVy;
+          inertiaVy = 0;
+          if (Math.abs(hitVy) >= INERTIA_BOUNCE_MIN && Math.abs(inertiaVx) < INERTIA_STOP_SPEED) {
+            const impulse = Math.max(-INERTIA_BOUNCE_CAP, Math.min(INERTIA_BOUNCE_CAP, hitVy * 0.28));
+            stopPanInertia();
+            zoom.settle?.(0, impulse);
+            return;
+          }
+        }
+      }
+      inertiaVx *= decay;
+      inertiaVy *= decay;
+    }
+    if (Math.hypot(inertiaVx, inertiaVy) < INERTIA_STOP_SPEED) {
+      stopPanInertia();
+      return;
+    }
+    inertiaRaf = requestAnimationFrame(stepPanInertia);
+  }
+
+  function startInertia(kind, vx, vy) {
+    const speed = Math.hypot(vx, vy);
+    if (speed < INERTIA_MIN_SPEED) return;
+    if (kind === 'pan' && !zoom.isZoomed && zoom.keyboardInset <= 0) return;
+    if (speed > INERTIA_MAX_SPEED) {
+      const cap = INERTIA_MAX_SPEED / speed;
+      vx *= cap;
+      vy *= cap;
+    }
+    inertiaKind = kind;
+    inertiaVx = vx;
+    inertiaVy = vy;
+    inertiaScrollX = state.pos.x;
+    inertiaScrollY = state.pos.y;
+    inertiaLastTs = 0;
+    if (!inertiaRaf) inertiaRaf = requestAnimationFrame(stepPanInertia);
+  }
+
   function edgeAxisVelocity(coord, low, high) {
     const distLow = coord - low;
     if (distLow < EDGE_MARGIN) {
@@ -295,14 +427,43 @@ export function installTouchInput({
         renderCursor();
       }
       if (event.cancelable) event.preventDefault();
+      const caughtInertia = Boolean(inertiaRaf && Math.hypot(inertiaVx, inertiaVy) >= INERTIA_CATCH_SPEED);
+      stopPanInertia();
+      zoom.stopSettle?.();
       endDrag();
       const touches = event.targetTouches;
       const count = touches.length;
       if (!count) return;
       const p = center(touches);
       const direct = mode() === 'direct' && !state.buttons;
+      const now = performance.now();
+      const zoomArm = Boolean(
+        direct &&
+        count === 1 &&
+        !caughtInertia &&
+        lastTapTime > 0 &&
+        now - lastTapTime <= THUMB_ZOOM_WINDOW_MS &&
+        Math.hypot(p.x - lastTapX, p.y - lastTapY) <= THUMB_ZOOM_RADIUS,
+      );
+      if (count !== 1 || !direct) lastTapTime = 0;
       if (document.activeElement !== softKeyboard) stage.focus({ preventScroll: true });
-      gesture = { count, last: p, start: p, direct, moved: false, drag: false };
+      gesture = {
+        count,
+        last: p,
+        start: p,
+        direct,
+        moved: false,
+        drag: false,
+        caughtInertia,
+        zoomArm,
+        zoomAnchor: null,
+        zoomStartScale: 1,
+        zoomStartY: p.y,
+        vx: 0,
+        vy: 0,
+        lastSpeed: 0,
+        velTs: now,
+      };
       if (count >= 3) {
         gesture.kind = 'pan';
       } else if (count === 2) {
@@ -319,6 +480,8 @@ export function installTouchInput({
           holdTimer = setTimeout(() => {
             if (!gesture || !gesture.direct || gesture.moved || state.buttons) return;
             gesture.drag = true;
+            gesture.zoomArm = false;
+            lastTapTime = 0;
             pointer('move', 0, modifiers());
             pointer('down', 0, modifiers());
             try { navigator.vibrate?.(10); } catch {}
@@ -362,21 +525,52 @@ export function installTouchInput({
           if (Math.max(totalSpread, totalTravel) < 12) return;
           // Lock once using cumulative motion: spread zooms, parallel motion scrolls.
           g.kind = totalSpread >= totalTravel * 0.7 && totalSpread >= 10 ? 'pinch' : 'scroll';
+          if (g.kind === 'pinch') {
+            g.pinchStartScale = zoom.scale;
+            g.pinchStartSpan = distance;
+          }
         }
         if (g.kind === 'pinch') {
-          if (g.span > 0) zoom.zoomAt((zoom.scale * distance) / g.span, g.last, p);
+          if (g.pinchStartSpan > 0) zoom.zoomAt((g.pinchStartScale * distance) / g.pinchStartSpan, g.last, p, true);
           if (!g.direct) {
             clampCursorToViewport();
           }
-        } else if (g.target) {
+        } else {
           send({ type: 'wheel', ...state.pos, dx: -dx, dy: -dy, modifiers: modifiers() });
+          trackVelocity(g, dx, dy);
         }
         g.span = distance;
       } else {
+        if (g.zoomArm && !g.drag) {
+          const totalDx = p.x - g.start.x;
+          const totalDy = p.y - g.start.y;
+          if (Math.hypot(totalDx, totalDy) < 8) return;
+          clearTimeout(holdTimer);
+          lastTapTime = 0;
+          g.zoomArm = false;
+          if (Math.abs(totalDy) >= Math.abs(totalDx) * 0.7) {
+            const f = zoom.frame;
+            g.kind = 'oneHandZoom';
+            g.zoomAnchor = g.target
+              ? g.start
+              : { x: f.left + f.width / 2, y: f.top + f.height / 2 };
+            g.zoomStartScale = zoom.scale;
+            g.zoomStartY = p.y;
+          }
+        }
+        if (g.kind === 'oneHandZoom') {
+          const requested = g.zoomStartScale * Math.exp((p.y - g.zoomStartY) / 150);
+          zoom.zoomAt(requested, g.zoomAnchor, g.zoomAnchor, true);
+          g.moved = true;
+          g.last = p;
+          return;
+        }
         if (!g.moved && !g.drag && travel < 3) return;
         clearTimeout(holdTimer);
+        lastTapTime = 0;
         if (g.kind === 'pan' || (g.direct && !g.drag)) {
-          zoom.panBy(dx, dy);
+          zoom.panBy(dx, dy, g.direct && g.count === 1);
+          if (g.direct && g.count === 1) trackVelocity(g, dx, dy);
         } else {
           if (g.direct) {
             const next = pointAt(p.x, p.y, true);
@@ -403,19 +597,52 @@ export function installTouchInput({
       clearTimeout(holdTimer);
       if (event.targetTouches.length) return;
       if (gesture.drag) endDrag();
-      else if (gesture.kind === 'pinch' || gesture.kind === 'pan') {
+      else if (gesture.kind === 'oneHandZoom') {
+        lastTapTime = 0;
+        zoom.settle?.();
+      } else if (gesture.kind === 'pinch' || gesture.kind === 'pan') {
+        lastTapTime = 0;
+        zoom.settle?.();
         if (!gesture.direct) {
           clampCursorToViewport();
           pointer('move', 0, modifiers());
         }
-      } else if (
-        !gesture.moved &&
-        (gesture.direct ? Boolean(gesture.target) : (gesture.count === 1 || gesture.target))
-      ) {
-        const button = gesture.count === 2 ? 2 : 0;
-        pulseCursorClick();
-        pointer('down', button, modifiers());
-        pointer('up', button, modifiers());
+      } else if (!gesture.moved && !gesture.caughtInertia) {
+        if (gesture.direct ? Boolean(gesture.target) : (gesture.count === 1 || gesture.target)) {
+          const button = gesture.count === 2 ? 2 : 0;
+          pulseCursorClick();
+          pointer('down', button, modifiers());
+          pointer('up', button, modifiers());
+        }
+        if (gesture.direct && gesture.count === 1 && !gesture.zoomArm) {
+          lastTapTime = performance.now();
+          lastTapX = gesture.start.x;
+          lastTapY = gesture.start.y;
+        } else {
+          lastTapTime = 0;
+        }
+        if (zoom.isOutOfBounds?.()) zoom.settle?.();
+      } else if (gesture.kind === 'scroll' && gesture.moved) {
+        lastTapTime = 0;
+        if (
+          gesture.lastSpeed >= INERTIA_MIN_SPEED &&
+          performance.now() - gesture.velTs <= INERTIA_MAX_IDLE_MS
+        ) {
+          startInertia('scroll', gesture.vx, gesture.vy);
+        }
+      } else if (gesture.direct && !gesture.drag && gesture.count === 1 && gesture.moved) {
+        lastTapTime = 0;
+        if (zoom.isOutOfBounds?.()) {
+          zoom.settle?.();
+        } else if (
+          gesture.lastSpeed >= INERTIA_MIN_SPEED &&
+          performance.now() - gesture.velTs <= INERTIA_MAX_IDLE_MS
+        ) {
+          startInertia('pan', gesture.vx, gesture.vy);
+        }
+      } else {
+        lastTapTime = 0;
+        if (zoom.isOutOfBounds?.()) zoom.settle?.();
       }
       gesture = null;
     },
@@ -423,6 +650,9 @@ export function installTouchInput({
   );
 
   stage.addEventListener('touchcancel', () => {
+    lastTapTime = 0;
+    stopPanInertia();
+    zoom.settle?.();
     endDrag();
     gesture = null;
   });
@@ -536,6 +766,9 @@ export function installTouchInput({
     clearHudAvoidance: () => statsHud?.classList.remove('cursor-near'),
     moveMouse,
     cancelGesture() {
+      lastTapTime = 0;
+      stopPanInertia();
+      zoom.stopSettle?.();
       stopEdgeAutoPan();
       clearTimeout(holdTimer);
       gesture = null;

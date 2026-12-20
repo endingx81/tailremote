@@ -114,13 +114,76 @@ export function createZoom(stage, video) {
   }
 
   let onChange = null;
+  let settleRaf = 0,
+    settleLastTs = 0,
+    settleTx = 0,
+    settleTy = 0,
+    settleTs = 1,
+    settleUx = 0,
+    settleUy = 0,
+    settleUs = 0,
+    settleVx = 0,
+    settleVy = 0,
+    settleVs = 0;
+  const SPRING_W = 18;
 
-  function place(requested, u, v, pointX, pointY) {
-    const nextScale = Math.max(1, Math.min(maxScale, requested));
+  function stopSettle() {
+    if (settleRaf) {
+      cancelAnimationFrame(settleRaf);
+      settleRaf = 0;
+    }
+    settleLastTs = 0;
+  }
+
+  function minXOf(imageLength, s) {
+    const slack = getSideSlack() * overscrollFactor(s);
+    const centered = (viewport.width - imageLength) / 2;
+    return Math.min(centered, viewport.width - imageLength - slack);
+  }
+
+  function maxXOf(imageLength, s) {
+    const slack = getSideSlack() * overscrollFactor(s);
+    const centered = (viewport.width - imageLength) / 2;
+    return Math.max(centered, slack);
+  }
+
+  function minYOf(imageLength, s) {
+    const centered = (viewport.height - imageLength) / 2;
+    return Math.min(centered, viewport.height - imageLength - effectiveBottomSlack(s));
+  }
+
+  function maxYOf(imageLength, s) {
+    const centered = (viewport.height - imageLength) / 2;
+    return Math.max(centered, getTopSlack() * overscrollFactor(s));
+  }
+
+  function elasticScale(requested) {
+    if (requested < 1) {
+      const over = 1 - requested;
+      return Math.max(0.8, 1 - (0.2 * over) / (over + 0.35));
+    }
+    if (requested > maxScale) {
+      const over = (requested - maxScale) / maxScale;
+      return maxScale * (1 + (0.2 * over) / (over + 0.45));
+    }
+    return requested;
+  }
+
+  function elasticClamp(val, min, max) {
+    if (val < min) {
+      const over = min - val;
+      return min - (90 * over) / (over + 180);
+    }
+    if (val > max) {
+      const over = val - max;
+      return max + (90 * over) / (over + 180);
+    }
+    return val;
+  }
+
+  function applyTransform(nextScale, x, y) {
     const width = baseWidth * nextScale;
     const height = baseHeight * nextScale;
-    const x = offsetX(pointX - viewport.left - u * width, viewport.width, width, nextScale);
-    const y = offsetY(pointY - viewport.top - v * height, viewport.height, height, nextScale);
     if (frame && nextScale === lastPlacedScale && x === lastPlacedX && y === lastPlacedY) {
       return;
     }
@@ -150,11 +213,122 @@ export function createZoom(stage, video) {
     onChange?.();
   }
 
+  function place(requested, u, v, pointX, pointY, elastic = false) {
+    stopSettle();
+    const nextScale = elastic ? elasticScale(requested) : Math.max(1, Math.min(maxScale, requested));
+    const width = baseWidth * nextScale;
+    const height = baseHeight * nextScale;
+    const rawX = pointX - viewport.left - u * width;
+    const rawY = pointY - viewport.top - v * height;
+    let x, y;
+    if (elastic) {
+      const clampedS = Math.max(1, Math.min(maxScale, nextScale));
+      x = elasticClamp(rawX, minXOf(width, clampedS), maxXOf(width, clampedS));
+      y = elasticClamp(rawY, minYOf(height, clampedS), maxYOf(height, clampedS));
+    } else {
+      x = offsetX(rawX, viewport.width, width, nextScale);
+      y = offsetY(rawY, viewport.height, height, nextScale);
+    }
+    applyTransform(nextScale, x, y);
+  }
+
+  function isOutOfBounds() {
+    if (!frame || !viewport) return false;
+    if (scale < 1 - 0.001 || scale > maxScale + 0.001) return true;
+    const x = frame.left - viewport.left;
+    const y = frame.top - viewport.top;
+    return (
+      x < minXOf(frame.width, scale) - 0.5 ||
+      x > maxXOf(frame.width, scale) + 0.5 ||
+      y < minYOf(frame.height, scale) - 0.5 ||
+      y > maxYOf(frame.height, scale) + 0.5
+    );
+  }
+
+  function stepSettle(ts) {
+    settleRaf = 0;
+    if (!frame || !viewport) {
+      stopSettle();
+      return;
+    }
+    const dt = settleLastTs ? Math.max(0, (ts - settleLastTs) / 1000) : 1 / 60;
+    settleLastTs = ts;
+    if (dt > 0) {
+      const exp = Math.exp(-SPRING_W * dt);
+      const cx2 = settleVx + SPRING_W * settleUx;
+      const cy2 = settleVy + SPRING_W * settleUy;
+      const cs2 = settleVs + SPRING_W * settleUs;
+      const ux = (settleUx + cx2 * dt) * exp;
+      const uy = (settleUy + cy2 * dt) * exp;
+      const us = (settleUs + cs2 * dt) * exp;
+      settleVx = (cx2 - SPRING_W * (settleUx + cx2 * dt)) * exp;
+      settleVy = (cy2 - SPRING_W * (settleUy + cy2 * dt)) * exp;
+      settleVs = (cs2 - SPRING_W * (settleUs + cs2 * dt)) * exp;
+      settleUx = ux;
+      settleUy = uy;
+      settleUs = us;
+    }
+    if (
+      Math.abs(settleUx) < 0.3 &&
+      Math.abs(settleUy) < 0.3 &&
+      Math.abs(settleUs) < 0.001 &&
+      Math.abs(settleVx) < 8 &&
+      Math.abs(settleVy) < 8 &&
+      Math.abs(settleVs) < 0.02
+    ) {
+      stopSettle();
+      applyTransform(settleTs, settleTx, settleTy);
+      return;
+    }
+    applyTransform(Math.max(0.75, settleTs + settleUs), settleTx + settleUx, settleTy + settleUy);
+    settleRaf = requestAnimationFrame(stepSettle);
+  }
+
+  function settle(vx = 0, vy = 0) {
+    stopSettle();
+    if (!frame || !viewport) return false;
+    const targetScale = Math.max(1, Math.min(maxScale, scale));
+    const midX = viewport.left + viewport.width / 2;
+    const midY = viewport.top + viewport.height / 2;
+    const u = (midX - frame.left) / frame.width;
+    const v = (midY - frame.top) / frame.height;
+    const tw = baseWidth * targetScale;
+    const th = baseHeight * targetScale;
+    const tx = offsetX(midX - viewport.left - u * tw, viewport.width, tw, targetScale);
+    const ty = offsetY(midY - viewport.top - v * th, viewport.height, th, targetScale);
+    const ux = frame.left - viewport.left - tx;
+    const uy = frame.top - viewport.top - ty;
+    const us = scale - targetScale;
+    if (
+      Math.abs(ux) < 0.25 &&
+      Math.abs(uy) < 0.25 &&
+      Math.abs(us) < 0.001 &&
+      Math.abs(vx) < 10 &&
+      Math.abs(vy) < 10
+    ) {
+      applyTransform(targetScale, tx, ty);
+      return false;
+    }
+    settleTx = tx;
+    settleTy = ty;
+    settleTs = targetScale;
+    settleUx = ux;
+    settleUy = uy;
+    settleUs = us;
+    settleVx = vx;
+    settleVy = vy;
+    settleVs = 0;
+    settleLastTs = 0;
+    settleRaf = requestAnimationFrame(stepSettle);
+    return true;
+  }
+
   function center(rect) {
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   }
 
   function measure() {
+    stopSettle();
     invalidateSlacks();
     lastPlacedScale = NaN;
     lastPlacedX = NaN;
@@ -226,7 +400,7 @@ export function createZoom(stage, video) {
     }
   }
 
-  function zoomAt(requested, anchor, target = anchor) {
+  function zoomAt(requested, anchor, target = anchor, elastic = false) {
     if (!frame) return;
     clearKbPan();
     autoKbShiftY = 0;
@@ -237,6 +411,7 @@ export function createZoom(stage, video) {
       (anchor.y - frame.top) / frame.height,
       target.x,
       target.y,
+      elastic,
     );
   }
 
@@ -305,12 +480,38 @@ export function createZoom(stage, video) {
     },
     zoomAt,
     setKeyboardInset,
-    panBy(dx, dy) {
+    isOutOfBounds,
+    settle,
+    stopSettle,
+    panBy(dx, dy, elastic = false) {
       if (frame && (scale > 1 || keyboardInset > 0)) {
+        stopSettle();
         clearKbPan();
         autoKbShiftY = 0;
         kbUserPanned = keyboardInset > 0;
-        place(scale, 0, 0, frame.left + dx, frame.top + dy);
+        if (!elastic) {
+          place(scale, 0, 0, frame.left + dx, frame.top + dy);
+          return;
+        }
+        const minX = minXOf(frame.width, scale);
+        const maxX = maxXOf(frame.width, scale);
+        const minY = minYOf(frame.height, scale);
+        const maxY = maxYOf(frame.height, scale);
+        const curX = frame.left - viewport.left;
+        const curY = frame.top - viewport.top;
+        let rx = dx;
+        let ry = dy;
+        if ((curX > maxX && rx > 0) || (curX < minX && rx < 0)) {
+          const over = curX > maxX ? curX - maxX : minX - curX;
+          rx *= 0.42 / (1 + over / 70);
+        }
+        if ((curY > maxY && ry > 0) || (curY < minY && ry < 0)) {
+          const over = curY > maxY ? curY - maxY : minY - curY;
+          ry *= 0.42 / (1 + over / 70);
+        }
+        const nextX = Math.max(minX - 110, Math.min(maxX + 110, curX + rx));
+        const nextY = Math.max(minY - 110, Math.min(maxY + 110, curY + ry));
+        applyTransform(scale, nextX, nextY);
       }
     },
     set onChange(fn) {

@@ -432,7 +432,7 @@ def run_direct_touch_pan_and_drag_check(
                   RTCPeerConnection.prototype.createDataChannel = function (label, opts) {
                     if (label === 'input') {
                       window.__directInputOpen = true;
-                      return {
+                      return (window.__directInputCh = {
                         label,
                         readyState: 'open',
                         bufferedAmount: 0,
@@ -448,11 +448,11 @@ def run_direct_touch_pan_and_drag_check(
                               : data instanceof ArrayBuffer
                                 ? new Uint8Array(data)
                                 : null;
-                          if (u8 && u8.length >= 1 && (u8[0] === 1 || u8[0] === 2 || u8[0] === 3)) {
+                          if (u8 && u8.length >= 1 && (u8[0] === 1 || u8[0] === 2 || u8[0] === 3 || u8[0] === 4)) {
                             window.__directInputEvents.push({ op: u8[0], button: u8.length >= 3 ? u8[2] : 0 });
                           }
                         },
-                      };
+                      });
                     }
                     return origCreateDC.call(this, label, opts);
                   };
@@ -500,28 +500,23 @@ def run_direct_touch_pan_and_drag_check(
                 sid,
             )
 
+        def touch(kind: str, pts: list[dict[str, int]]) -> None:
+            cdp.call("Input.dispatchTouchEvent", {"type": kind, "touchPoints": pts}, session_id=sid)
+
         base_rect = video_rect()
-        cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 140, "y": 400, "id": 1}]}, session_id=sid)
-        cdp.call("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": 260, "y": 400, "id": 1}]}, session_id=sid)
-        cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}, session_id=sid)
+        touch("touchStart", [{"x": 140, "y": 400, "id": 1}])
+        touch("touchMove", [{"x": 260, "y": 400, "id": 1}])
+        touch("touchEnd", [])
         unzoomed_rect = video_rect()
         if abs(unzoomed_rect["left"] - base_rect["left"]) >= 1.0 or abs(unzoomed_rect["top"] - base_rect["top"]) >= 1.0:
             raise RuntimeError(f"1x view drifted on swipe: before={base_rect!r} after={unzoomed_rect!r}")
         # Pinch-zoom canvas to >= 1.8x using real 2-finger CDP touch events
-        cdp.call(
-            "Input.dispatchTouchEvent",
-            {"type": "touchStart", "touchPoints": [{"x": 170, "y": 400, "id": 1}, {"x": 230, "y": 400, "id": 2}]},
-            session_id=sid,
-        )
+        touch("touchStart", [{"x": 170, "y": 400, "id": 1}, {"x": 230, "y": 400, "id": 2}])
         for step in range(1, 7):
             dx = step * 15
-            cdp.call(
-                "Input.dispatchTouchEvent",
-                {"type": "touchMove", "touchPoints": [{"x": 170 - dx, "y": 400, "id": 1}, {"x": 230 + dx, "y": 400, "id": 2}]},
-                session_id=sid,
-            )
+            touch("touchMove", [{"x": 170 - dx, "y": 400, "id": 1}, {"x": 230 + dx, "y": 400, "id": 2}])
             time.sleep(0.01)
-        cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}, session_id=sid)
+        touch("touchEnd", [])
         zoomed_rect = video_rect()
         if zoomed_rect["width"] < base_rect["width"] * 1.8:
             raise RuntimeError(f"Pinch zoom did not reach >= 1.8x: base={base_rect!r} zoomed={zoomed_rect!r}")
@@ -529,23 +524,49 @@ def run_direct_touch_pan_and_drag_check(
         # 1) 1-finger swipe without holding: pans canvas, sends 0 mouse down/move/up frames
         cdp.evaluate("window.__directInputEvents = []", sid)
         pan_before = video_rect()
-        cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 240, "y": 400, "id": 1}]}, session_id=sid)
+        touch("touchStart", [{"x": 240, "y": 400, "id": 1}])
         for step in range(1, 6):
-            cdp.call("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": 240 - step * 20, "y": 400, "id": 1}]}, session_id=sid)
+            touch("touchMove", [{"x": 240 - step * 20, "y": 400, "id": 1}])
             time.sleep(0.01)
-        cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}, session_id=sid)
+        touch("touchEnd", [])
         pan_after = video_rect()
         pan_events = cdp.evaluate("window.__directInputEvents", sid)
         if abs(pan_after["left"] - pan_before["left"]) < 40:
             raise RuntimeError(f"1-finger swipe did not pan zoomed canvas: before={pan_before!r} after={pan_after!r}")
         if pan_events:
             raise RuntimeError(f"1-finger pan unexpectedly emitted mouse frames: {pan_events!r}")
-
-        # 2) 1-finger quick tap: sends 1 balanced op=2 + op=3 pair
+        wait_until(
+            lambda: video_rect()["left"] < pan_after["left"] - 10,
+            "1-finger flick did not continue gliding with pan inertia",
+            timeout=0.6,
+        )
+        # Catch-tap during fast inertia stops glide without emitting a remote click
         cdp.evaluate("window.__directInputEvents = []", sid)
-        cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 200, "y": 400, "id": 1}]}, session_id=sid)
+        touch("touchStart", [{"x": 200, "y": 400, "id": 1}])
         time.sleep(0.02)
-        cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}, session_id=sid)
+        touch("touchEnd", [])
+        braked = video_rect()
+        time.sleep(0.08)
+        if abs(video_rect()["left"] - braked["left"]) >= 1.5 or cdp.evaluate("window.__directInputEvents", sid):
+            raise RuntimeError(f"Catch-tap did not brake inertia cleanly: braked={braked!r} after={video_rect()!r}")
+        # Fast drag followed by slow release (< 140 px/s) stops immediately with zero drift
+        touch("touchStart", [{"x": 140, "y": 400, "id": 1}])
+        for step in range(1, 5):
+            touch("touchMove", [{"x": 140 + step * 24, "y": 400, "id": 1}])
+            time.sleep(0.01)
+        time.sleep(0.04)
+        touch("touchMove", [{"x": 238, "y": 400, "id": 1}])
+        touch("touchEnd", [])
+        slow_end = video_rect()
+        time.sleep(0.08)
+        if abs(video_rect()["left"] - slow_end["left"]) >= 1.5:
+            raise RuntimeError(f"Slow release drifted after fast drag: end={slow_end!r} after={video_rect()!r}")
+
+        # 2) 1-finger quick tap (after settled): sends 1 balanced op=2 + op=3 pair
+        cdp.evaluate("window.__directInputEvents = []", sid)
+        touch("touchStart", [{"x": 200, "y": 400, "id": 1}])
+        time.sleep(0.02)
+        touch("touchEnd", [])
         wait_until(
             lambda: len(cdp.evaluate("window.__directInputEvents", sid)) >= 2,
             "Timed out waiting for direct quick-tap mouse frames",
@@ -558,20 +579,16 @@ def run_direct_touch_pan_and_drag_check(
         # 3) 1-finger long-press (~430ms) + drag: emits down -> move -> up without panning
         cdp.evaluate("window.__directInputEvents = []", sid)
         drag_before = video_rect()
-        cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 200, "y": 400, "id": 1}]}, session_id=sid)
+        touch("touchStart", [{"x": 200, "y": 400, "id": 1}])
         wait_until(
             lambda: any(e["op"] == 2 for e in cdp.evaluate("window.__directInputEvents", sid)),
             "Timed out waiting for op=2 down after long-press",
             timeout=1.2,
         )
         for step in range(1, 5):
-            cdp.call(
-                "Input.dispatchTouchEvent",
-                {"type": "touchMove", "touchPoints": [{"x": 200 + step * 18, "y": 400 + step * 10, "id": 1}]},
-                session_id=sid,
-            )
+            touch("touchMove", [{"x": 200 + step * 18, "y": 400 + step * 10, "id": 1}])
             time.sleep(0.02)
-        cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}, session_id=sid)
+        touch("touchEnd", [])
         wait_until(
             lambda: any(e["op"] == 3 for e in cdp.evaluate("window.__directInputEvents", sid)),
             "Timed out waiting for op=3 up after touchEnd",
@@ -631,15 +648,15 @@ def run_direct_touch_pan_and_drag_check(
             raise RuntimeError(f"Edge auto-pan did not pan leftward during hold: before={edge_before!r} after={edge_after!r}")
         if 1 not in hold_ops:
             raise RuntimeError(f"Edge auto-pan did not emit op=1 move frames during hold: {hold_ops!r}")
-        cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}, session_id=sid)
-        release_ops = [e["op"] for e in cdp.evaluate("window.__directInputEvents", sid)]
-        if 3 not in release_ops:
-            raise RuntimeError(f"Edge auto-pan release missing op=3 frame: {release_ops!r}")
+        touch("touchEnd", [])
+        if 3 not in [e["op"] for e in cdp.evaluate("window.__directInputEvents", sid)]:
+            raise RuntimeError("Edge auto-pan release missing op=3 frame")
         settled_before = video_rect()
         time.sleep(0.12)
-        settled_after = video_rect()
-        if abs(settled_after["left"] - settled_before["left"]) >= 1.5:
-            raise RuntimeError(f"Edge auto-pan continued after touchEnd: before={settled_before!r} after={settled_after!r}")
+        if abs(video_rect()["left"] - settled_before["left"]) >= 1.5:
+            raise RuntimeError(f"Edge auto-pan continued after touchEnd: before={settled_before!r} after={video_rect()!r}")
+        from .web_desktop_checks import run_direct_touch_thumb_zoom_and_bounce_check
+        run_direct_touch_thumb_zoom_and_bounce_check(cdp, sid, video_rect, wait_until)
     finally:
         status_state.clear()
         status_state.update(prev_status)
@@ -651,28 +668,13 @@ def run_direct_touch_pan_and_drag_check(
 
 def _desktop_status(display_id: str) -> dict[str, Any]:
     return {
-        "name": "smoke-host",
-        "platform": "macos",
-        "codecs": ["H264"],
-        "screenRecording": True,
-        "accessibility": True,
-        "virtualDisplays": True,
-        "sameDevice": False,
-        "displays": [
-            {
-                "id": display_id,
-                "name": "Main",
-                "width": 1920,
-                "height": 1080,
-                "pixelWidth": 1920,
-                "pixelHeight": 1080,
-                "isMain": True,
-                "isVirtual": False,
-                "canRestore": False,
-            }
-        ],
-        "language": "en",
-        "update": None,
+        "name": "smoke-host", "platform": "macos", "codecs": ["H264"],
+        "screenRecording": True, "accessibility": True, "virtualDisplays": True, "sameDevice": False,
+        "displays": [{
+            "id": display_id, "name": "Main", "width": 1920, "height": 1080,
+            "pixelWidth": 1920, "pixelHeight": 1080, "isMain": True, "isVirtual": False, "canRestore": False,
+        }],
+        "language": "en", "update": None,
     }
 
 

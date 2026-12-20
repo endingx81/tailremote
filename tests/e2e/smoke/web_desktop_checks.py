@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 
@@ -281,6 +282,154 @@ def run_desktop_actual_scaling_check(
         status_state.clear()
         status_state.update(prev_status)
         _close_target(cdp, target_id, sid)
+
+
+def run_direct_touch_thumb_zoom_and_bounce_check(
+    cdp: Any,
+    sid: str,
+    video_rect: Any,
+    wait_until: Any,
+) -> None:
+    """Verify one-handed tap+drag zoom and rubber-band overscroll spring-back in Direct touch mode."""
+    def touch(kind: str, pts: list[dict[str, int]]) -> None:
+        cdp.call("Input.dispatchTouchEvent", {"type": kind, "touchPoints": pts}, session_id=sid)
+
+    # 1) Rubber-band pull past left edge stretches beyond bound and springs back after touchEnd
+    for _ in range(3):
+        touch("touchStart", [{"x": 40, "y": 400, "id": 1}])
+        for step in range(1, 7):
+            touch("touchMove", [{"x": 40 + step * 55, "y": 400, "id": 1}])
+            time.sleep(0.01)
+        if _ < 2:
+            touch("touchEnd", [])
+    pulled = video_rect()
+    touch("touchEnd", [])
+    wait_until(
+        lambda: video_rect()["left"] < pulled["left"] - 8,
+        lambda: f"Rubber-band left pull did not spring back: pulled={pulled!r} now={video_rect()!r}",
+        timeout=1.2,
+    )
+    time.sleep(0.35)
+
+    # 2) One-handed thumb zoom: quick tap + immediate vertical drag down zooms in without a 2nd click
+    before_zoom = video_rect()
+    cdp.evaluate("window.__directInputEvents = []", sid)
+    touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
+    time.sleep(0.02)
+    touch("touchEnd", [])
+    time.sleep(0.05)
+    cdp.evaluate("window.__directInputEvents = []", sid)
+    touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
+    for step in range(1, 8):
+        touch("touchMove", [{"x": 200, "y": 320 + step * 16, "id": 1}])
+        time.sleep(0.01)
+    touch("touchEnd", [])
+    after_zoom = video_rect()
+    if after_zoom["width"] <= before_zoom["width"] * 1.25:
+        raise RuntimeError(f"One-handed thumb zoom did not zoom in: before={before_zoom!r} after={after_zoom!r}")
+    if cdp.evaluate("window.__directInputEvents", sid):
+        raise RuntimeError(f"One-handed thumb zoom emitted mouse frames on 2nd touch: {cdp.evaluate('window.__directInputEvents', sid)!r}")
+    time.sleep(0.35)
+
+    # 3) Tap + 2nd touch long-press (>380ms) + vertical move stays a drag (does not enter thumb zoom)
+    drag_before = video_rect()
+    touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
+    time.sleep(0.02)
+    touch("touchEnd", [])
+    time.sleep(0.05)
+    cdp.evaluate("window.__directInputEvents = []", sid)
+    touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
+    wait_until(
+        lambda: any(e["op"] == 2 for e in cdp.evaluate("window.__directInputEvents", sid)),
+        "Timed out waiting for op=2 on 2nd-touch long press",
+        timeout=1.2,
+    )
+    for step in range(1, 5):
+        touch("touchMove", [{"x": 200, "y": 320 + step * 16, "id": 1}])
+        time.sleep(0.015)
+    touch("touchEnd", [])
+    wait_until(
+        lambda: any(e["op"] == 3 for e in cdp.evaluate("window.__directInputEvents", sid)),
+        "Timed out waiting for op=3 on 2nd-touch long press release",
+        timeout=1.0,
+    )
+    drag_ops = [e["op"] for e in cdp.evaluate("window.__directInputEvents", sid)]
+    drag_after = video_rect()
+    if abs(drag_after["width"] - drag_before["width"]) >= 1.5 or 1 not in drag_ops:
+        raise RuntimeError(f"2nd-touch long-press entered thumb zoom instead of drag: before={drag_before!r} after={drag_after!r} ops={drag_ops!r}")
+
+    # 4) 2-finger scroll flick emits decaying op=4 wheel frames after touchEnd, and catch-tap brakes it
+    cdp.evaluate("window.__directInputEvents = []", sid)
+    touch("touchStart", [{"x": 180, "y": 500, "id": 1}, {"x": 230, "y": 500, "id": 2}])
+    for step in range(1, 6):
+        y = 500 - step * 28
+        touch("touchMove", [{"x": 180, "y": y, "id": 1}, {"x": 230, "y": y, "id": 2}])
+        time.sleep(0.01)
+    touch("touchEnd", [])
+    cdp.evaluate("window.__directInputEvents = []", sid)
+    wait_until(
+        lambda: sum(1 for e in cdp.evaluate("window.__directInputEvents", sid) if e["op"] == 4) >= 3,
+        "2-finger scroll flick did not emit post-release inertia wheel frames",
+        timeout=0.6,
+    )
+    touch("touchStart", [{"x": 200, "y": 400, "id": 1}])
+    time.sleep(0.02)
+    touch("touchEnd", [])
+    cdp.evaluate("window.__directInputEvents = []", sid)
+    time.sleep(0.08)
+    after_brake = cdp.evaluate("window.__directInputEvents", sid)
+    if after_brake:
+        raise RuntimeError(f"Catch-tap did not brake 2-finger scroll inertia cleanly: {after_brake!r}")
+
+    # 5) Backpressured scroll inertia clears pendingWheel on catch-tap before channel drains
+    touch("touchStart", [{"x": 180, "y": 500, "id": 1}, {"x": 230, "y": 500, "id": 2}])
+    for step in range(1, 6):
+        y = 500 - step * 28
+        touch("touchMove", [{"x": 180, "y": y, "id": 1}, {"x": 230, "y": y, "id": 2}])
+        time.sleep(0.01)
+    cdp.evaluate("window.__directInputCh.bufferedAmount = 4096", sid)
+    touch("touchEnd", [])
+    time.sleep(0.06)
+    cdp.evaluate("window.__directInputEvents = []", sid)
+    touch("touchStart", [{"x": 200, "y": 400, "id": 1}])
+    time.sleep(0.02)
+    touch("touchEnd", [])
+    cdp.evaluate("window.__directInputCh.bufferedAmount = 0; window.__directInputCh.onbufferedamountlow?.()", sid)
+    time.sleep(0.08)
+    drained = cdp.evaluate("window.__directInputEvents", sid)
+    if drained:
+        raise RuntimeError(f"Queued scroll inertia wheel flushed after catch-tap brake: {drained!r}")
+
+    # 6) Zoom back to 1x via thumb zoom up, then thumb-zoom from empty bottom letterbox with 0 clicks
+    touch("touchStart", [{"x": 200, "y": 560, "id": 1}])
+    time.sleep(0.02)
+    touch("touchEnd", [])
+    time.sleep(0.05)
+    touch("touchStart", [{"x": 200, "y": 560, "id": 1}])
+    for step in range(1, 12):
+        touch("touchMove", [{"x": 200, "y": 560 - step * 35, "id": 1}])
+        time.sleep(0.01)
+    touch("touchEnd", [])
+    wait_until(lambda: video_rect()["width"] <= 405, "Failed to zoom back to 1x", timeout=1.2)
+    base_1x = video_rect()
+    letterbox_y = int(base_1x["top"] + base_1x["height"] + 80)
+    cdp.evaluate("window.__directInputEvents = []", sid)
+    touch("touchStart", [{"x": 320, "y": letterbox_y, "id": 1}])
+    time.sleep(0.02)
+    touch("touchEnd", [])
+    time.sleep(0.05)
+    touch("touchStart", [{"x": 320, "y": letterbox_y, "id": 1}])
+    for step in range(1, 8):
+        touch("touchMove", [{"x": 320, "y": letterbox_y + step * 16, "id": 1}])
+        time.sleep(0.01)
+    touch("touchEnd", [])
+    zoomed_from_bar = video_rect()
+    center_before = base_1x["left"] + base_1x["width"] / 2
+    center_after = zoomed_from_bar["left"] + zoomed_from_bar["width"] / 2
+    if zoomed_from_bar["width"] <= base_1x["width"] * 1.4 or abs(center_after - center_before) > 3.0:
+        raise RuntimeError(f"Thumb zoom from bottom letterbox did not zoom around center: base={base_1x!r} after={zoomed_from_bar!r}")
+    if cdp.evaluate("window.__directInputEvents", sid):
+        raise RuntimeError(f"Letterbox thumb zoom emitted remote clicks: {cdp.evaluate('window.__directInputEvents', sid)!r}")
 
 
 def run_desktop_and_orientation_checks(

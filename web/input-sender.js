@@ -14,6 +14,10 @@ export function setReliableChannelCloseHandler(handler) {
   onReliableChannelClose = handler;
 }
 
+export function clearPendingWheel() {
+  activeSender?.clearPendingWheel?.();
+}
+
 export function inputSender(channel, mouseChannel) {
   let pendingMove = null;
   let pendingWheel = null;
@@ -440,6 +444,13 @@ export function inputSender(channel, mouseChannel) {
     return true;
   };
   sender.cancelPending = cancelPending;
+  sender.clearPendingWheel = () => {
+    pendingWheel = null;
+    if (wheelPaceTimer) {
+      clearTimeout(wheelPaceTimer);
+      wheelPaceTimer = 0;
+    }
+  };
   activeSender = sender;
   return sender;
 }
