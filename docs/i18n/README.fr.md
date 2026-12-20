@@ -79,7 +79,7 @@ Ou, si vous préférez la méthode traditionnelle :
 | **CLI pour agents IA + `SKILL.md`** | **Oui** | Non | Non | Non | Non |
 | **Assistance ponctuelle grand public** | Non (Tailscale ou LAN/VPN requis) | **Oui** | **Oui** | Compte requis | Non (LAN / VPN) |
 | **Hôte Linux** | **Oui** (Wayland · [matrice](../../linux/README.md)) | **Oui** | **Oui** | Client uniquement | **Oui** |
-| **HDR / 4:4:4 / manettes de jeu** | Non (bureau SDR 4:2:0) | Non | Non | **Oui** (4:4:4 payant) | **Oui** |
+| **HDR / 4:4:4 / manettes de jeu** | **HDR10** (Windows) · Pas de 4:4:4 / manette | Non | Non | **Oui** (4:4:4 payant) | **Oui** |
 
 <br />
 

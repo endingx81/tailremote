@@ -79,7 +79,7 @@ Ou, se preferir o modo tradicional:
 | **CLI para agentes + `SKILL.md`** | **Sim** | Não | Não | Não | Não |
 | **Suporte ad-hoc para usuários leigos** | Não (requer Tailscale ou LAN/VPN) | **Sim** | **Sim** | Requer conta | Não (LAN / VPN) |
 | **Host Linux** | **Sim** (Wayland · [matriz](../../linux/README.md)) | **Sim** | **Sim** | Apenas cliente | **Sim** |
-| **HDR / 4:4:4 / controle de jogos** | Não (foco desktop 4:2:0 SDR) | Não | Não | **Sim** (4:4:4 pago) | **Sim** |
+| **HDR / 4:4:4 / controle de jogos** | **HDR10** (Windows) · Sem 4:4:4 / controle | Não | Não | **Sim** (4:4:4 pago) | **Sim** |
 
 <br />
 

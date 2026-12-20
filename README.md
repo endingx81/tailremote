@@ -93,7 +93,7 @@ Or, if you prefer the traditional way:
 | **Agent-ready CLI + `SKILL.md`** | **Yes** | No | No | No | No |
 | **Ad-hoc support for non-tech users** | No (needs Tailscale or LAN/VPN) | **Yes** | **Yes** | Account | No (LAN / VPN) |
 | **Linux host** | **Yes** (Wayland · [matrix](linux/README.md)) | **Yes** | **Yes** | Client only | **Yes** |
-| **HDR / 4:4:4 / Gamepad streaming** | No (4:2:0 SDR desktop focus) | No | No | **Yes** (4:4:4 paid) | **Yes** |
+| **HDR / 4:4:4 / Gamepad streaming** | **HDR10** (Windows) · No 4:4:4 / Gamepad | No | No | **Yes** (4:4:4 paid) | **Yes** |
 
 <br />
 

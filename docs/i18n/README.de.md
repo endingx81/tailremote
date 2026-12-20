@@ -79,7 +79,7 @@ Oder auf dem traditionellen Weg:
 | **Agent-taugliche CLI + `SKILL.md`** | **Ja** | Nein | Nein | Nein | Nein |
 | **Ad-hoc-Support für Laien** | Nein (Tailscale oder LAN/VPN nötig) | **Ja** | **Ja** | Konto nötig | Nein (LAN / VPN) |
 | **Linux-Host** | **Ja** (Wayland · [Matrix](../../linux/README.md)) | **Ja** | **Ja** | Nur Client | **Ja** |
-| **HDR / 4:4:4 / Gamepad-Streaming** | Nein (4:2:0-SDR-Desktop-Fokus) | Nein | Nein | **Ja** (4:4:4 kostenpflichtig) | **Ja** |
+| **HDR / 4:4:4 / Gamepad-Streaming** | **HDR10** (Windows) · Kein 4:4:4 / Gamepad | Nein | Nein | **Ja** (4:4:4 kostenpflichtig) | **Ja** |
 
 <br />
 
