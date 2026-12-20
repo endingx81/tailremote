@@ -139,11 +139,6 @@ export function resolveHostCaptureCause(status) {
 }
 
 let activeTouchCursorShape = 'default';
-let activeOverlay = null;
-
-export function getOverlay() {
-  return activeOverlay;
-}
 
 export function setTouchCursorShape(shape) {
   const touchCursor = $('touchCursor');
@@ -687,7 +682,7 @@ export function initOverlay({
     if (getPrefs?.()) refreshHud();
   });
 
-  activeOverlay = {
+  return {
     get hostUpdating() {
       return hostUpdating;
     },
@@ -705,5 +700,4 @@ export function initOverlay({
     subscribeRtcStats,
     getLatestRtcStats,
   };
-  return activeOverlay;
 }

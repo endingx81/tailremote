@@ -6,7 +6,6 @@ import { t } from './i18n.js';
 import { inputSender } from './input.js';
 import {
   $,
-  getOverlay,
   resetRemoteCursor,
   resolveSlowConnectActions,
   setTouchCursorShape,
@@ -74,32 +73,10 @@ export function summarizeRtcStats(stats) {
   ].join(', ');
 }
 
-export function recordRtcStats(stats, pc = current?.pc) {
-  const summary = summarizeRtcStats(stats);
-  if (summary && (!current || current.pc === pc)) lastRtcStats = summary;
-  return summary;
-}
-
-export async function snapshotRtcStats(pc = current?.pc, timeoutMs = 250) {
-  if (!pc || pc.connectionState === 'closed') return lastRtcStats;
-  let timer;
-  try {
-    const stats = await Promise.race([
-      pc.getStats(),
-      new Promise((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); }),
-    ]);
-    return (stats ? recordRtcStats(stats, pc) : null) || lastRtcStats;
-  } catch {
-    return lastRtcStats;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-export async function readInboundVideoDiag(pc) {
+export async function readInboundVideoDiag(pc, onStats) {
   try {
     const stats = await pc.getStats();
-    recordRtcStats(stats, pc);
+    onStats?.(stats, pc);
     for (const report of stats.values()) {
       if (report.type === 'inbound-rtp' && (report.kind === 'video' || report.mediaType === 'video')) {
         const codec = report.codecId ? stats.get?.(report.codecId)?.mimeType || '' : '';
@@ -116,13 +93,6 @@ export async function readInboundVideoDiag(pc) {
   return null;
 }
 
-export let current;
-export let stopSession;
-export let connect;
-let lastIceState = 'none';
-let lastConnState = 'none';
-let lastRtcStats = null;
-
 export function initSession({
   touchViewer,
   getHost,
@@ -134,12 +104,17 @@ export function initSession({
   onDisplayChange,
   getInput,
   getTransfer,
+  getOverlay,
   overlay,
 }) {
-  const ov = () => overlay || getOverlay();
+  const ov = () => overlay || getOverlay?.();
   const video = $('screen');
   const stage = $('stage');
   const panel = $('panel');
+  let current = null;
+  let lastIceState = 'none';
+  let lastConnState = 'none';
+  let lastRtcStats = null;
   let version = 0;
   let connectOverlayTimer;
   let autoReconnectTimer = null;
@@ -154,6 +129,30 @@ export function initSession({
   let foregroundWatchdog = null;
   let pauseResumeTimer = null;
   let pauseResumeAttempts = 0;
+
+  const recordRtcStats = (stats, pc = current?.pc) => {
+    const summary = summarizeRtcStats(stats);
+    if (summary && (!current || current.pc === pc)) lastRtcStats = summary;
+    return summary;
+  };
+
+  const snapshotRtcStats = async (pc = current?.pc, timeoutMs = 250) => {
+    if (!pc || pc.connectionState === 'closed') return lastRtcStats;
+    let timer;
+    try {
+      const stats = await Promise.race([
+        pc.getStats(),
+        new Promise((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); }),
+      ]);
+      return (stats ? recordRtcStats(stats, pc) : null) || lastRtcStats;
+    } catch {
+      return lastRtcStats;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const readSessionVideoDiag = (pc) => readInboundVideoDiag(pc, recordRtcStats);
 
   const clearConnectOverlay = () => clearTimeout(connectOverlayTimer);
   const setSuppressAutoReconnect = (value) => { suppressAutoReconnect = value; };
@@ -222,7 +221,7 @@ export function initSession({
     }
   }
 
-  function retire(session, pageExit = false) {
+  function retire(session, { pageExit = false, deleteRemote = true } = {}) {
     if (!session) return;
     session.stopJb?.();
     session.stopPresentationWatchdog?.();
@@ -230,33 +229,39 @@ export function initSession({
     session.sendInput?.cancelPending?.();
     if (session === current) {
       clearTimeout(pauseResumeTimer);
+      pauseResumeTimer = null;
       pauseResumeAttempts = 0;
       getInput().releaseAll();
       getTransfer?.()?.resetSession?.();
     }
     session.pc.close();
-    if (session.id) {
+    if (deleteRemote && session.id) {
       const path = '/api/sessions/' + encodeURIComponent(session.id);
       fetch(path, { method: 'DELETE', keepalive: pageExit }).catch(() => {});
     }
   }
 
-  stopSession = () => {
+  function stopSession({ deleteRemote = true } = {}) {
     ov()?.clearSlowConnect();
     clearAutoReconnect(true);
     clearFirstFrameWatchdog(current, true);
+    clearTimeout(foregroundWatchdog);
+    foregroundWatchdog = null;
+    clearTimeout(pauseResumeTimer);
+    pauseResumeTimer = null;
+    pauseResumeAttempts = 0;
     ++version;
     clearTimeout(connectOverlayTimer);
-    retire(current);
+    retire(current, { deleteRemote });
     current = null;
     resetRemoteCursor();
     video.srcObject = null;
     $('sound').disabled = true;
-  };
+  }
 
   const retireOnPageHide = () => {
     ++version;
-    retire(current, true);
+    retire(current, { pageExit: true });
     current = null;
     resetRemoteCursor();
   };
@@ -270,18 +275,12 @@ export function initSession({
       const display = getDisplay();
       if (!display || data.displayId !== display.id || !current) return;
       suppressAutoReconnect = true;
-      clearAutoReconnect(true);
-      ++version;
-      retire(current);
-      current = null;
-      resetRemoteCursor();
-      video.srcObject = null;
-      $('sound').disabled = true;
+      stopSession();
       ov()?.showConnection(t('conn.activeOtherTab'), true);
     };
   }
 
-  connect = async (switchDirection = false) => {
+  async function connect(switchDirection = false) {
     suppressAutoReconnect = false;
     clearAutoReconnect(false);
     const generation = ++version;
@@ -331,18 +330,7 @@ export function initSession({
       const directionSwitched = (reason = t('conn.directionSwitched')) => {
         if (current !== session) return;
         suppressAutoReconnect = true;
-        clearAutoReconnect(true);
-        clearFirstFrameWatchdog(session, true);
-        ++version;
-        current = null;
-        session.stopJb?.();
-        session.stopPresentationWatchdog?.();
-        session.sendInput?.cancelPending?.();
-        getInput().releaseAll();
-        getTransfer?.()?.resetSession?.();
-        session.pc.close();
-        video.srcObject = null;
-        resetRemoteCursor();
+        stopSession({ deleteRemote: false });
         ov()?.showConnection(reason, true);
       };
       channel.onmessage = async ({ data }) => {
@@ -410,7 +398,7 @@ export function initSession({
             ensureVideoPlaying();
             return;
           }
-          const diagBefore = await readInboundVideoDiag(pc);
+          const diagBefore = await readSessionVideoDiag(pc);
           if (current !== session || firstFrameReady || document.visibilityState !== 'visible' || ov()?.hostUpdating || suppressAutoReconnect) return;
           const keyframeRequested = (!diagBefore || !diagBefore.framesDecoded) &&
             Boolean(session.sendRaw('request-keyframe'));
@@ -429,7 +417,7 @@ export function initSession({
               ensureVideoPlaying();
               return;
             }
-            const diagAfter = await readInboundVideoDiag(pc);
+            const diagAfter = await readSessionVideoDiag(pc);
             if (current !== session || firstFrameReady || document.visibilityState !== 'visible' || ov()?.hostUpdating || suppressAutoReconnect) return;
             const hostCodecs = Array.isArray(getHost()?.codecs) ? getHost().codecs : [];
             const hostSupportsH264 = hostCodecs.length === 0 || hostCodecs.includes('H264');
@@ -531,7 +519,7 @@ export function initSession({
         video,
         isSessionActive: () => current === session && session.pc?.connectionState === 'connected',
         isSuppressed: () => Boolean(ov()?.hostUpdating || suppressAutoReconnect),
-        readDiag: () => readInboundVideoDiag(pc),
+        readDiag: () => readSessionVideoDiag(pc),
         onResumeVideo: () => session.resumeVideo?.(),
         onRequestKeyframe: () => session.sendRaw('request-keyframe'),
         onReconnect: () => {
@@ -668,16 +656,16 @@ export function initSession({
         clearAutoReconnect(true);
         ov()?.showConnection(t('conn.failed'), true, {
           context: 'WebRTC signaling',
-          error: error.message || `HTTP ${error.status}`,
+          error: error.detail || error.message || `HTTP ${error.status}`,
         });
-      } else if (!scheduleAutoReconnect(error.message)) {
+      } else if (!scheduleAutoReconnect(error.detail || error.message)) {
         ov()?.showConnection(t('conn.failed'), true, {
           context: 'WebRTC signaling',
-          error: error.message || String(error),
+          error: error.detail || error.message || String(error),
         });
       }
     }
-  };
+  }
 
   const unlockAutoplayAudio = () => {
     current?.tryAutoUnmute?.();
@@ -756,11 +744,11 @@ export function initSession({
           playVideo();
         }
         clearTimeout(foregroundWatchdog);
-        readInboundVideoDiag(session.pc).then((before) => {
+        readSessionVideoDiag(session.pc).then((before) => {
           if (before?.framesDecoded == null || current !== session) return;
           foregroundWatchdog = setTimeout(async () => {
             if (current !== session || document.visibilityState !== 'visible' || ov()?.hostUpdating || suppressAutoReconnect) return;
-            const after = await readInboundVideoDiag(session.pc);
+            const after = await readSessionVideoDiag(session.pc);
             if (current !== session || document.visibilityState !== 'visible') return;
             if (after?.framesDecoded != null && after.framesDecoded <= before.framesDecoded) {
               clearAutoReconnect(true);
@@ -782,7 +770,7 @@ export function initSession({
     getRtcStats: () => lastRtcStats,
     snapshotRtcStats,
     recordRtcStats,
-    readInboundVideoDiag,
+    readInboundVideoDiag: readSessionVideoDiag,
     clearConnectOverlay,
     setSuppressAutoReconnect,
     resetStartupRecovery,

@@ -1,3 +1,15 @@
+function watchDensity(getDpr, onChange) {
+  const query = matchMedia('(resolution: ' + getDpr() + 'dppx)');
+  query.addEventListener(
+    'change',
+    () => {
+      onChange();
+      watchDensity(getDpr, onChange);
+    },
+    { once: true },
+  );
+}
+
 // Only the video moves. The same cached rectangle maps local input to the remote desktop.
 export function createZoom(stage, video) {
   let viewport, frame, baseWidth, baseHeight, savedZoom = null;
@@ -98,19 +110,30 @@ export function createZoom(stage, video) {
     return Math.min(36, viewport.width * 0.12);
   }
 
-  function offsetX(start, viewLength, imageLength, s) {
+  function boundsX(viewLength, imageLength, s) {
     const slack = getSideSlack() * overscrollFactor(s);
     const centered = (viewLength - imageLength) / 2;
-    const minX = Math.min(centered, viewLength - imageLength - slack);
-    const maxX = Math.max(centered, slack);
-    return Math.max(minX, Math.min(maxX, start));
+    return [Math.min(centered, viewLength - imageLength - slack), Math.max(centered, slack)];
+  }
+
+  function boundsY(viewLength, imageLength, s) {
+    const centered = (viewLength - imageLength) / 2;
+    return [
+      Math.min(centered, viewLength - imageLength - effectiveBottomSlack(s)),
+      Math.max(centered, getTopSlack() * overscrollFactor(s)),
+    ];
+  }
+
+  function clampAxis(start, [min, max]) {
+    return Math.max(min, Math.min(max, start));
+  }
+
+  function offsetX(start, viewLength, imageLength, s) {
+    return clampAxis(start, boundsX(viewLength, imageLength, s));
   }
 
   function offsetY(start, viewLength, imageLength, s) {
-    const centered = (viewLength - imageLength) / 2;
-    const minY = Math.min(centered, viewLength - imageLength - effectiveBottomSlack(s));
-    const maxY = Math.max(centered, getTopSlack() * overscrollFactor(s));
-    return Math.max(minY, Math.min(maxY, start));
+    return clampAxis(start, boundsY(viewLength, imageLength, s));
   }
 
   let onChange = null;
@@ -133,28 +156,6 @@ export function createZoom(stage, video) {
       settleRaf = 0;
     }
     settleLastTs = 0;
-  }
-
-  function minXOf(imageLength, s) {
-    const slack = getSideSlack() * overscrollFactor(s);
-    const centered = (viewport.width - imageLength) / 2;
-    return Math.min(centered, viewport.width - imageLength - slack);
-  }
-
-  function maxXOf(imageLength, s) {
-    const slack = getSideSlack() * overscrollFactor(s);
-    const centered = (viewport.width - imageLength) / 2;
-    return Math.max(centered, slack);
-  }
-
-  function minYOf(imageLength, s) {
-    const centered = (viewport.height - imageLength) / 2;
-    return Math.min(centered, viewport.height - imageLength - effectiveBottomSlack(s));
-  }
-
-  function maxYOf(imageLength, s) {
-    const centered = (viewport.height - imageLength) / 2;
-    return Math.max(centered, getTopSlack() * overscrollFactor(s));
   }
 
   function elasticScale(requested) {
@@ -223,8 +224,10 @@ export function createZoom(stage, video) {
     let x, y;
     if (elastic) {
       const clampedS = Math.max(1, Math.min(maxScale, nextScale));
-      x = elasticClamp(rawX, minXOf(width, clampedS), maxXOf(width, clampedS));
-      y = elasticClamp(rawY, minYOf(height, clampedS), maxYOf(height, clampedS));
+      const [minX, maxX] = boundsX(viewport.width, width, clampedS);
+      const [minY, maxY] = boundsY(viewport.height, height, clampedS);
+      x = elasticClamp(rawX, minX, maxX);
+      y = elasticClamp(rawY, minY, maxY);
     } else {
       x = offsetX(rawX, viewport.width, width, nextScale);
       y = offsetY(rawY, viewport.height, height, nextScale);
@@ -237,12 +240,9 @@ export function createZoom(stage, video) {
     if (scale < 1 - 0.001 || scale > maxScale + 0.001) return true;
     const x = frame.left - viewport.left;
     const y = frame.top - viewport.top;
-    return (
-      x < minXOf(frame.width, scale) - 0.5 ||
-      x > maxXOf(frame.width, scale) + 0.5 ||
-      y < minYOf(frame.height, scale) - 0.5 ||
-      y > maxYOf(frame.height, scale) + 0.5
-    );
+    const [minX, maxX] = boundsX(viewport.width, frame.width, scale);
+    const [minY, maxY] = boundsY(viewport.height, frame.height, scale);
+    return x < minX - 0.5 || x > maxX + 0.5 || y < minY - 0.5 || y > maxY + 0.5;
   }
 
   function stepSettle(ts) {
@@ -365,7 +365,6 @@ export function createZoom(stage, video) {
     sourceWidth = video.videoWidth;
     sourceHeight = video.videoHeight;
     const fit = Math.min(next.width / sourceWidth, next.height / sourceHeight);
-    // Allow generous pinch zoom on phones even in landscape or 1x streams.
     maxScale = Math.max(5, 2 / (fit * dpr));
     baseWidth = sourceWidth * fit;
     baseHeight = sourceHeight * fit;
@@ -493,10 +492,8 @@ export function createZoom(stage, video) {
           place(scale, 0, 0, frame.left + dx, frame.top + dy);
           return;
         }
-        const minX = minXOf(frame.width, scale);
-        const maxX = maxXOf(frame.width, scale);
-        const minY = minYOf(frame.height, scale);
-        const maxY = maxYOf(frame.height, scale);
+        const [minX, maxX] = boundsX(viewport.width, frame.width, scale);
+        const [minY, maxY] = boundsY(viewport.height, frame.height, scale);
         const curX = frame.left - viewport.left;
         const curY = frame.top - viewport.top;
         let rx = dx;
@@ -545,18 +542,7 @@ export function createZoom(stage, video) {
   toolbarEl?.addEventListener('transitionend', invalidateSlacks, { passive: true });
   mouseDockEl?.addEventListener('transitionend', invalidateSlacks, { passive: true });
   dockKeyboardEl?.addEventListener('transitionend', invalidateSlacks, { passive: true });
-  function watchDensity() {
-    const query = matchMedia('(resolution: ' + window.devicePixelRatio + 'dppx)');
-    query.addEventListener(
-      'change',
-      () => {
-        measure();
-        watchDensity();
-      },
-      { once: true },
-    );
-  }
-  watchDensity();
+  watchDensity(() => window.devicePixelRatio, measure);
   measure();
   return view;
 }
@@ -653,15 +639,7 @@ export function createDesktopView(stage, video, extent, getHostScale) {
   video.addEventListener('resize', measure);
   video.addEventListener('emptied', measure);
   window.addEventListener('resize', measure);
-  let densityQuery = null;
-  function watchDensity() {
-    densityQuery = matchMedia('(resolution: ' + currentDpr() + 'dppx)');
-    densityQuery.addEventListener('change', () => {
-      measure();
-      watchDensity();
-    }, { once: true });
-  }
-  watchDensity();
+  watchDensity(currentDpr, measure);
   measure();
   return {
     get viewport() { return viewport; },

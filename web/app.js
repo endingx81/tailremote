@@ -216,7 +216,7 @@ function startViewer() {
       prefs.audio = false;
       save();
       refreshSound();
-      sound.title = error.message;
+      sound.title = t('toolbar.unmute');
     } finally {
       if (getCurrent() === activeSession) sound.disabled = false;
       restoreStageFocus(sound);
@@ -358,7 +358,7 @@ function startViewer() {
       }
       const isPrereq = error.message === t('conn.needScreenPerm') || error.message === t('conn.displayGone');
       if (isPrereq) overlay.showConnection(error.message, true);
-      else overlay.showConnection(t('conn.failed'), true, { context: 'Web Viewer status', error: error.message || String(error) });
+      else overlay.showConnection(t('conn.failed'), true, { context: 'Web Viewer status', error: error.detail || error.message || String(error) });
     }
   }
 
@@ -490,7 +490,7 @@ function startViewer() {
         }
       } catch (err) {
         if (getCurrent() === activeSession && isSelectionCurrent(gen)) {
-          overlay.showConnection(t('conn.failed'), true, { context: 'Display refresh', error: err.message || String(err) });
+          overlay.showConnection(t('conn.failed'), true, { context: 'Display refresh', error: err.detail || err.message || String(err) });
         }
       }
     };
@@ -515,6 +515,7 @@ function startViewer() {
     onDisplayChange: createDisplayConfigHandler,
     getInput: () => input,
     getTransfer: () => transfer,
+    getOverlay: () => overlay,
   });
   overlay = initOverlay({
     getHost,
@@ -561,7 +562,7 @@ function startViewer() {
     } catch (error) {
       if (!isSelectionCurrent(generation)) return;
       if (error.code === 'vdd-not-installed') overlay.showConnection(error.message, true);
-      else overlay.showConnection(t('conn.failed'), true, { context: 'Add virtual display', error: error.message || String(error) });
+      else overlay.showConnection(t('conn.failed'), true, { context: 'Add virtual display', error: error.detail || error.message || String(error) });
       button.hidden = false;
     } finally {
       button.disabled = false;

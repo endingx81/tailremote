@@ -1,4 +1,4 @@
-import { localizeError, localizeUnexpectedResponse } from './i18n.js';
+import { localizeError, localizeUnexpectedResponse, t } from './i18n.js';
 
 const CLIENT_ID_KEY = 'tailremote.clientId';
 const CLIENT_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
@@ -47,20 +47,31 @@ export async function api(path, method = 'GET', body, { signal } = {}) {
     return initial;
   }
   let response;
-  if (method === 'GET' && path === '/api/status' && body === undefined && window.__trStatusFetch) {
-    const prefetched = window.__trStatusFetch;
-    window.__trStatusFetch = null;
-    response = await prefetched;
-  } else {
-    response = await fetch(path, {
-      method,
-      cache: 'no-store',
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal,
-    });
+  let text;
+  try {
+    if (method === 'GET' && path === '/api/status' && body === undefined && window.__trStatusFetch) {
+      const prefetched = window.__trStatusFetch;
+      window.__trStatusFetch = null;
+      response = await prefetched;
+    } else {
+      response = await fetch(path, {
+        method,
+        cache: 'no-store',
+        headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal,
+      });
+    }
+    text = await response.text();
+  } catch (err) {
+    if (err instanceof TypeError) {
+      const error = new Error(t('conn.lost'));
+      error.detail = err.message || String(err);
+      error.cause = err;
+      throw error;
+    }
+    throw err;
   }
-  const text = await response.text();
   let data;
   try {
     data = text ? JSON.parse(text) : {};

@@ -264,16 +264,20 @@ export function installMobileUI({
     return { currentWidth, currentHeight, kbOffset };
   }
 
-  function dismissStaleSoftKeyboard() {
+  function resetKeyboardUi({ closeInput = false, force = true } = {}) {
     cancelKbDismissTimer();
     hadVisibleKeyboard = false;
     kbClosedAt = performance.now();
-    input.closeSoftKeyboard();
-    if (!keyBar.hidden) {
+    if (closeInput) input.closeSoftKeyboard();
+    if (force || !keyBar.hidden) {
       keyBar.hidden = true;
       zoom?.setKeyboardInset?.(0);
       refreshTouchMode();
     }
+  }
+
+  function dismissStaleSoftKeyboard() {
+    resetKeyboardUi({ closeInput: true, force: false });
   }
 
   function syncKeyBarPosition() {
@@ -421,7 +425,6 @@ export function installMobileUI({
       row.append(b);
     };
 
-    /* Row 1: Single-tap controls & grouped solid-triangle arrow cluster (zero horizontal scrolling) */
     const topRow = el('div', null, 'keyBarRow');
     addTap(topRow, 'Escape', 'Esc');
     addTap(topRow, 'Tab', 'Tab');
@@ -437,7 +440,6 @@ export function installMobileUI({
     topRow.append(arrowGroup);
     addTap(topRow, 'Delete', 'Del');
 
-    /* Row 2: One-shot sticky modifiers (physical keyboard order) + Copy/Paste + pinned Dismiss */
     const botRow = el('div', null, 'keyBarRow');
     for (const [code, label] of mods) addMod(botRow, code, label);
     for (const [modCode, keyCode, label] of quickCombos) {
@@ -453,13 +455,7 @@ export function installMobileUI({
     hideBtn.setAttribute('aria-label', t('keys.hide'));
     preventBlur(hideBtn);
     hideBtn.onclick = () => {
-      cancelKbDismissTimer();
-      hadVisibleKeyboard = false;
-      kbClosedAt = performance.now();
-      input.closeSoftKeyboard();
-      keyBar.hidden = true;
-      zoom?.setKeyboardInset?.(0);
-      refreshTouchMode();
+      resetKeyboardUi({ closeInput: true });
       restoreStageFocus?.(hideBtn);
     };
     botRow.append(hideBtn);
@@ -482,12 +478,7 @@ export function installMobileUI({
     setTimeout(syncKeyBarPosition, 120);
   });
   softKeyboard.addEventListener('blur', () => {
-    cancelKbDismissTimer();
-    hadVisibleKeyboard = false;
-    kbClosedAt = performance.now();
-    keyBar.hidden = true;
-    zoom?.setKeyboardInset?.(0);
-    refreshTouchMode();
+    resetKeyboardUi();
   });
 
   const toggleSoftKeyboard = () => {

@@ -1,4 +1,5 @@
 import { setReliableChannelCloseHandler } from './input-sender.js';
+import { isClipboardShortcut } from './input-soft-keyboard.js';
 import { installTouchInput } from './input-touch.js';
 import { extractClipboardData } from './transfer-clipboard.js';
 
@@ -245,24 +246,23 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     wireHeld.add(code);
     return true;
   }
-  function modifiers(event) {
-    let flags =
+  function rawEventModifiers(event) {
+    return (
       (event?.shiftKey ? 1 : 0) |
       (event?.ctrlKey ? 2 : 0) |
       (event?.altKey ? 4 : 0) |
       (event?.metaKey ? 8 : 0) |
-      (event?.getModifierState?.('CapsLock') ? 16 : 0);
+      (event?.getModifierState?.('CapsLock') ? 16 : 0)
+    );
+  }
+  function modifiers(event) {
+    let flags = rawEventModifiers(event);
     if (swapEnabled()) flags = swapModBits(flags);
     for (const code of latched) flags |= modifierBits[code];
     return flags;
   }
   function eventModifiers(event) {
-    const flags =
-      (event?.shiftKey ? 1 : 0) |
-      (event?.ctrlKey ? 2 : 0) |
-      (event?.altKey ? 4 : 0) |
-      (event?.metaKey ? 8 : 0) |
-      (event?.getModifierState?.('CapsLock') ? 16 : 0);
+    const flags = rawEventModifiers(event);
     return swapEnabled() ? swapModBits(flags) : flags;
   }
   function key(action, code, flags = 0, repeat = false) {
@@ -364,7 +364,6 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     }
   }
 
-  // Mouse events supply the OS multi-click count. Keep a drag active across the video edges.
   stage.addEventListener('mousedown', (event) => {
     reconcileButtons(event);
     if (event.button === 3 || event.button === 4) event.preventDefault();
@@ -524,7 +523,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       }
       if (!code) return;
     }
-    const mods = eventModifiers(event);
+    const rawMods = rawEventModifiers(event);
+    const mods = swapEnabled() ? swapModBits(rawMods) : rawMods;
     if (down && getHost?.()?.platform === 'windows' &&
         (mods & 2) && (mods & 4) && !(mods & 8) &&
         (code === 'End' || code === 'Delete')) {
@@ -539,8 +539,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
         metaChordKeys.add(code);
       }
     }
-    if (down && !event.repeat && onBeforePaste && code === 'KeyV' &&
-        ((event.metaKey && !event.shiftKey) || event.ctrlKey) && !event.altKey) {
+    const clipAction = down && !event.repeat ? isClipboardShortcut(code, rawMods) : null;
+    if (clipAction === 'paste' && onBeforePaste) {
       const isNativePaste = isMacClient
         ? (event.metaKey && !event.ctrlKey && !event.shiftKey)
         : (event.ctrlKey && !event.metaKey);
@@ -578,9 +578,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       );
       return;
     }
-    if (down && !event.repeat && onRemoteClipboardAction &&
-        (code === 'KeyC' || code === 'KeyX') &&
-        ((event.metaKey && !event.shiftKey) || event.ctrlKey) && !event.altKey) {
+    if (clipAction === 'copy' && onRemoteClipboardAction) {
       enqueue(() => onRemoteClipboardAction());
     }
     event.preventDefault();
@@ -604,16 +602,16 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     }
     key(down ? 'down' : 'up', wireCode, mods, event.repeat);
   }
+  const connectionEl = document.getElementById?.('connection') || null;
+  const panelEl = document.getElementById?.('panel') || null;
   const isUnclaimedFocus = (node) =>
     !node || node === window || node === document ||
     node === document.body || node === document.documentElement;
   function fallbackHardwareKey(event) {
     if (event.defaultPrevented || !hasResolvedKey(event)) return;
     if (!isUnclaimedFocus(document.activeElement) || !isUnclaimedFocus(event.target)) return;
-    const conn = document.getElementById?.('connection');
-    if (conn && !conn.hidden) return;
-    const panel = document.getElementById?.('panel');
-    if (panel?.open) return;
+    if (connectionEl && !connectionEl.hidden) return;
+    if (panelEl?.open) return;
     if (event.type === 'keydown') stage.focus?.({ preventScroll: true });
     hardwareKey(event);
   }

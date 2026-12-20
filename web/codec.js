@@ -159,7 +159,6 @@ export async function supportsEfficientHEVC(hostCodecs, receiverCodecs, display,
   if (!entry) return false;
   const [, frame, second] = entry;
   const [w, h] = fittedSize(display.pixelWidth, display.pixelHeight, fps, 1, frame, second, Math.sqrt(frame * 8));
-  // Avoid auto-selecting HEVC when the verified level would crush a >= 720p display below 720p.
   const minAcceptablePixels = Math.min(display.pixelWidth * display.pixelHeight, 1280 * 720);
   return w * h >= minAcceptablePixels;
 }
@@ -321,8 +320,6 @@ export async function setViewerOffer(pc, display, fps, codec, preferHdr = false)
     const maxIdx = targetIdx === -1 ? levels.length - 1 : targetIdx;
     const targetLevel = levels[maxIdx][0];
 
-    // Chrome's default H.264 offer advertises 720p30 even on 4K60 hardware.
-    // Check the actual decoder for each H.264 profile shared with VideoToolbox.
     const profileIDs = new Set([...offer.sdp.matchAll(/profile-level-id=((?:42e0|4d00|4d40|640c|6400)[0-9a-f]{2})\b/gi)]
       .map((m) => m[1]));
     h264Work = Promise.all([...profileIDs].map(async (id) => {

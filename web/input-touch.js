@@ -1,4 +1,5 @@
 import { clearPendingWheel } from './input-sender.js';
+import { installSoftKeyboard } from './input-soft-keyboard.js';
 
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
@@ -38,7 +39,7 @@ export function installTouchInput({
   let hudRect = null;
   const invalidateDockRect = () => { dockRect = null; };
   const invalidateHudRect = () => { hudRect = null; };
-  if (mouseDock) {
+  if (touchViewer && mouseDock) {
     window.addEventListener('resize', invalidateDockRect, { passive: true });
     window.visualViewport?.addEventListener('resize', invalidateDockRect, { passive: true });
     new MutationObserver(invalidateDockRect).observe(mouseDock, { attributes: true, attributeFilter: ['hidden', 'aria-hidden'] });
@@ -75,18 +76,19 @@ export function installTouchInput({
       renderCursor();
     }
   }
+  if (touchCursor && !touchViewer) touchCursor.hidden = true;
   if (touchViewer) {
     window.addEventListener('pointermove', onHardwarePointer, { passive: true });
     window.addEventListener('pointerdown', onHardwarePointer, { passive: true });
   }
   function renderCursor() {
-    if (!touchCursor) return;
+    if (!touchViewer || !touchCursor) return;
     const { frame, viewport } = zoom;
-    const visible = Boolean(touchViewer && !hardwarePointer && mode() !== 'direct' && frame && viewport);
+    const visible = Boolean(!hardwarePointer && mode() !== 'direct' && frame && viewport);
     touchCursor.hidden = !visible;
     if (!visible) {
       if (mouseDock?.classList.contains('cursor-under')) mouseDock.classList.remove('cursor-under');
-      if (touchViewer && statsHud?.classList.contains('cursor-near')) statsHud.classList.remove('cursor-near');
+      if (statsHud?.classList.contains('cursor-near')) statsHud.classList.remove('cursor-near');
       return;
     }
     const x = frame.left - viewport.left + state.pos.x * frame.width;
@@ -657,108 +659,23 @@ export function installTouchInput({
     gesture = null;
   });
 
-  // Zero-width space sentinel for soft-keyboard backspace detection.
-  const spacer = '\u200b';
-  let compositionTimer = 0;
-  let compositionCancelled = false;
-  function resetField() {
-    softKeyboard.value = spacer;
-    if (typeof softKeyboard.setSelectionRange === 'function') {
-      softKeyboard.setSelectionRange(1, 1);
-    }
-  }
-  function cancelSoftKeyboard() {
-    compositionCancelled = true;
-    if (compositionTimer) {
-      clearTimeout(compositionTimer);
-      compositionTimer = 0;
-    }
-    if (softKeyboard) resetField();
-  }
-  function flushText() {
-    const value = softKeyboard.value.replace(/^\u200b/, '');
-    if (value) {
-      if (latched.size && /^[a-z\d]$/i.test(value)) {
-        const code = /[a-z]/i.test(value) ? 'Key' + value.toUpperCase() : 'Digit' + value;
-        const mods = modifiers();
-        if (onBeforePaste && code === 'KeyV' && (((mods & 8) && !(mods & 1)) || (mods & 2)) && !(mods & 4)) {
-          const consumed = consumeLatched ? consumeLatched() : [];
-          const emit = emitKey || ((action, kcode, flags) => transmit({ type: 'key', action, code: kcode, modifiers: flags, repeat: false }));
-          paste(
-            () => {
-              emit('down', code, mods);
-              emit('up', code, mods);
-              if (consumed.length) releaseLatchedCodes?.(consumed, emit);
-            },
-            undefined,
-            () => {
-              if (consumed.length) releaseLatchedCodes?.(consumed, emit);
-            },
-          );
-        } else {
-          if (onRemoteClipboardAction && (code === 'KeyC' || code === 'KeyX') && (((mods & 8) && !(mods & 1)) || (mods & 2)) && !(mods & 4)) {
-            enqueue(() => onRemoteClipboardAction());
-          }
-          keyTap(code);
-        }
-      } else {
-        let chunk = '';
-        for (const character of value) {
-          if (chunk.length + character.length > 1024) {
-            send({ type: 'text', text: chunk });
-            chunk = '';
-          }
-          chunk += character;
-        }
-        if (chunk) send({ type: 'text', text: chunk });
-        if (latched.size) clearLatched?.();
-      }
-    }
-    resetField();
-  }
-  softKeyboard.addEventListener('beforeinput', (event) => {
-    if (event.isComposing) return;
-    const special = {
-      deleteContentBackward: 'Backspace',
-      deleteContentForward: 'Delete',
-      insertLineBreak: 'Enter',
-      insertParagraph: 'Enter',
-    }[event.inputType];
-    if (special && event.cancelable) {
-      event.preventDefault();
-      keyTap(special);
-    }
+  const softKb = installSoftKeyboard({
+    stage,
+    softKeyboard,
+    latched,
+    modifiers,
+    send,
+    transmit,
+    emitKey,
+    enqueue,
+    paste,
+    keyTap,
+    clearLatched,
+    consumeLatched,
+    releaseLatchedCodes,
+    onBeforePaste,
+    onRemoteClipboardAction,
   });
-  softKeyboard.addEventListener('focus', () => {
-    compositionCancelled = false;
-  });
-  softKeyboard.addEventListener('compositionstart', () => {
-    compositionCancelled = false;
-  });
-  softKeyboard.addEventListener('input', (event) => {
-    if (event.isComposing) return;
-    if (compositionCancelled) {
-      if (event.inputType === 'insertFromComposition' || event.inputType === 'insertCompositionText') {
-        resetField();
-        return;
-      }
-      compositionCancelled = false;
-    }
-    flushText();
-  });
-  softKeyboard.addEventListener('compositionend', () => {
-    if (compositionCancelled) {
-      resetField();
-      return;
-    }
-    if (compositionTimer) clearTimeout(compositionTimer);
-    compositionTimer = setTimeout(() => {
-      compositionTimer = 0;
-      if (compositionCancelled) resetField();
-      else flushText();
-    }, 0);
-  });
-  softKeyboard.addEventListener('blur', cancelSoftKeyboard);
 
   return {
     renderCursor,
@@ -773,19 +690,7 @@ export function installTouchInput({
       clearTimeout(holdTimer);
       gesture = null;
     },
-    cancelSoftKeyboard,
     isTouchGestureActive: () => Boolean(gesture),
-    openSoftKeyboard() {
-      compositionCancelled = false;
-      resetField();
-      softKeyboard.focus({ preventScroll: true });
-    },
-    closeSoftKeyboard() {
-      if (document.activeElement === softKeyboard) {
-        softKeyboard.blur?.();
-        stage.focus({ preventScroll: true });
-      }
-    },
-    isSoftKeyboardOpen: () => document.activeElement === softKeyboard,
+    ...softKb,
   };
 }
