@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tr_portal_session.h"
+#include "input/tr_input_xkb.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -26,6 +27,16 @@ typedef struct {
     void *userdata;
 } tr_portal_closed_entry_t;
 
+enum tr_portal_input {
+    TR_PORTAL_ABSOLUTE, TR_PORTAL_RELATIVE, TR_PORTAL_BUTTON,
+    TR_PORTAL_SCROLL, TR_PORTAL_DISCRETE, TR_PORTAL_KEYCODE, TR_PORTAL_KEYSYM,
+};
+
+enum tr_eis_device {
+    TR_EIS_ABSOLUTE, TR_EIS_RELATIVE, TR_EIS_BUTTON, TR_EIS_SCROLL, TR_EIS_KEYBOARD,
+    TR_EIS_DEVICE_COUNT,
+};
+
 struct tr_portal_session {
     struct tr_portal_session_base base;
     atomic_int refcount;
@@ -42,7 +53,10 @@ struct tr_portal_session {
     int32_t stream_x;
     int32_t stream_y;
     struct ei *eis;
-    struct ei_device *eis_pointer;
+    struct ei_device *eis_devices[TR_EIS_DEVICE_COUNT];
+    tr_xkb_t eis_xkb;
+    uint64_t eis_keys[4];
+    uint32_t eis_mod_masks[8];
     uint32_t eis_sequence;
     int pw_fd;
     uint32_t stream_node_id;
@@ -94,4 +108,5 @@ bool tr_portal_eis_open(tr_portal_session_t *ps);
 void tr_portal_eis_close(tr_portal_session_t *ps);
 void tr_portal_eis_dispatch(tr_portal_session_t *ps);
 int tr_portal_eis_fd(tr_portal_session_t *ps);
-int tr_portal_eis_motion(tr_portal_session_t *ps, double x, double y);
+int tr_portal_eis_input(tr_portal_session_t *ps, enum tr_portal_input op,
+                        double x, double y, int32_t code, uint32_t state);

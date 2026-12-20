@@ -64,6 +64,7 @@ static bool load_xkb_api(tr_xkb_api_t *api) {
     api->state_update_mask      = (PFN_xkb_state_update_mask)dlsym(h, "xkb_state_update_mask");
     api->state_serialize_mods   = (PFN_xkb_state_serialize_mods)dlsym(h, "xkb_state_serialize_mods");
     api->state_serialize_layout = (PFN_xkb_state_serialize_layout)dlsym(h, "xkb_state_serialize_layout");
+    api->state_key_get_utf32    = (PFN_xkb_state_key_get_utf32)dlsym(h, "xkb_state_key_get_utf32");
 
     if (!api->context_new || !api->context_unref || !api->context_set_log_level ||
         !api->keymap_new_from_buffer || !api->keymap_unref ||

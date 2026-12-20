@@ -31,6 +31,7 @@ typedef struct {
     PFN_xkb_state_update_mask state_update_mask;
     PFN_xkb_state_serialize_mods state_serialize_mods;
     PFN_xkb_state_serialize_layout state_serialize_layout;
+    PFN_xkb_state_key_get_utf32 state_key_get_utf32;
 } tr_xkb_api_t;
 
 typedef struct {

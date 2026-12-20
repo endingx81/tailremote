@@ -80,3 +80,5 @@ typedef xkb_mod_mask_t (*PFN_xkb_state_serialize_mods)(
     struct xkb_state *state, int components);
 typedef xkb_layout_index_t (*PFN_xkb_state_serialize_layout)(
     struct xkb_state *state, int components);
+typedef uint32_t (*PFN_xkb_state_key_get_utf32)(
+    struct xkb_state *state, xkb_keycode_t key);
