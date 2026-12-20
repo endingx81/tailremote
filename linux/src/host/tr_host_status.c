@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "capture/tr_portal_session.h"
 #include "tr_settings.h"
 #include "wol/tr_wol.h"
 
@@ -92,10 +93,16 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_str(&jb, "networkError", host->ts.error);
     tr_jb_kv_bool(&jb, "launchAtLogin", false);
     tr_jb_kv_bool(&jb, "remoteUnlock", false);
-    bool vdisp_ok = tr_capture_supports_virtual_display();
-    tr_jb_kv_bool(&jb, "displayModes", vdisp_ok);
-    tr_jb_kv_bool(&jb, "virtualDisplays", vdisp_ok);
-    tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", vdisp_ok);
+    bool cap_vdisp = tr_capture_supports_virtual_display();
+    bool cap_modes = cap_vdisp;
+    if (!cap_vdisp && tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
+        tr_portal_vdisp_caps_t pcaps = tr_portal_detect_vdisp_caps();
+        cap_vdisp = pcaps.virtual_displays;
+        cap_modes = pcaps.display_modes;
+    }
+    tr_jb_kv_bool(&jb, "displayModes", cap_modes);
+    tr_jb_kv_bool(&jb, "virtualDisplays", cap_vdisp);
+    tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", cap_vdisp);
 
     tr_jb_kv_arr_begin(&jb, "sessions");
     for (int i = 0; i < TR_MAX_SESSIONS; ++i) {

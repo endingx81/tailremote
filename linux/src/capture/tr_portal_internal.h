@@ -16,6 +16,16 @@
 #define TR_PORTAL_IFACE_REQ  "org.freedesktop.portal.Request"
 #define TR_PORTAL_IFACE_SESS "org.freedesktop.portal.Session"
 
+#define TR_PORTAL_SRC_MONITOR    1u
+#define TR_PORTAL_SRC_VIRTUAL    4u
+#define TR_PORTAL_TOKEN_MAX      512
+#define TR_PORTAL_MAX_CLOSED_CBS 16
+
+typedef struct {
+    tr_portal_closed_cb cb;
+    void *userdata;
+} tr_portal_closed_entry_t;
+
 struct tr_portal_session {
     struct tr_portal_session_base base;
     atomic_int refcount;
@@ -23,6 +33,7 @@ struct tr_portal_session {
     pthread_mutex_t cb_mu;
     pthread_mutex_t monitor_join_mu;
     atomic_bool open;
+    bool is_virtual;
     bool revoked;
     bool closed_notified;
     char session_handle[256];
@@ -33,8 +44,7 @@ struct tr_portal_session {
     int pw_fd;
     uint32_t stream_node_id;
     atomic_uint_fast64_t stream_size_packed;
-    tr_portal_closed_cb closed_cb;
-    void *closed_userdata;
+    tr_portal_closed_entry_t closed_cbs[TR_PORTAL_MAX_CLOSED_CBS];
     int monitor_wake_fd;
     pthread_t monitor_thread;
     bool monitor_started;
@@ -63,6 +73,10 @@ int tr_portal_match_output(const tr_portal_output_info_t *outputs,
                            bool has_pos,
                            int32_t pos_x,
                            int32_t pos_y);
+
+bool tr_portal_token_load_at(const char *path, char *out, size_t cap);
+bool tr_portal_token_save_at(const char *path, const char *token);
+void tr_portal_token_clear_at(const char *path);
 
 void tr_portal_monitor_start(tr_portal_session_t *ps);
 void tr_portal_monitor_stop(tr_portal_session_t *ps);

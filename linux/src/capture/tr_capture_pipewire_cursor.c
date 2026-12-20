@@ -7,12 +7,210 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef TAILREMOTE_HAS_PIPEWIRE
+#include <spa/param/param.h>
+#include <spa/param/video/format-utils.h>
+#include <spa/pod/builder.h>
+
+static const struct spa_pod *add_shm_format_pod(struct spa_pod_builder *b,
+                                                bool fixed_size,
+                                                const struct spa_rectangle *def_size,
+                                                const struct spa_rectangle *min_size,
+                                                const struct spa_rectangle *max_size,
+                                                const struct spa_fraction *def_fps,
+                                                const struct spa_fraction *min_fps,
+                                                const struct spa_fraction *max_fps) {
+    struct spa_pod_frame f;
+    spa_pod_builder_push_object(b, &f, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
+    spa_pod_builder_add(b,
+        SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
+        SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
+        SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(
+            5, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx,
+            SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA),
+        0);
+    if (fixed_size) {
+        spa_pod_builder_add(b,
+            SPA_FORMAT_VIDEO_size, SPA_POD_Rectangle(def_size),
+            SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(def_fps, min_fps, max_fps),
+            SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(def_fps, min_fps, max_fps),
+            0);
+    } else {
+        spa_pod_builder_add(b,
+            SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(def_size, min_size, max_size),
+            SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(def_fps, min_fps, max_fps),
+            0);
+    }
+    return spa_pod_builder_pop(b, &f);
+}
+
+uint32_t tr_pw_build_enum_format_params(struct spa_pod_builder *b,
+                                        const struct spa_pod *params[4],
+                                        uint32_t target_fps,
+                                        bool offer_dmabuf,
+                                        bool fixated_mod,
+                                        uint64_t mod,
+                                        enum spa_video_format fix_fmt,
+                                        const struct spa_rectangle *fix_size,
+                                        const struct spa_fraction *fix_fps,
+                                        uint32_t req_w,
+                                        uint32_t req_h) {
+    bool has_req = (req_w > 0u && req_h > 0u);
+    struct spa_rectangle def_size = has_req ? SPA_RECTANGLE(req_w, req_h) : SPA_RECTANGLE(1920, 1080);
+    struct spa_rectangle min_size = SPA_RECTANGLE(1, 1);
+    struct spa_rectangle max_size = SPA_RECTANGLE(16384, 16384);
+    struct spa_fraction def_fps   = SPA_FRACTION(target_fps, 1);
+    struct spa_fraction min_fps   = SPA_FRACTION(0, 1);
+    struct spa_fraction max_fps   = SPA_FRACTION(target_fps > 60u ? target_fps : 60u, 1);
+    uint32_t n_params = 0u;
+
+    if (offer_dmabuf) {
+        struct spa_pod_frame f[2];
+        spa_pod_builder_push_object(b, &f[0], SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
+        spa_pod_builder_add(b,
+            SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
+            SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
+            0);
+        if (fixated_mod) {
+            spa_pod_builder_add(b, SPA_FORMAT_VIDEO_format, SPA_POD_Id(fix_fmt), 0);
+            spa_pod_builder_prop(b, SPA_FORMAT_VIDEO_modifier, SPA_POD_PROP_FLAG_MANDATORY);
+            spa_pod_builder_long(b, (int64_t)mod);
+            if (fix_size && fix_size->width > 0u && fix_size->height > 0u) {
+                spa_pod_builder_add(b, SPA_FORMAT_VIDEO_size, SPA_POD_Rectangle(fix_size), 0);
+            } else if (has_req) {
+                spa_pod_builder_add(b, SPA_FORMAT_VIDEO_size, SPA_POD_Rectangle(&def_size), 0);
+            } else {
+                spa_pod_builder_add(b, SPA_FORMAT_VIDEO_size,
+                    SPA_POD_CHOICE_RANGE_Rectangle(&def_size, &min_size, &max_size), 0);
+            }
+            if (fix_fps && fix_fps->denom > 0u) {
+                spa_pod_builder_add(b, SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(fix_fps), 0);
+            } else {
+                spa_pod_builder_add(b, SPA_FORMAT_VIDEO_framerate,
+                    SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps), 0);
+            }
+            if (has_req) {
+                spa_pod_builder_add(b, SPA_FORMAT_VIDEO_maxFramerate,
+                    SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps), 0);
+            }
+        } else {
+            spa_pod_builder_add(b,
+                SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(
+                    5, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx,
+                    SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA),
+                0);
+            spa_pod_builder_prop(b, SPA_FORMAT_VIDEO_modifier,
+                                 SPA_POD_PROP_FLAG_MANDATORY | SPA_POD_PROP_FLAG_DONT_FIXATE);
+            spa_pod_builder_push_choice(b, &f[1], SPA_CHOICE_Enum, 0);
+            spa_pod_builder_long(b, (int64_t)TR_DRM_FORMAT_MOD_LINEAR);
+            spa_pod_builder_long(b, (int64_t)TR_DRM_FORMAT_MOD_LINEAR);
+            spa_pod_builder_long(b, (int64_t)TR_DRM_FORMAT_MOD_INVALID);
+            spa_pod_builder_pop(b, &f[1]);
+            if (has_req) {
+                spa_pod_builder_add(b,
+                    SPA_FORMAT_VIDEO_size, SPA_POD_Rectangle(&def_size),
+                    SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps),
+                    SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps),
+                    0);
+            } else {
+                spa_pod_builder_add(b,
+                    SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&def_size, &min_size, &max_size),
+                    SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps),
+                    0);
+            }
+        }
+        params[n_params++] = spa_pod_builder_pop(b, &f[0]);
+    }
+
+    if (has_req && !fixated_mod) {
+        params[n_params++] = add_shm_format_pod(
+            b, true, &def_size, &min_size, &max_size, &def_fps, &min_fps, &max_fps);
+    }
+    params[n_params++] = add_shm_format_pod(
+        b, false, &def_size, &min_size, &max_size, &def_fps, &min_fps, &max_fps);
+    return n_params;
+}
+#endif
+
 #define TR_FOURCC(a, b, c, d) \
     ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
 #define TR_DRM_FORMAT_ARGB8888 TR_FOURCC('A', 'R', '2', '4')
 #define TR_DRM_FORMAT_XRGB8888 TR_FOURCC('X', 'R', '2', '4')
 #define TR_DRM_FORMAT_ABGR8888 TR_FOURCC('A', 'B', '2', '4')
 #define TR_DRM_FORMAT_XBGR8888 TR_FOURCC('X', 'B', '2', '4')
+
+uint32_t tr_pw_spa_format_to_drm(uint32_t spa_video_format) {
+    switch (spa_video_format) {
+        case TR_PW_SPA_FMT_BGRX:
+            return TR_DRM_FORMAT_XRGB8888;
+        case TR_PW_SPA_FMT_BGRA:
+            return TR_DRM_FORMAT_ARGB8888;
+        case TR_PW_SPA_FMT_RGBX:
+            return TR_DRM_FORMAT_XBGR8888;
+        case TR_PW_SPA_FMT_RGBA:
+            return TR_DRM_FORMAT_ABGR8888;
+        default:
+            return 0u;
+    }
+}
+
+uint64_t tr_pw_select_dmabuf_modifier(const uint64_t *mods, size_t count) {
+    if (!mods || count == 0u) {
+        return TR_DRM_FORMAT_MOD_INVALID;
+    }
+    uint64_t first_valid = TR_DRM_FORMAT_MOD_INVALID;
+    for (size_t i = 0; i < count; i++) {
+        if (mods[i] == TR_DRM_FORMAT_MOD_LINEAR) {
+            return TR_DRM_FORMAT_MOD_LINEAR;
+        }
+        if (mods[i] != TR_DRM_FORMAT_MOD_INVALID && first_valid == TR_DRM_FORMAT_MOD_INVALID) {
+            first_valid = mods[i];
+        }
+    }
+    return first_valid;
+}
+
+bool tr_pw_calc_frame_layout(uint32_t drm_format,
+                             uint32_t width,
+                             uint32_t height,
+                             uint32_t chunk_stride,
+                             uint32_t chunk_offset,
+                             uint32_t chunk_size,
+                             size_t data_max_size,
+                             uint32_t *out_stride,
+                             size_t *out_min_size) {
+    if (drm_format == 0u || width == 0u || height == 0u ||
+        width > 16384u || height > 16384u) {
+        return false;
+    }
+
+    if (drm_format != TR_DRM_FORMAT_XRGB8888 &&
+        drm_format != TR_DRM_FORMAT_ARGB8888 &&
+        drm_format != TR_DRM_FORMAT_XBGR8888 &&
+        drm_format != TR_DRM_FORMAT_ABGR8888) {
+        return false;
+    }
+
+    uint32_t min_stride = width * 4u;
+    uint32_t stride = (chunk_stride > 0u) ? chunk_stride : min_stride;
+    if (stride < min_stride) {
+        return false;
+    }
+    size_t min_size = (size_t)stride * (size_t)height;
+    if (out_stride) *out_stride = stride;
+    if (out_min_size) *out_min_size = min_size;
+
+    if (chunk_size < min_size) {
+        return false;
+    }
+    if (data_max_size > 0u) {
+        if ((size_t)chunk_offset > data_max_size ||
+            (size_t)chunk_size > data_max_size - (size_t)chunk_offset) {
+            return false;
+        }
+    }
+    return true;
+}
 
 void tr_pw_cursor_state_init(tr_pw_cursor_state_t *cs, bool show_cursor) {
     if (!cs) return;

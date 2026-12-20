@@ -416,7 +416,10 @@ static void wl_monitor_init(wl_mon_t *mon, tr_portal_session_t *ps) {
 static void *portal_monitor_thread_main(void *arg) {
     tr_portal_session_t *ps = (tr_portal_session_t *)arg;
     wl_mon_t wl;
-    wl_monitor_init(&wl, ps);
+    memset(&wl, 0, sizeof(wl));
+    if (!ps->is_virtual) {
+        wl_monitor_init(&wl, ps);
+    }
 
     while (!atomic_load(&ps->monitor_stop) && atomic_load(&ps->open)) {
         int bus_fd = -1;
@@ -560,4 +563,70 @@ void tr_portal_monitor_stop(tr_portal_session_t *ps) {
         ps->monitor_joined = true;
     }
     pthread_mutex_unlock(&ps->monitor_join_mu);
+}
+
+void tr_portal_session_notify_closed(tr_portal_session_t *ps) {
+    if (!ps) {
+        return;
+    }
+    pthread_mutex_lock(&ps->cb_mu);
+    if (!ps->closed_notified) {
+        ps->closed_notified = true;
+        for (int i = 0; i < TR_PORTAL_MAX_CLOSED_CBS; ++i) {
+            tr_portal_closed_cb cb = ps->closed_cbs[i].cb;
+            void *ud = ps->closed_cbs[i].userdata;
+            ps->closed_cbs[i].cb = NULL;
+            ps->closed_cbs[i].userdata = NULL;
+            if (cb) {
+                cb(ud);
+            }
+        }
+    }
+    pthread_mutex_unlock(&ps->cb_mu);
+}
+
+void tr_portal_session_add_closed_cb(tr_portal_session_t *ps,
+                                     tr_portal_closed_cb cb,
+                                     void *userdata) {
+    if (!ps || !cb) {
+        return;
+    }
+    pthread_mutex_lock(&ps->cb_mu);
+    if (!atomic_load(&ps->open)) {
+        cb(userdata);
+        pthread_mutex_unlock(&ps->cb_mu);
+        return;
+    }
+    int free_idx = -1;
+    for (int i = 0; i < TR_PORTAL_MAX_CLOSED_CBS; ++i) {
+        if (ps->closed_cbs[i].cb == cb && ps->closed_cbs[i].userdata == userdata) {
+            pthread_mutex_unlock(&ps->cb_mu);
+            return;
+        }
+        if (free_idx < 0 && ps->closed_cbs[i].cb == NULL) {
+            free_idx = i;
+        }
+    }
+    if (free_idx >= 0) {
+        ps->closed_cbs[free_idx].cb = cb;
+        ps->closed_cbs[free_idx].userdata = userdata;
+    }
+    pthread_mutex_unlock(&ps->cb_mu);
+}
+
+void tr_portal_session_remove_closed_cb(tr_portal_session_t *ps,
+                                        tr_portal_closed_cb cb,
+                                        void *userdata) {
+    if (!ps || !cb) {
+        return;
+    }
+    pthread_mutex_lock(&ps->cb_mu);
+    for (int i = 0; i < TR_PORTAL_MAX_CLOSED_CBS; ++i) {
+        if (ps->closed_cbs[i].cb == cb && ps->closed_cbs[i].userdata == userdata) {
+            ps->closed_cbs[i].cb = NULL;
+            ps->closed_cbs[i].userdata = NULL;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&ps->cb_mu);
 }

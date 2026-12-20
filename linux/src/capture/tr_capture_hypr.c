@@ -434,16 +434,22 @@ int tr_capture_start(tr_capture_t *cap) {
     atomic_store(&cap->active, true);
 
     if (tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
-        tr_portal_session_t *ps = tr_portal_session_open(atomic_load(&cap->show_cursor));
+        bool want_virtual = tr_portal_virtual_is_id(cap->display_id);
+        uint32_t req_w = 0u, req_h = 0u;
+        tr_portal_session_t *ps = want_virtual
+            ? tr_portal_virtual_acquire(&req_w, &req_h)
+            : tr_portal_session_open(atomic_load(&cap->show_cursor));
         if (!ps) {
             atomic_store(&cap->active, false);
             return -1;
         }
-        tr_capture_pw_t *pw = tr_capture_pw_create(
-            ps, cap->target_fps, atomic_load(&cap->dmabuf_disabled),
+        tr_capture_pw_t *pw = tr_capture_pw_create_ex(
+            ps, req_w, req_h, cap->target_fps, atomic_load(&cap->dmabuf_disabled),
             atomic_load(&cap->show_cursor), cap->on_frame, cap->userdata);
         if (!pw) {
-            tr_portal_session_close(ps);
+            if (!want_virtual) {
+                tr_portal_session_close(ps);
+            }
             tr_portal_session_unref(ps);
             atomic_store(&cap->active, false);
             return -1;
@@ -451,6 +457,7 @@ int tr_capture_start(tr_capture_t *cap) {
         cap->portal_session = ps;
         cap->pw_cap = pw;
         cap->use_portal = true;
+        cap->portal_is_virtual = want_virtual;
         cap->started = true;
         return 0;
     }
@@ -476,11 +483,14 @@ void tr_capture_stop(tr_capture_t *cap) {
             cap->pw_cap = NULL;
         }
         if (cap->portal_session) {
-            tr_portal_session_close(cap->portal_session);
+            if (!cap->portal_is_virtual) {
+                tr_portal_session_close(cap->portal_session);
+            }
             tr_portal_session_unref(cap->portal_session);
             cap->portal_session = NULL;
         }
         cap->use_portal = false;
+        cap->portal_is_virtual = false;
         cap->started = false;
         return;
     }

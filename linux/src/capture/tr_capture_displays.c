@@ -395,7 +395,25 @@ int tr_capture_list_displays(tr_display_t *out, int max_out) {
             return n;
         }
     }
-    return list_displays_wayland(out, max_out);
+    int n = list_displays_wayland(out, max_out);
+    if (n >= 0 && n < max_out && tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
+        int32_t vw = 0, vh = 0, vfps = 60;
+        float vscale = 1.0f;
+        if (tr_portal_virtual_get_display(&vw, &vh, &vfps, &vscale)) {
+            tr_display_t vdisp;
+            memset(&vdisp, 0, sizeof(vdisp));
+            snprintf(vdisp.id, sizeof(vdisp.id), "VIRTUAL-1");
+            snprintf(vdisp.name, sizeof(vdisp.name), "VIRTUAL-1");
+            vdisp.width = vw;
+            vdisp.height = vh;
+            vdisp.refresh_hz = vfps;
+            vdisp.scale = vscale;
+            vdisp.primary = (n == 0);
+            vdisp.headless = true;
+            out[n++] = vdisp;
+        }
+    }
+    return n;
 }
 
 int tr_capture_ensure_headless(int width, int height, int fps, float scale,
@@ -410,6 +428,10 @@ int tr_capture_ensure_headless(int width, int height, int fps, float scale,
         if (tr_capture_has_sway_sock()) {
             return tr_capture_sway_ensure_headless(width, height, fps, scale,
                                                    out_name, out_cap, out_created);
+        }
+        if (tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
+            return tr_portal_virtual_ensure(width, height, fps, scale,
+                                            out_name, out_cap, out_created);
         }
         return -1;
     }
@@ -496,6 +518,9 @@ int tr_capture_remove_headless(const char *name) {
     }
     if (tr_capture_has_sway_sock()) {
         return tr_capture_sway_remove_headless(name);
+    }
+    if (tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
+        return tr_portal_virtual_remove(name);
     }
     return -1;
 }

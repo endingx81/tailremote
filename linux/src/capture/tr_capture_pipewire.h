@@ -104,6 +104,24 @@ tr_capture_pw_t *tr_capture_pw_create(tr_portal_session_t *portal,
                                       tr_frame_cb on_frame,
                                       void *userdata);
 
+tr_capture_pw_t *tr_capture_pw_create_ex(tr_portal_session_t *portal,
+                                         uint32_t req_width,
+                                         uint32_t req_height,
+                                         int target_fps,
+                                         bool dmabuf_disabled,
+                                         bool show_cursor,
+                                         tr_frame_cb on_frame,
+                                         void *userdata);
+
+tr_capture_pw_t *tr_capture_pw_ref(tr_capture_pw_t *pw);
+void tr_capture_pw_unref(tr_capture_pw_t *pw);
+bool tr_capture_pw_set_size(tr_capture_pw_t *pw,
+                            uint32_t width,
+                            uint32_t height,
+                            int fps,
+                            int timeout_ms);
+void tr_capture_pw_get_size(tr_capture_pw_t *pw, uint32_t *w, uint32_t *h);
+
 void tr_capture_pw_set_show_cursor(tr_capture_pw_t *pw, bool show);
 void tr_capture_pw_disable_dmabuf(tr_capture_pw_t *pw);
 void tr_capture_pw_destroy(tr_capture_pw_t *pw);

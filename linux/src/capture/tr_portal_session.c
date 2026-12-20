@@ -19,14 +19,12 @@
 enum {
     TR_PORTAL_DEV_KEYBOARD    = 1u,
     TR_PORTAL_DEV_POINTER     = 2u,
-    TR_PORTAL_SRC_MONITOR     = 1u,
     TR_PORTAL_CURSOR_HIDDEN   = 1u,
     TR_PORTAL_CURSOR_EMBEDDED = 2u,
     TR_PORTAL_CURSOR_METADATA = 4u,
     TR_PORTAL_PERSIST_REVOKE  = 2u,
     TR_PORTAL_STEP_TIMEOUT_MS = 10000,
     TR_PORTAL_START_TIMEOUT_MS = 60000,
-    TR_PORTAL_TOKEN_MAX       = 512,
 };
 
 bool tr_portal_token_path(char *out, size_t cap) {
@@ -46,75 +44,21 @@ bool tr_portal_token_path(char *out, size_t cap) {
     return n > 0 && (size_t)n < cap;
 }
 
-static bool is_valid_token_str(const char *s, size_t len) {
-    if (!s || len == 0 || len >= TR_PORTAL_TOKEN_MAX) {
-        return false;
-    }
-    for (size_t i = 0; i < len; ++i) {
-        unsigned char c = (unsigned char)s[i];
-        if (c < 0x21u || c > 0x7eu) {
-            return false;
-        }
-    }
-    return true;
-}
-
 bool tr_portal_token_load(char *out, size_t cap) {
-    if (!out || cap == 0) {
-        return false;
-    }
-    out[0] = '\0';
     char path[PATH_MAX];
     if (!tr_portal_token_path(path, sizeof(path))) {
+        if (out && cap > 0) out[0] = '\0';
         return false;
     }
-
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) {
-        return false;
-    }
-    struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid()) {
-        close(fd);
-        return false;
-    }
-
-    char buf[TR_PORTAL_TOKEN_MAX];
-    ssize_t n = read(fd, buf, sizeof(buf) - 1);
-    close(fd);
-    if (n <= 0) {
-        return false;
-    }
-    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' || buf[n - 1] == ' ')) {
-        n--;
-    }
-    buf[n] = '\0';
-    if (!is_valid_token_str(buf, (size_t)n) || (size_t)n + 1 > cap) {
-        return false;
-    }
-    memcpy(out, buf, (size_t)n + 1);
-    return true;
+    return tr_portal_token_load_at(path, out, cap);
 }
 
 bool tr_portal_token_save(const char *token) {
-    if (!token) {
-        return false;
-    }
-    size_t len = strlen(token);
-    if (!is_valid_token_str(token, len)) {
-        return false;
-    }
     char path[PATH_MAX];
     if (!tr_portal_token_path(path, sizeof(path))) {
         return false;
     }
-    int lock_fd = tr_settings_lock_acquire(path);
-    if (lock_fd < 0) {
-        return false;
-    }
-    bool ok = tr_settings_write_atomic_0600(path, token, len);
-    tr_settings_lock_release(lock_fd);
-    return ok;
+    return tr_portal_token_save_at(path, token);
 }
 
 void tr_portal_token_clear(void) {
@@ -122,11 +66,7 @@ void tr_portal_token_clear(void) {
     if (!tr_portal_token_path(path, sizeof(path))) {
         return;
     }
-    int lock_fd = tr_settings_lock_acquire(path);
-    (void)unlink(path);
-    if (lock_fd >= 0) {
-        tr_settings_lock_release(lock_fd);
-    }
+    tr_portal_token_clear_at(path);
 }
 
 #ifdef TAILREMOTE_HAS_SDBUS
@@ -435,7 +375,7 @@ static bool portal_step_select_devices(sd_bus *bus, const char *session_handle,
 }
 
 static bool portal_step_select_sources_mode(sd_bus *bus, const char *session_handle,
-                                            uint32_t cursor_mode) {
+                                            uint32_t source_types, uint32_t cursor_mode) {
     uint64_t seq = (uint64_t)atomic_fetch_add(&g_req_seq, 1);
     char req_tok[64];
     char req_path[256];
@@ -451,7 +391,7 @@ static bool portal_step_select_sources_mode(sd_bus *bus, const char *session_han
     }
     int r = sd_bus_message_append(m, "oa{sv}", session_handle, 4,
                                   "handle_token", "s", req_tok,
-                                  "types", "u", (uint32_t)TR_PORTAL_SRC_MONITOR,
+                                  "types", "u", source_types,
                                   "multiple", "b", 0,
                                   "cursor_mode", "u", cursor_mode);
     if (r < 0) {
@@ -466,12 +406,12 @@ static bool portal_step_select_sources_mode(sd_bus *bus, const char *session_han
 }
 
 static bool portal_step_select_sources(sd_bus *bus, const char *session_handle,
-                                       bool show_cursor) {
-    if (portal_step_select_sources_mode(bus, session_handle, TR_PORTAL_CURSOR_METADATA)) {
+                                       uint32_t source_types, bool show_cursor) {
+    if (portal_step_select_sources_mode(bus, session_handle, source_types, TR_PORTAL_CURSOR_METADATA)) {
         return true;
     }
     uint32_t fallback = show_cursor ? TR_PORTAL_CURSOR_EMBEDDED : TR_PORTAL_CURSOR_HIDDEN;
-    return portal_step_select_sources_mode(bus, session_handle, fallback);
+    return portal_step_select_sources_mode(bus, session_handle, source_types, fallback);
 }
 
 static bool portal_step_start(sd_bus *bus, const char *session_handle, portal_resp_t *resp_out) {
@@ -549,9 +489,10 @@ static uint64_t pack_stream_size(uint32_t w, uint32_t h) {
     return ((uint64_t)w << 32) | (uint64_t)h;
 }
 
-tr_portal_session_t *tr_portal_session_open(bool show_cursor) {
+static tr_portal_session_t *portal_session_open_impl(bool show_cursor, bool virtual_display) {
 #ifndef TAILREMOTE_HAS_SDBUS
     (void)show_cursor;
+    (void)virtual_display;
     return NULL;
 #else
     sd_bus *bus = NULL;
@@ -560,7 +501,10 @@ tr_portal_session_t *tr_portal_session_open(bool show_cursor) {
     }
 
     char saved_token[TR_PORTAL_TOKEN_MAX];
-    bool has_token = tr_portal_token_load(saved_token, sizeof(saved_token));
+    bool has_token = virtual_display
+        ? tr_portal_virtual_token_load(saved_token, sizeof(saved_token))
+        : tr_portal_token_load(saved_token, sizeof(saved_token));
+    uint32_t source_types = virtual_display ? TR_PORTAL_SRC_VIRTUAL : TR_PORTAL_SRC_MONITOR;
     char session_handle[256] = {0};
     portal_resp_t start_resp;
     memset(&start_resp, 0, sizeof(start_resp));
@@ -574,7 +518,7 @@ tr_portal_session_t *tr_portal_session_open(bool show_cursor) {
             break;
         }
         if (portal_step_select_devices(bus, session_handle, tok) &&
-            portal_step_select_sources(bus, session_handle, show_cursor) &&
+            portal_step_select_sources(bus, session_handle, source_types, show_cursor) &&
             portal_step_start(bus, session_handle, &start_resp)) {
             ok = true;
             break;
@@ -584,7 +528,11 @@ tr_portal_session_t *tr_portal_session_open(bool show_cursor) {
         if (!tok) {
             break;
         }
-        tr_portal_token_clear();
+        if (virtual_display) {
+            tr_portal_virtual_token_clear();
+        } else {
+            tr_portal_token_clear();
+        }
         has_token = false;
     }
 
@@ -594,20 +542,29 @@ tr_portal_session_t *tr_portal_session_open(bool show_cursor) {
     }
 
     if (start_resp.restore_token[0]) {
-        (void)tr_portal_token_save(start_resp.restore_token);
+        if (virtual_display) {
+            (void)tr_portal_virtual_token_save(start_resp.restore_token);
+        } else {
+            (void)tr_portal_token_save(start_resp.restore_token);
+        }
     }
 
-    int pw_fd = portal_step_open_pw_remote(bus, session_handle);
-    if (pw_fd < 0) {
-        (void)sd_bus_call_method(bus, TR_PORTAL_DEST, session_handle,
-                                 TR_PORTAL_IFACE_SESS, "Close", NULL, NULL, "");
-        sd_bus_unref(bus);
-        return NULL;
+    int pw_fd = -1;
+    if (!virtual_display) {
+        pw_fd = portal_step_open_pw_remote(bus, session_handle);
+        if (pw_fd < 0) {
+            (void)sd_bus_call_method(bus, TR_PORTAL_DEST, session_handle,
+                                     TR_PORTAL_IFACE_SESS, "Close", NULL, NULL, "");
+            sd_bus_unref(bus);
+            return NULL;
+        }
     }
 
     tr_portal_session_t *ps = (tr_portal_session_t *)calloc(1, sizeof(*ps));
     if (!ps) {
-        close(pw_fd);
+        if (pw_fd >= 0) {
+            close(pw_fd);
+        }
         (void)sd_bus_call_method(bus, TR_PORTAL_DEST, session_handle,
                                  TR_PORTAL_IFACE_SESS, "Close", NULL, NULL, "");
         sd_bus_unref(bus);
@@ -619,6 +576,7 @@ tr_portal_session_t *tr_portal_session_open(bool show_cursor) {
     pthread_mutex_init(&ps->cb_mu, NULL);
     pthread_mutex_init(&ps->monitor_join_mu, NULL);
     atomic_init(&ps->open, true);
+    ps->is_virtual = virtual_display;
     atomic_init(&ps->monitor_stop, false);
     ps->monitor_wake_fd = -1;
     snprintf(ps->session_handle, sizeof(ps->session_handle), "%s", session_handle);
@@ -645,6 +603,14 @@ tr_portal_session_t *tr_portal_session_open(bool show_cursor) {
     tr_portal_monitor_start(ps);
     return ps;
 #endif
+}
+
+tr_portal_session_t *tr_portal_session_open(bool show_cursor) {
+    return portal_session_open_impl(show_cursor, false);
+}
+
+tr_portal_session_t *tr_portal_session_open_virtual(bool show_cursor) {
+    return portal_session_open_impl(show_cursor, true);
 }
 
 tr_portal_session_t *tr_portal_session_ref(tr_portal_session_t *ps) {
@@ -720,6 +686,27 @@ int tr_portal_session_dup_pipewire_fd(tr_portal_session_t *ps) {
     return dup_fd;
 }
 
+int tr_portal_session_open_pw_fd(tr_portal_session_t *ps) {
+    if (!ps) {
+        return -1;
+    }
+    pthread_mutex_lock(&ps->mu);
+    int fd = -1;
+    if (atomic_load(&ps->open)) {
+        if (!ps->is_virtual && ps->pw_fd >= 0) {
+            fd = ps->pw_fd;
+            ps->pw_fd = -1;
+        }
+#ifdef TAILREMOTE_HAS_SDBUS
+        else if (ps->bus && ps->session_handle[0]) {
+            fd = portal_step_open_pw_remote(ps->bus, ps->session_handle);
+        }
+#endif
+    }
+    pthread_mutex_unlock(&ps->mu);
+    return fd;
+}
+
 uint32_t tr_portal_session_stream_node_id(const tr_portal_session_t *ps) {
     if (!ps) return 0u;
     return ps->stream_node_id;
@@ -751,37 +738,14 @@ void tr_portal_session_set_logical_size(tr_portal_session_t *ps, uint32_t w, uin
     atomic_store(&ps->stream_size_packed, pack_stream_size(w, h));
 }
 
-void tr_portal_session_notify_closed(tr_portal_session_t *ps) {
-    if (!ps) {
-        return;
-    }
-    pthread_mutex_lock(&ps->cb_mu);
-    if (!ps->closed_notified && ps->closed_cb) {
-        ps->closed_notified = true;
-        ps->closed_cb(ps->closed_userdata);
-    }
-    pthread_mutex_unlock(&ps->cb_mu);
-}
-
-void tr_portal_session_set_closed_cb(tr_portal_session_t *ps,
-                                     tr_portal_closed_cb cb,
-                                     void *userdata) {
-    if (!ps) {
-        return;
-    }
-    pthread_mutex_lock(&ps->cb_mu);
-    ps->closed_cb = cb;
-    ps->closed_userdata = userdata;
-    if (cb && !atomic_load(&ps->open) && !ps->closed_notified) {
-        ps->closed_notified = true;
-        cb(userdata);
-    }
-    pthread_mutex_unlock(&ps->cb_mu);
-}
-
 bool tr_portal_session_is_open(const tr_portal_session_t *ps) {
     if (!ps) return false;
     return atomic_load(&ps->open);
+}
+
+bool tr_portal_session_is_virtual(const tr_portal_session_t *ps) {
+    if (!ps) return false;
+    return ps->is_virtual;
 }
 
 const tr_portal_input_ops_t *tr_portal_session_input_ops(const tr_portal_session_t *ps) {

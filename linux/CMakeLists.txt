@@ -145,6 +145,7 @@ set(TR_LINUX_SOURCES
   src/capture/tr_capture_wayland.c
   src/capture/tr_capture_wayland_dmabuf.c
   src/capture/tr_portal_session.c
+  src/capture/tr_portal_virtual.c
   src/capture/tr_portal_monitor.c
   src/capture/tr_portal_dbus_input.c
   src/capture/tr_capture_pipewire.c
@@ -458,6 +459,7 @@ if(BUILD_TESTING)
   add_executable(test_portal_pipewire
     tests/test_portal_pipewire.c
     src/capture/tr_portal_session.c
+    src/capture/tr_portal_virtual.c
     src/capture/tr_portal_monitor.c
     src/capture/tr_portal_dbus_input.c
     src/capture/tr_capture_pipewire.c
@@ -466,6 +468,8 @@ if(BUILD_TESTING)
     src/input/tr_input_xkb.c
     src/tr_settings.c
     src/tr_json.c
+    src/tr_proc.c
+    src/util/tr_proc_spawn.c
     "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-protocol.c"
     "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-client-protocol.h"
   )

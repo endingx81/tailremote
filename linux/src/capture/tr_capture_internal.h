@@ -151,6 +151,7 @@ struct tr_capture {
     bool     frame_failed;
 
     bool                 use_portal;
+    bool                 portal_is_virtual;
     tr_portal_session_t *portal_session;
     tr_capture_pw_t     *pw_cap;
 };

@@ -15,7 +15,13 @@ typedef enum {
 } tr_capture_backend_t;
 
 typedef struct tr_portal_session tr_portal_session_t;
+struct tr_capture_pw;
 typedef void (*tr_portal_closed_cb)(void *userdata);
+
+typedef struct tr_portal_vdisp_caps {
+    bool virtual_displays;
+    bool display_modes;
+} tr_portal_vdisp_caps_t;
 
 typedef struct tr_portal_input_ops {
     void (*ref)(void *ctx);
@@ -42,19 +48,46 @@ bool tr_portal_token_load(char *out, size_t cap);
 bool tr_portal_token_save(const char *token);
 void tr_portal_token_clear(void);
 
+bool tr_portal_virtual_token_path(char *out, size_t cap);
+bool tr_portal_virtual_token_load(char *out, size_t cap);
+bool tr_portal_virtual_token_save(const char *token);
+void tr_portal_virtual_token_clear(void);
+
+bool tr_portal_parse_version(const char *str, int *major_out, int *minor_out);
+tr_portal_vdisp_caps_t tr_portal_eval_vdisp_caps(const char *xdg_current_desktop,
+                                                 uint32_t available_source_types,
+                                                 int kwin_major,
+                                                 int kwin_minor);
+tr_portal_vdisp_caps_t tr_portal_detect_vdisp_caps(void);
+
 tr_portal_session_t *tr_portal_session_open(bool show_cursor);
+tr_portal_session_t *tr_portal_session_open_virtual(bool show_cursor);
 tr_portal_session_t *tr_portal_session_ref(tr_portal_session_t *ps);
 void tr_portal_session_unref(tr_portal_session_t *ps);
 void tr_portal_session_close(tr_portal_session_t *ps);
 
 int tr_portal_session_dup_pipewire_fd(tr_portal_session_t *ps);
+int tr_portal_session_open_pw_fd(tr_portal_session_t *ps);
 uint32_t tr_portal_session_stream_node_id(const tr_portal_session_t *ps);
 void tr_portal_session_stream_size(const tr_portal_session_t *ps, uint32_t *w, uint32_t *h);
 void tr_portal_session_update_stream_size(tr_portal_session_t *ps, uint32_t w, uint32_t h);
 void tr_portal_session_set_logical_size(tr_portal_session_t *ps, uint32_t w, uint32_t h);
-void tr_portal_session_set_closed_cb(tr_portal_session_t *ps, tr_portal_closed_cb cb, void *userdata);
+void tr_portal_session_add_closed_cb(tr_portal_session_t *ps, tr_portal_closed_cb cb, void *userdata);
+void tr_portal_session_remove_closed_cb(tr_portal_session_t *ps, tr_portal_closed_cb cb, void *userdata);
 bool tr_portal_session_is_open(const tr_portal_session_t *ps);
+bool tr_portal_session_is_virtual(const tr_portal_session_t *ps);
 const tr_portal_input_ops_t *tr_portal_session_input_ops(const tr_portal_session_t *ps);
+
+bool tr_portal_virtual_is_id(const char *id);
+int tr_portal_virtual_ensure(int width, int height, int fps, float scale,
+                             char *out_name, size_t out_cap, bool *out_created);
+int tr_portal_virtual_remove(const char *id);
+bool tr_portal_virtual_get_display(int32_t *w_out, int32_t *h_out,
+                                   int32_t *fps_out, float *scale_out);
+tr_portal_session_t *tr_portal_virtual_acquire(uint32_t *req_w_out, uint32_t *req_h_out);
+void tr_portal_virtual_update_actual_size(tr_portal_session_t *session, uint32_t w, uint32_t h);
+void tr_portal_virtual_attach_pw(struct tr_capture_pw *pw, tr_portal_session_t *session);
+void tr_portal_virtual_detach_pw(struct tr_capture_pw *pw);
 
 #ifdef __cplusplus
 }

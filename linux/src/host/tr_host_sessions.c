@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "capture/tr_portal_session.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -381,7 +382,8 @@ static void compute_virtual_pixels(int logical_w, int logical_h, bool hidpi,
 
 static bool is_virtual_display_id(tr_host_t *host, const char *id) {
     if (!id || !id[0]) return false;
-    if (strcmp(id, "virtual") == 0 || strcmp(id, "TAILREMOTE") == 0) return true;
+    if (strcmp(id, "virtual") == 0 || strcmp(id, "TAILREMOTE") == 0 ||
+        strcmp(id, "VIRTUAL-1") == 0) return true;
     pthread_mutex_lock(&host->mu);
     bool match_headless = host->vdisp.name[0] && strcmp(id, host->vdisp.name) == 0;
     pthread_mutex_unlock(&host->mu);
@@ -465,7 +467,8 @@ static void apply_virtual_display_request(tr_host_t *host, tailhttp_conn_t *conn
 }
 
 void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req) {
-    if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/displays") == 0) {
+    if (strcmp(req->method, "POST") == 0 &&
+        (strcmp(req->path, "/api/displays") == 0 || strcmp(req->path, "/api/displays/virtual") == 0)) {
         tr_jv_t *body = tr_json_parse(req->body ? req->body : "", req->body_len);
         int w = (int)tr_jv_i64(tr_jv_get(body, "width"), 1920);
         int h = (int)tr_jv_i64(tr_jv_get(body, "height"), 1080);
@@ -526,6 +529,11 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
             disp_id[id_len] = '\0';
             if (!is_virtual_display_id(host, disp_id)) {
                 tailhttp_send_error(conn, 422, "Display mode changes are only supported on virtual displays.", NULL, false);
+                return;
+            }
+            if (tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL &&
+                !tr_portal_detect_vdisp_caps().display_modes) {
+                tailhttp_send_error(conn, 422, "Display mode changes are not supported on this desktop.", NULL, false);
                 return;
             }
 

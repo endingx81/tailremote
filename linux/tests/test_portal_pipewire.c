@@ -227,8 +227,14 @@ static void test_portal_dup_pipewire_fd(void) {
     TR_CHECK((fcntl(dup_fd, F_GETFD) & FD_CLOEXEC) != 0);
     close(dup_fd);
 
+    int taken_fd = tr_portal_session_open_pw_fd(&ps);
+    TR_CHECK(taken_fd == pipefds[0]);
+    TR_CHECK(ps.pw_fd == -1);
+    TR_CHECK(tr_portal_session_open_pw_fd(&ps) == -1);
+
     atomic_store(&ps.open, false);
     TR_CHECK(tr_portal_session_dup_pipewire_fd(&ps) == -1);
+    TR_CHECK(tr_portal_session_open_pw_fd(&ps) == -1);
 
     close(pipefds[0]);
     close(pipefds[1]);
@@ -236,8 +242,60 @@ static void test_portal_dup_pipewire_fd(void) {
     pthread_mutex_destroy(&ps.mu);
 }
 
+static void test_virtual_restore_token_isolation(void) {
+    char tmpdir[] = "/tmp/tr-portal-vtok-XXXXXX";
+    TR_CHECK(mkdtemp(tmpdir) != NULL);
+
+    TR_CHECK(setenv("XDG_CONFIG_HOME", tmpdir, 1) == 0);
+    unsetenv("TAILREMOTE_PORTAL_TOKEN_PATH");
+    unsetenv("TAILREMOTE_PORTAL_VIRTUAL_TOKEN_PATH");
+
+    char phys_path[512] = {0};
+    char virt_path[512] = {0};
+    TR_CHECK(tr_portal_token_path(phys_path, sizeof(phys_path)));
+    TR_CHECK(tr_portal_virtual_token_path(virt_path, sizeof(virt_path)));
+    TR_CHECK(strstr(phys_path, "/portal_restore_token") != NULL);
+    TR_CHECK(strstr(virt_path, "/portal_virtual_restore_token") != NULL);
+    TR_CHECK(strcmp(phys_path, virt_path) != 0);
+
+    char cfg_dir[512];
+    snprintf(cfg_dir, sizeof(cfg_dir), "%s/tailremote", tmpdir);
+    TR_CHECK(mkdir(cfg_dir, 0700) == 0);
+
+    TR_CHECK(tr_portal_token_save("phys-token-111"));
+    TR_CHECK(tr_portal_virtual_token_save("virt-token-222"));
+
+    struct stat st;
+    TR_CHECK(stat(virt_path, &st) == 0);
+    TR_CHECK((st.st_mode & 0777) == 0600);
+
+    char out[256] = {0};
+    TR_CHECK(tr_portal_token_load(out, sizeof(out)));
+    TR_CHECK(strcmp(out, "phys-token-111") == 0);
+    TR_CHECK(tr_portal_virtual_token_load(out, sizeof(out)));
+    TR_CHECK(strcmp(out, "virt-token-222") == 0);
+
+    tr_portal_token_clear();
+    TR_CHECK(!tr_portal_token_load(out, sizeof(out)));
+    TR_CHECK(tr_portal_virtual_token_load(out, sizeof(out)));
+    TR_CHECK(strcmp(out, "virt-token-222") == 0);
+
+    tr_portal_virtual_token_clear();
+    TR_CHECK(!tr_portal_virtual_token_load(out, sizeof(out)));
+
+    char lock1[520], lock2[520];
+    snprintf(lock1, sizeof(lock1), "%s.lock", phys_path);
+    snprintf(lock2, sizeof(lock2), "%s.lock", virt_path);
+    (void)unlink(lock1);
+    (void)unlink(lock2);
+    (void)rmdir(cfg_dir);
+    (void)rmdir(tmpdir);
+    unsetenv("XDG_CONFIG_HOME");
+}
+
 int main(void) {
     test_restore_token_persistence();
+    test_virtual_restore_token_isolation();
     test_pipewire_format_and_layout();
     test_portal_input_release();
     test_portal_dup_pipewire_fd();
