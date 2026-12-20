@@ -28,10 +28,10 @@ final class AccessLogTests: XCTestCase {
         XCTAssertFalse(hostile.contains("\u{2028}"))
     }
 
-    func testFileIsPrivateRotatesAndTailsAcrossBothFiles() throws {
+    func testNothingIsEverDeletedAndTailReadsBackThroughEveryFile() throws {
         let url = root.appendingPathComponent("logs/access.log")
         let log = AccessLog(url: url, maxBytes: 400)
-        for index in 0..<12 {
+        for index in 0..<30 {
             log.record("login-failed", ["peer": "100.64.0.\(index)", "n": String(index)])
         }
         log.flush()
@@ -43,15 +43,32 @@ final class AccessLogTests: XCTestCase {
         XCTAssertEqual(fileMode.intValue, 0o600)
         XCTAssertEqual(folderMode.intValue, 0o700)
 
-        let current = try String(contentsOf: url, encoding: .utf8)
-        let rotated = try String(contentsOf: url.appendingPathExtension("1"), encoding: .utf8)
-        XCTAssertLessThanOrEqual(current.utf8.count, 400)
-        XCTAssertLessThanOrEqual(rotated.utf8.count, 400)
+        // The full files are set aside, each private and within the size, and all stay.
+        let folder = url.deletingLastPathComponent()
+        let setAside = try manager.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("access.log.") }.sorted()
+        XCTAssertGreaterThanOrEqual(setAside.count, 2)
+        for name in setAside + ["access.log"] {
+            let path = folder.appendingPathComponent(name).path
+            let attributes = try manager.attributesOfItem(atPath: path)
+            XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600, name)
+            XCTAssertLessThanOrEqual((attributes[.size] as? NSNumber)?.intValue ?? .max, 400, name)
+        }
+        // Every line written is still there, in order.
+        let everything = log.tail(1000)
+        XCTAssertEqual(everything.count, 30)
+        for (index, line) in everything.enumerated() {
+            XCTAssertTrue(line.hasSuffix("n=\(index)"), line)
+        }
+        // A file left by a version that kept one older file is read as the oldest.
+        try Data("2026-01-01T00:00:00+09:00 login-ok peer=100.64.0.1 n=legacy\n".utf8)
+            .write(to: url.appendingPathExtension("1"))
+        XCTAssertTrue(try XCTUnwrap(log.tail(1000).first).hasSuffix("n=legacy"))
+        XCTAssertEqual(log.tail(1000).count, 31)
 
         let tail = log.tail(5)
         XCTAssertEqual(tail.count, 5)
-        XCTAssertTrue(try XCTUnwrap(tail.first).hasSuffix("n=7"))
-        XCTAssertTrue(try XCTUnwrap(tail.last).hasSuffix("n=11"))
+        XCTAssertTrue(try XCTUnwrap(tail.first).hasSuffix("n=25"))
+        XCTAssertTrue(try XCTUnwrap(tail.last).hasSuffix("n=29"))
         XCTAssertTrue(log.tail(0).isEmpty)
         XCTAssertTrue(AccessLog(url: root.appendingPathComponent("missing.log")).tail(3).isEmpty)
     }

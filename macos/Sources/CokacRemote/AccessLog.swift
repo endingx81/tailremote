@@ -8,14 +8,15 @@ import Foundation
 ///     2026-12-19T21:30:05+09:00 login-ok peer=100.64.0.9
 ///
 /// It never holds a password, a session token, anything typed or shown, or a file name.
-/// The file is private to the user (0600 in a 0700 folder) and is kept small: when it
-/// passes `maxBytes` it becomes `access.log.1`, replacing the previous one.
+/// The file is private to the user (0600 in a 0700 folder). Nothing in it is ever
+/// deleted: when it passes `maxBytes` it is set aside under a name that carries the time,
+/// `access.log.20261220-213005-123`, and a new file is started. The files set aside stay
+/// until the user removes them.
 ///
-/// Because old lines are dropped to make room, events that someone can cause at will
-/// without signing in (a refused sign-in attempt, a refused request) must not be able to
-/// fill the file and push real sign-ins out of it. Those go through `recordRepeating`,
-/// which writes the first one at once and then at most one line per `repeatInterval`
-/// saying how many more there were.
+/// Because the log only grows, events that someone can cause at will without signing in
+/// (a refused sign-in attempt, a refused request) must not be able to grow it without
+/// limit. Those go through `recordRepeating`, which writes the first one at once and
+/// then at most one line per `repeatInterval` saying how many more there were.
 final class AccessLog: @unchecked Sendable {
     /// `~/Library/Logs/CokacRemote/access.log`, where macOS apps keep their logs and
     /// Console.app lists them. `COKACREMOTE_ACCESS_LOG_PATH` overrides it.
@@ -68,7 +69,30 @@ final class AccessLog: @unchecked Sendable {
         self.repeatInterval = repeatInterval
     }
 
-    private var previousURL: URL { url.appendingPathExtension("1") }
+    /// The files set aside when the log grew past `maxBytes`, oldest first. Their names
+    /// are the log's name followed by the time they were set aside, so they sort by age;
+    /// `access.log.1`, left by versions that kept a single older file, sorts before them.
+    private func archives() -> [URL] {
+        let folder = url.deletingLastPathComponent()
+        let prefix = url.lastPathComponent + "."
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.filter { $0.hasPrefix(prefix) }.sorted().map { folder.appendingPathComponent($0) }
+    }
+
+    /// A name for the file being set aside that no existing file has.
+    private func newArchiveURL(at date: Date = Date()) -> URL {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
+        let base = url.path + "." + formatter.string(from: date)
+        var candidate = base
+        var attempt = 1
+        while FileManager.default.fileExists(atPath: candidate) {
+            candidate = base + "-" + String(format: "%04d", attempt)
+            attempt += 1
+        }
+        return URL(fileURLWithPath: candidate)
+    }
 
     /// Records one event. Returns at once; the write happens on a background queue.
     /// Fields with a nil or empty value are left out.
@@ -140,14 +164,17 @@ final class AccessLog: @unchecked Sendable {
         }
     }
 
-    /// The newest `count` lines, oldest first, read across the rotated file too.
+    /// The newest `count` lines, oldest first, read back through the files set aside as
+    /// far as needed.
     func tail(_ count: Int) -> [String] {
         queue.sync {
             guard count > 0 else { return [] }
             var lines: [String] = []
-            for file in [previousURL, url] {
+            for file in (archives() + [url]).reversed() {
                 guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
-                lines.append(contentsOf: text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init))
+                lines.insert(
+                    contentsOf: text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init), at: 0)
+                if lines.count >= count { break }
             }
             return Array(lines.suffix(count))
         }
@@ -203,8 +230,8 @@ final class AccessLog: @unchecked Sendable {
                                         attributes: [.posixPermissions: 0o700])
             let size = ((try? manager.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0
             if size > 0, size + data.count > maxBytes {
-                try? manager.removeItem(at: previousURL)
-                try manager.moveItem(at: url, to: previousURL)
+                // Set the full file aside. It is never deleted.
+                try manager.moveItem(at: url, to: newArchiveURL())
             }
             if !manager.fileExists(atPath: url.path) {
                 guard manager.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
