@@ -346,6 +346,33 @@ final class PreLoginAccessTests: XCTestCase {
         XCTAssertTrue(PreLoginAccess.isEnabled(paths: paths))
     }
 
+    func testALinkInPlaceOfTheAppIsNeverWhatRunsAtTheLoginWindow() throws {
+        func isLink(_ url: URL) -> Bool {
+            var info = stat()
+            return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFLNK
+        }
+        // The installed path is a link to the app: the app is copied, not the link.
+        let link = root.appendingPathComponent("Applications/Linked.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: bundle)
+        source.bundle = link
+        try PreLoginAccess.installAgent(source: source, paths: paths)
+        XCTAssertFalse(isLink(paths.appCopy))
+        XCTAssertTrue(PreLoginAccess.isRealCopy(paths.appCopy))
+        XCTAssertEqual(try Data(contentsOf: paths.appCopy.appendingPathComponent("Contents/build")), Data("1".utf8))
+
+        // The program inside the app is a link to something else: refused, and the copy
+        // already in place stays.
+        let program = bundle.appendingPathComponent(PreLoginAccess.executableRelativePath)
+        let elsewhere = root.appendingPathComponent("elsewhere")
+        try Data("#!/bin/sh\n".utf8).write(to: elsewhere)
+        try FileManager.default.removeItem(at: program)
+        try FileManager.default.createSymbolicLink(at: program, withDestinationURL: elsewhere)
+        try Data("2".utf8).write(to: bundle.appendingPathComponent("Contents/build"))
+        XCTAssertThrowsError(try PreLoginAccess.installAgent(source: source, paths: paths))
+        XCTAssertEqual(try Data(contentsOf: paths.appCopy.appendingPathComponent("Contents/build")), Data("1".utf8))
+        XCTAssertTrue(PreLoginAccess.isRealCopy(paths.appCopy))
+    }
+
     func testTheCopyFollowsAGenuineUpdateAndIsLeftAloneOtherwise() throws {
         XCTAssertEqual(command(["op": "enable", "authorization": Self.proof])?["ok"] as? Bool, true)
         let copiedBuild = paths.appCopy.appendingPathComponent("Contents/build")

@@ -62,9 +62,17 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# The program launchd runs for the daemon, as launchd itself reports it.
+# The program running as the daemon: what launchd reports, or, where launchd does not
+# answer an ordinary user about system jobs, the root process itself.
 daemon_program() {
-  launchctl print "system/$LABEL" 2>/dev/null | awk -F' = ' '/^[[:space:]]*program = /{print $2; exit}'
+  local listing program
+  listing=$(launchctl print "system/$LABEL" 2>/dev/null || true)
+  program=$(awk -F' = ' '/^[[:space:]]*program = /{print $2; exit}' <<< "$listing")
+  if [[ -z "$program" ]]; then
+    listing=$(ps -axo user=,command= 2>/dev/null || true)
+    program=$(awk '$1 == "root" && $NF == "--daemon" && /CokacRemote/ { $1 = ""; sub(/^ /, ""); sub(/ --daemon$/, ""); print; exit }' <<< "$listing")
+  fi
+  printf '%s' "$program"
 }
 
 find_app() {
@@ -109,8 +117,10 @@ inspect() {
   show_path_owners "$app/$EXECUTABLE"
   say
   say "Signature:"
-  codesign -dv --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|TeamIdentifier|Authority|CodeDirectory|Runtime Version)' | sed 's/^/  /' || true
-  if codesign -dv "$app" 2>&1 | grep -q 'flags=.*runtime'; then
+  local signature
+  signature=$(codesign -dv --verbose=2 "$app" 2>&1 || true)
+  grep -E '^(Identifier|TeamIdentifier|Authority|CodeDirectory|Runtime Version)' <<< "$signature" | sed 's/^/  /' || true
+  if grep -q 'flags=.*runtime' <<< "$signature"; then
     say "  hardened runtime: yes"
   else
     say "  hardened runtime: NO"
@@ -130,11 +140,16 @@ inspect() {
   fi
   say
   if [[ -w "$app/Contents/MacOS" ]]; then
-    say "Result: you can write into the app without root, so question 1 is open."
+    say "Result: this program can write into the app without root, so question 1 is open."
     say "        Run: scripts/verify-root-daemon.sh swap-test --yes"
+  elif [[ "$(stat -f '%u' "$app/Contents/MacOS")" == "$(id -u)" ]]; then
+    say "Result: you own the app, yet macOS reports it as not writable by this program."
+    say "        That is App Management protection (Privacy & Security > App Management),"
+    say "        which holds only for programs that have not been allowed there."
+    say "        Run: scripts/verify-root-daemon.sh swap-test --yes   to see what it stops."
   else
-    say "Result: you cannot write into the app without root. Question 1 does not arise"
-    say "        for this installation."
+    say "Result: the app belongs to another user and you cannot write into it without"
+    say "        root. Question 1 does not arise for this installation."
   fi
 }
 

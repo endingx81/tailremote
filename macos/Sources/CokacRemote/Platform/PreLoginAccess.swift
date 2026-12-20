@@ -153,6 +153,20 @@ enum PreLoginAccess {
     /// it. The copy is checked rather than the original, so nothing can be swapped in
     /// between the check and the use. An existing copy stays in place if the new one
     /// fails the check.
+    /// Whether a copied app is a folder holding its program as an ordinary file, with no
+    /// symbolic link standing in for the app, its `Contents`, or the program.
+    static func isRealCopy(_ app: URL) -> Bool {
+        func kind(_ url: URL) -> mode_t? {
+            var info = stat()
+            return lstat(url.path, &info) == 0 ? info.st_mode & S_IFMT : nil
+        }
+        let program = app.appendingPathComponent(executableRelativePath)
+        return kind(app) == S_IFDIR
+            && kind(app.appendingPathComponent("Contents")) == S_IFDIR
+            && kind(program.deletingLastPathComponent()) == S_IFDIR
+            && kind(program) == S_IFREG
+    }
+
     static func installAgent(source: Source, paths: Paths = .system) throws {
         let manager = FileManager.default
         guard let bundle = source.bundle,
@@ -175,7 +189,13 @@ enum PreLoginAccess {
         }
         let staging = folder.appendingPathComponent("staging-\(UUID().uuidString).app")
         defer { try? manager.removeItem(at: staging) }
-        try manager.copyItem(at: bundle, to: staging)
+        // Copy the app itself, never a link to it. `copyItem` copies a symbolic link as a
+        // link, and the signature check below follows links, so a link in place of the
+        // app would pass and leave root running a program from wherever it points.
+        try manager.copyItem(at: bundle.resolvingSymlinksInPath(), to: staging)
+        guard isRealCopy(staging) else {
+            throw PreLoginError("The installed CokacRemote is a link rather than the app itself, so it was not set up to run at the login window.")
+        }
         guard source.isGenuine(staging) else {
             throw PreLoginError("The installed CokacRemote does not carry this app's signature, so it was not set up to run at the login window.")
         }
