@@ -50,9 +50,9 @@ extension TailRTCSession {
             }
         }
         let sdpLevel = maxRecvLevelId ?? levelId
-        let verified = verifiedClientLevel.flatMap { CaptureLimits.hevcLevels.keys.contains($0) ? $0 : nil }
+        let verified = verifiedClientLevel.flatMap { $0 >= CaptureLimits.minHEVCLevel ? $0 : nil }
         if let effectiveLevel = [sdpLevel, verified].compactMap({ $0 }).max() {
-            let key = CaptureLimits.hevcLevels.keys.filter { $0 <= effectiveLevel }.max() ?? CaptureLimits.hevcLevels.keys.min()!
+            let key = CaptureLimits.hevcLevels.keys.filter { $0 <= effectiveLevel }.max() ?? CaptureLimits.minHEVCLevel
             return CaptureLimits.hevcLevels[key]!
         }
         return CaptureLimits.hevcLevels[153]!
@@ -61,7 +61,9 @@ extension TailRTCSession {
     static func resolveH264ProfileAndLimits(_ profileID: String) -> (CFString, CaptureLimits) {
         let lower = profileID.lowercased()
         let levelHex = lower.count == 6 ? String(lower.suffix(2)) : "32"
-        let limits = (H264HighLevel.formats["6400" + levelHex] ?? H264HighLevel.formats["640032"]!).captureLimits
+        let levelIdc = Int(levelHex, radix: 16) ?? 0x32
+        let matched = H264HighLevel.floorMatch(levelIdc)
+        let limits = matched.captureLimits
 
         let profileIdc = lower.count == 6 ? String(lower.prefix(2)) : "64"
         let vtProfile: CFString
@@ -93,7 +95,7 @@ extension TailRTCSession {
             default:   vtProfile = kVTProfileLevel_H264_Main_AutoLevel
             }
         case "64":
-            vtProfile = (H264HighLevel.formats["6400" + levelHex] ?? H264HighLevel.formats["640032"]!).profile
+            vtProfile = levelIdc > 0x34 ? kVTProfileLevel_H264_High_AutoLevel : matched.profile
         default:
             vtProfile = kVTProfileLevel_H264_Baseline_AutoLevel
         }

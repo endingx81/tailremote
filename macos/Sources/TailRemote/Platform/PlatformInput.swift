@@ -129,7 +129,7 @@ final class PlatformInputSession: NSObject {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false)
             if Self.modifierKeys.contains(key) { event?.type = .flagsChanged }
             event?.flags = []
-            event?.post(tap: .cghidEventTap)
+            if let event { postEvent(event) }
         }
         keysDown.removeAll()
         if !buttonsDown.isEmpty, let point = CGEvent(source: nil)?.location ?? lastPointerLocation {
@@ -632,7 +632,6 @@ final class PlatformInputSession: NSObject {
     }()
 
     private func postMagnify(at point: CGPoint, phase: Int64, amount: Double) {
-        // CoreGraphics gesture fields used by WebKit's macOS event tests.
         guard let event = CGEvent(source: nil) else { return }
         event.type = CGEventType(rawValue: 29)!
         event.location = point
