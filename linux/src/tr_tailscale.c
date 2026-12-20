@@ -140,6 +140,11 @@ static bool resolve_trusted_tailscale_bin(char *out, size_t cap) {
     return false;
 }
 
+bool tr_tailscale_is_installed(void) {
+    char ts_bin[PATH_MAX];
+    return resolve_trusted_tailscale_bin(ts_bin, sizeof(ts_bin));
+}
+
 #ifdef TR_TAILSCALE_TEST_HOOKS
 #define TR_TS_TESTABLE
 #else

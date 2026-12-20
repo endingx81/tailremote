@@ -269,6 +269,15 @@ struct TSAccess: Sendable {
         return true
     }
 
+    static func isInstalled(candidates: [String] = defaultCandidatePaths) -> Bool {
+        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+            if isTrustedExecutable(at: path) {
+                return true
+            }
+        }
+        return false
+    }
+
     static func resolveExecutable(candidates: [String] = defaultCandidatePaths) throws -> String {
         for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
             guard isTrustedExecutable(at: path) else { continue }

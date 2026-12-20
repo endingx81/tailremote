@@ -338,6 +338,37 @@ int main() {
         CHECK(!resolveTailscale(tsExpected));
     }
 
+    {
+        auto emptyDoc = JsonDoc::parse("{}");
+        auto unsetNoTS = parseDirectConfig(emptyDoc.root(), false);
+        CHECK(unsetNoTS.enabled);
+        CHECK(unsetNoTS.port == DirectConfig::kDefaultPort);
+
+        auto unsetWithTS = parseDirectConfig(emptyDoc.root(), true);
+        CHECK(!unsetWithTS.enabled);
+        CHECK(unsetWithTS.port == DirectConfig::kDefaultPort);
+
+        auto missingBoolDoc = JsonDoc::parse(R"({"directNetwork":{"port":8444}})");
+        CHECK(parseDirectConfig(missingBoolDoc.root(), false).enabled);
+        CHECK(!parseDirectConfig(missingBoolDoc.root(), true).enabled);
+
+        auto explicitFalseDoc = JsonDoc::parse(R"({"directNetwork":{"enabled":false,"port":7444,"token":"A3K9M7"}})");
+        auto explicitFalseNoTS = parseDirectConfig(explicitFalseDoc.root(), false);
+        CHECK(!explicitFalseNoTS.enabled);
+        CHECK(explicitFalseNoTS.token == "A3K9M7");
+
+        auto partialFalseDoc = JsonDoc::parse(R"({"directNetwork":{"enabled":false}})");
+        auto partialFalseNoTS = parseDirectConfig(partialFalseDoc.root(), false);
+        CHECK(!partialFalseNoTS.enabled);
+        CHECK(partialFalseNoTS.port == DirectConfig::kDefaultPort);
+
+        auto explicitTrueDoc = JsonDoc::parse(R"({"directNetwork":{"enabled":true,"port":8444,"token":"B4M7N9"}})");
+        auto explicitTrueWithTS = parseDirectConfig(explicitTrueDoc.root(), true);
+        CHECK(explicitTrueWithTS.enabled);
+        CHECK(explicitTrueWithTS.port == 8444);
+        CHECK(explicitTrueWithTS.token == "B4M7N9");
+    }
+
     std::puts("test_direct_network: ALL PASSED");
     return 0;
 }

@@ -40,6 +40,8 @@ typedef struct {
     size_t peer_count;
 } tr_ts_status_t;
 
+bool tr_tailscale_is_installed(void);
+
 /* Query `tailscale status --json` and populate *out. Returns 0 if running, -1 otherwise. */
 int tr_tailscale_query(tr_ts_status_t *out, uint16_t https_port);
 

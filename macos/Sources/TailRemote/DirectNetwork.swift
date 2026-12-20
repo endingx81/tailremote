@@ -351,13 +351,24 @@ enum SettingsStore {
         return support.appending(path: "TailRemote/settings.json")
     }
 
-    static func loadDirectNetwork(from url: URL = defaultURL) -> DirectNetworkConfig {
-        guard let sub = readDictionary(from: url)["directNetwork"] as? [String: Any],
-              var decoded = DirectNetworkConfig(dictionary: sub) else {
-            return DirectNetworkConfig()
+    static func loadDirectNetwork(
+        from url: URL = defaultURL,
+        tailscaleInstalled: () -> Bool = { TSAccess.isInstalled() }
+    ) -> DirectNetworkConfig {
+        let root = readDictionary(from: url)
+        if let sub = root["directNetwork"] as? [String: Any] {
+            if var decoded = DirectNetworkConfig(dictionary: sub) {
+                if decoded.port == 0 { decoded.port = DirectNetworkConfig.defaultPort }
+                return decoded
+            }
+            if let enabled = JSONObject.bool(sub, "enabled") {
+                let port = JSONObject.int(sub, "port").flatMap { (1...65535).contains($0) ? UInt16($0) : nil }
+                    ?? DirectNetworkConfig.defaultPort
+                let token = (sub["token"] as? String) ?? ""
+                return DirectNetworkConfig(enabled: enabled, port: port, token: token)
+            }
         }
-        if decoded.port == 0 { decoded.port = DirectNetworkConfig.defaultPort }
-        return decoded
+        return DirectNetworkConfig(enabled: !tailscaleInstalled())
     }
 
     static func saveDirectNetwork(_ config: DirectNetworkConfig, to url: URL = defaultURL) throws {
