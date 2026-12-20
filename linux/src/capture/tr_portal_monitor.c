@@ -422,12 +422,15 @@ static void *portal_monitor_thread_main(void *arg) {
     }
 
     while (!atomic_load(&ps->monitor_stop) && atomic_load(&ps->open)) {
+        int eis_fd = -1;
         int bus_fd = -1;
         short bus_events = 0;
         bool notify_closed = false;
 
 #ifdef TAILREMOTE_HAS_SDBUS
         pthread_mutex_lock(&ps->mu);
+        tr_portal_eis_dispatch(ps);
+        eis_fd = tr_portal_eis_fd(ps);
         if (ps->bus && atomic_load(&ps->open)) {
             int pr = 0;
             while ((pr = sd_bus_process(ps->bus, NULL)) > 0) {
@@ -480,7 +483,7 @@ static void *portal_monitor_thread_main(void *arg) {
             }
         }
 
-        struct pollfd pfds[3];
+        struct pollfd pfds[4];
         nfds_t nfds = 0;
         int idx_wake = -1;
         int idx_wl = -1;
@@ -491,6 +494,9 @@ static void *portal_monitor_thread_main(void *arg) {
             pfds[nfds].events = POLLIN;
             pfds[nfds].revents = 0;
             nfds++;
+        }
+        if (eis_fd >= 0) {
+            pfds[nfds++] = (struct pollfd){.fd = eis_fd, .events = POLLIN};
         }
         if (bus_fd >= 0) {
             pfds[nfds].fd = bus_fd;

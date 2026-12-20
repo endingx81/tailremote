@@ -277,6 +277,10 @@ static bool portal_call_and_wait(sd_bus *bus, sd_bus_message *call,
     sd_bus_error err = SD_BUS_ERROR_NULL;
     sd_bus_message *reply = NULL;
     r = sd_bus_call(bus, call, (uint64_t)TR_PORTAL_STEP_TIMEOUT_MS * 1000ULL, &err, &reply);
+    if (r < 0) {
+        fprintf(stderr, "[portal] %s failed: %s\n",
+                sd_bus_message_get_member(call), err.message ? err.message : strerror(-r));
+    }
     sd_bus_error_free(&err);
     if (r < 0) {
         sd_bus_slot_unref(slot);
@@ -300,6 +304,10 @@ static bool portal_call_and_wait(sd_bus *bus, sd_bus_message *call,
 
     bool ok = wait_for_portal_response(bus, resp, timeout_ms);
     sd_bus_slot_unref(slot);
+    if (!ok) {
+        fprintf(stderr, "[portal] %s response: %s (%u)\n",
+                sd_bus_message_get_member(call), resp->done ? "rejected" : "timeout", resp->response);
+    }
     return ok;
 }
 
@@ -579,6 +587,10 @@ static tr_portal_session_t *portal_session_open_impl(bool show_cursor, bool virt
         return NULL;
     }
 
+    if (virtual_display && !tr_portal_eis_open(ps)) {
+        tr_portal_session_unref(ps);
+        return NULL;
+    }
     tr_portal_monitor_start(ps);
     return ps;
 #endif
@@ -632,6 +644,7 @@ void tr_portal_session_unref(tr_portal_session_t *ps) {
         return;
     }
     tr_portal_session_close(ps);
+    tr_portal_eis_close(ps);
 #ifdef TAILREMOTE_HAS_SDBUS
     if (ps->closed_slot) {
         sd_bus_slot_unref(ps->closed_slot);

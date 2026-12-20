@@ -41,6 +41,9 @@ struct tr_portal_session {
     bool has_stream_pos;
     int32_t stream_x;
     int32_t stream_y;
+    struct ei *eis;
+    struct ei_device *eis_pointer;
+    uint32_t eis_sequence;
     int pw_fd;
     uint32_t stream_node_id;
     atomic_uint_fast64_t stream_size_packed;
@@ -86,3 +89,9 @@ void tr_portal_session_notify_closed(tr_portal_session_t *ps);
 #ifdef TAILREMOTE_HAS_SDBUS
 extern const tr_portal_input_ops_t tr_portal_sdbus_input_ops;
 #endif
+
+bool tr_portal_eis_open(tr_portal_session_t *ps);
+void tr_portal_eis_close(tr_portal_session_t *ps);
+void tr_portal_eis_dispatch(tr_portal_session_t *ps);
+int tr_portal_eis_fd(tr_portal_session_t *ps);
+int tr_portal_eis_motion(tr_portal_session_t *ps, double x, double y);

@@ -65,6 +65,13 @@ static void ops_stream_size(void *ctx, uint32_t *w, uint32_t *h) {
 
 static int ops_pointer_motion_abs(void *ctx, double x, double y) {
     tr_portal_session_t *ps = (tr_portal_session_t *)ctx;
+    if (ps->is_virtual) {
+        pthread_mutex_lock(&ps->mu);
+        int r = tr_portal_eis_motion(ps, x, y);
+        pthread_mutex_unlock(&ps->mu);
+        tr_portal_monitor_wake(ps);
+        return r;
+    }
     return portal_notify_call(ctx, "NotifyPointerMotionAbsolute", "udd", ps->stream_node_id, x, y);
 }
 

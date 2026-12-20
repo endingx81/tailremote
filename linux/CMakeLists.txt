@@ -32,6 +32,7 @@ pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
 pkg_check_modules(SYSTEMD QUIET IMPORTED_TARGET libsystemd)
+pkg_check_modules(LIBEI QUIET IMPORTED_TARGET libei-1.0>=1.1)
 
 set(TR_WL_GENERATED_HDRS "")
 set(TR_WL_GENERATED_SRCS "")
@@ -149,6 +150,7 @@ set(TR_LINUX_SOURCES
   src/capture/tr_portal_session.c
   src/capture/tr_portal_virtual.c
   src/capture/tr_portal_monitor.c
+  src/capture/tr_portal_eis.c
   src/capture/tr_portal_dbus_input.c
   src/capture/tr_capture_pipewire.c
   src/capture/tr_capture_pipewire_cursor.c
@@ -463,6 +465,7 @@ if(BUILD_TESTING)
     src/capture/tr_portal_session.c
     src/capture/tr_portal_virtual.c
     src/capture/tr_portal_monitor.c
+    src/capture/tr_portal_eis.c
     src/capture/tr_portal_dbus_input.c
     src/capture/tr_capture_pipewire.c
     src/capture/tr_capture_pipewire_cursor.c
@@ -571,4 +574,13 @@ if(BUILD_TESTING)
         --host $<TARGET_FILE:tailhttp_test_host>
     )
   endif()
+endif()
+
+if(LIBEI_FOUND AND SYSTEMD_FOUND)
+  foreach(target tailremote test_portal_pipewire)
+    if(TARGET ${target})
+      target_compile_definitions(${target} PRIVATE TAILREMOTE_HAS_LIBEI=1)
+      target_link_libraries(${target} PRIVATE PkgConfig::LIBEI)
+    endif()
+  endforeach()
 endif()

@@ -110,7 +110,7 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
             view.setUint8(1, 0x00);
             view.setUint16(2, x, true);
             view.setUint16(4, y, true);
-            view.setUint32(6, seq, true);
+            view.setUint32(6, ++s.pointerSeq, true);
             try { ch.send(buf); } catch {}
           };
 
@@ -272,7 +272,8 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
                     if (checkResp?.ok) {
                       const checkStatus = await checkResp.json().catch(() => null);
                       const checkDisplays = Array.isArray(checkStatus?.displays) ? checkStatus.displays : [];
-                      if (!checkDisplays.some((d) => d && d.id === vdispId)) {
+                      if (!checkDisplays.some((d) => d &&
+                        (d.id === vdispId || !displays.some((old) => old && old.id === d.id)))) {
                         stillPresent = false;
                         break;
                       }

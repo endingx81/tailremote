@@ -25,7 +25,7 @@ def run_video_cadence_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
           }
 
           const step = Math.max(1, Math.round(65535 / Math.max(1, video.videoWidth || 1920)));
-          let seq = 1000;
+          s.pointerSeq = Math.max(s.pointerSeq || 0, 1000);
           let toggle = false;
           let totalFrames = 0;
           const allNows = [];
@@ -41,7 +41,7 @@ def run_video_cadence_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
             view.setUint8(1, 0x00);
             view.setUint16(2, toggle ? (32768 + step) : 32768, true);
             view.setUint16(4, 32768, true);
-            view.setUint32(6, seq++, true);
+            view.setUint32(6, ++s.pointerSeq, true);
             toggle = !toggle;
             try { ch.send(buf); } catch (_) {}
           };

@@ -173,6 +173,7 @@ def resolve_viewer_target(url: str) -> tuple[str, Callable[[], None]]:
 PRELOAD_SCRIPT = r"""
 (() => {
   window.__smoke = {
+    pointerSeq: 0,
     peer: null,
     sessionId: null,
     channels: {},
@@ -257,6 +258,7 @@ class PageDiagnostics:
 # ---------------------------------------------------------------------------
 
 RELEASE_CHROME_FLAGS = [
+    "--window-size=1920,1080",
     "--autoplay-policy=no-user-gesture-required",
     "--ignore-certificate-errors",
     "--disable-background-timer-throttling",
@@ -322,6 +324,17 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
                   let v = null;
                   for (const s of stats.values()) {
                     if (s.type === 'inbound-rtp' && s.kind === 'video') { v = s; break; }
+                  }
+                  const ch = window.__smoke.channels.mouse;
+                  if (ch?.readyState === 'open' && Number(v?.framesDecoded) > 0) {
+                    const buf = new ArrayBuffer(10);
+                    const v = new DataView(buf);
+                    const seq = ++window.__smoke.pointerSeq;
+                    v.setUint8(0, 1);
+                    v.setUint16(2, seq % 2 ? 32768 : 33024, true);
+                    v.setUint16(4, 32768, true);
+                    v.setUint32(6, seq, true);
+                    ch.send(buf);
                   }
                   const codec = v?.codecId ? stats.get(v.codecId)?.mimeType : null;
                   const el = document.querySelector('video');
@@ -457,7 +470,7 @@ def run_smoke(args: argparse.Namespace) -> list[CheckResult]:
                 view.setUint8(1, 0x00);
                 view.setUint16(2, x, true);
                 view.setUint16(4, y, true);
-                view.setUint32(6, seq, true);
+                view.setUint32(6, ++s.pointerSeq, true);
                 target.send(buf);
               };
               const readCursor = () => {

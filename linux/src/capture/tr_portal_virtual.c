@@ -259,7 +259,12 @@ tr_portal_vdisp_caps_t tr_portal_detect_vdisp_caps(void) {
     if (desktop_contains_ci(desktop, "KDE") || desktop_contains_ci(desktop, "PLASMA")) {
         probe_kwin_version(&kwin_maj, &kwin_min);
     }
-    return tr_portal_eval_vdisp_caps(desktop, avail, kwin_maj, kwin_min);
+    tr_portal_vdisp_caps_t caps = tr_portal_eval_vdisp_caps(desktop, avail, kwin_maj, kwin_min);
+#ifndef TAILREMOTE_HAS_LIBEI
+    caps.virtual_displays = false;
+    caps.display_modes = false;
+#endif
+    return caps;
 }
 
 #define TR_PORTAL_VDISP_MAX_SLOTS 16
@@ -324,6 +329,15 @@ static void release_evicted(tr_portal_session_t *stale_ps,
 
 bool tr_portal_virtual_is_id(const char *id) {
     return id && (strcmp(id, TR_PORTAL_VIRTUAL_ID) == 0 || strcmp(id, "virtual") == 0);
+}
+
+bool tr_portal_virtual_matches_output(const char *id) {
+    pthread_mutex_lock(&g_vdisp_mu);
+    tr_portal_session_t *ps = g_portal_vdisp.session;
+    bool matches = id && ps && tr_portal_session_is_open(ps) &&
+                   ps->mapping_id[0] && strcmp(id, ps->mapping_id) == 0;
+    pthread_mutex_unlock(&g_vdisp_mu);
+    return matches;
 }
 
 int tr_portal_virtual_ensure(int width, int height, int fps, float scale,

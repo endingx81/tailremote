@@ -31,46 +31,7 @@ _Static_assert((uint32_t)TR_PW_SPA_FMT_BGRA == (uint32_t)SPA_VIDEO_FORMAT_BGRA, 
 
 #ifdef TAILREMOTE_HAS_PIPEWIRE
 
-struct tr_capture_pw {
-    atomic_int refcount;
-    tr_portal_session_t *portal;
-    atomic_int target_fps;
-    tr_frame_cb on_frame;
-    void *userdata;
-    atomic_bool dmabuf_disabled;
-    atomic_bool show_cursor;
-    atomic_bool stopping;
-
-    pthread_mutex_t ctrl_mu;
-    pthread_mutex_t size_mu;
-    pthread_cond_t size_cv;
-    uint32_t req_width;
-    uint32_t req_height;
-    uint32_t cur_width;
-    uint32_t cur_height;
-    uint64_t format_gen;
-
-    struct pw_thread_loop *loop;
-    pthread_t loop_tid;
-    atomic_bool has_loop_tid;
-    struct pw_context *ctx;
-    struct pw_core *core;
-    struct pw_stream *stream;
-    struct spa_hook stream_listener;
-    struct spa_source *revoke_event;
-
-    uint32_t width;
-    uint32_t height;
-    uint32_t drm_format;
-    uint64_t drm_modifier;
-    bool has_format;
-    bool has_modifier;
-
-    tr_pw_cursor_state_t cursor;
-    int32_t cursor_x;
-    int32_t cursor_y;
-    bool has_cursor_pos;
-};
+#include "tr_capture_pipewire_internal.h"
 
 static pthread_once_t g_pw_cap_init_once = PTHREAD_ONCE_INIT;
 static atomic_uint_fast64_t g_pw_dmabuf_seq = 1;
@@ -209,6 +170,10 @@ static void on_stream_param_changed(void *userdata, uint32_t id, const struct sp
         pw->has_modifier = false;
     }
 
+    if (pw->last_buffer) {
+        pw_stream_queue_buffer(pw->stream, pw->last_buffer);
+        pw->last_buffer = NULL;
+    }
     pw->width      = info.info.raw.size.width;
     pw->height     = info.info.raw.size.height;
     pw->drm_format = drm_fmt;
@@ -240,8 +205,9 @@ static void on_stream_add_buffer(void *userdata, struct pw_buffer *buffer) {
 }
 
 static void on_stream_remove_buffer(void *userdata, struct pw_buffer *buffer) {
-    (void)userdata;
+    tr_capture_pw_t *pw = userdata;
     if (buffer) {
+        if (pw->last_buffer == buffer) pw->last_buffer = NULL;
         buffer->user_data = NULL;
     }
 }
@@ -272,44 +238,8 @@ static void on_portal_session_closed_cb(void *userdata) {
     }
 }
 
-static void on_stream_process(void *userdata) {
-    tr_capture_pw_t *pw = (tr_capture_pw_t *)userdata;
-    if (!pw || !pw->stream || atomic_load(&pw->stopping) ||
-        !tr_portal_session_is_open(pw->portal)) {
-        return;
-    }
-    if (!atomic_load_explicit(&pw->has_loop_tid, memory_order_relaxed)) {
-        pw->loop_tid = pthread_self();
-        atomic_store_explicit(&pw->has_loop_tid, true, memory_order_release);
-    }
-
-    struct pw_buffer *b = pw_stream_dequeue_buffer(pw->stream);
-    if (!b) {
-        return;
-    }
-    for (;;) {
-        struct pw_buffer *next = pw_stream_dequeue_buffer(pw->stream);
-        if (!next) {
-            break;
-        }
-        pw_stream_queue_buffer(pw->stream, b);
-        b = next;
-    }
-
-    if (!pw->has_format || !pw->on_frame || !b->buffer || b->buffer->n_datas < 1) {
-        pw_stream_queue_buffer(pw->stream, b);
-        return;
-    }
-
+static void emit_buffer(tr_capture_pw_t *pw, struct pw_buffer *b) {
     struct spa_data *d = &b->buffer->datas[0];
-    if (!d->chunk || (d->chunk->flags & SPA_CHUNK_FLAG_CORRUPTED) != 0) {
-        pw_stream_queue_buffer(pw->stream, b);
-        return;
-    }
-
-    tr_pw_update_cursor_meta(&pw->cursor, b->buffer,
-                             &pw->cursor_x, &pw->cursor_y, &pw->has_cursor_pos);
-
     tr_frame_t frame;
     memset(&frame, 0, sizeof(frame));
     frame.width      = pw->width;
@@ -376,7 +306,45 @@ static void on_stream_process(void *userdata) {
         }
     }
 
-    pw_stream_queue_buffer(pw->stream, b);
+}
+
+static void on_pw_settle_event(void *userdata, uint64_t count) {
+    (void)count;
+    tr_capture_pw_t *pw = userdata;
+    if (!atomic_load(&pw->stopping) && pw->last_buffer) {
+        emit_buffer(pw, pw->last_buffer);
+    }
+}
+
+static void on_stream_process(void *userdata) {
+    tr_capture_pw_t *pw = (tr_capture_pw_t *)userdata;
+    if (!pw || !pw->stream || atomic_load(&pw->stopping) ||
+        !tr_portal_session_is_open(pw->portal)) {
+        return;
+    }
+    if (!atomic_load_explicit(&pw->has_loop_tid, memory_order_relaxed)) {
+        pw->loop_tid = pthread_self();
+        atomic_store_explicit(&pw->has_loop_tid, true, memory_order_release);
+    }
+
+    struct pw_buffer *b;
+    while ((b = pw_stream_dequeue_buffer(pw->stream))) {
+        if (!pw->has_format || !pw->on_frame || !b->buffer || b->buffer->n_datas < 1) {
+            pw_stream_queue_buffer(pw->stream, b);
+            continue;
+        }
+        tr_pw_update_cursor_meta(&pw->cursor, b->buffer,
+                                 &pw->cursor_x, &pw->cursor_y, &pw->has_cursor_pos);
+        struct spa_data *d = &b->buffer->datas[0];
+        if (d->chunk && d->chunk->size > 0 &&
+            !(d->chunk->flags & SPA_CHUNK_FLAG_CORRUPTED)) {
+            if (pw->last_buffer) pw_stream_queue_buffer(pw->stream, pw->last_buffer);
+            pw->last_buffer = b;
+        } else {
+            pw_stream_queue_buffer(pw->stream, b);
+        }
+    }
+    if (pw->last_buffer) emit_buffer(pw, pw->last_buffer);
 }
 
 static const struct pw_stream_events k_pw_stream_events = {
@@ -487,6 +455,9 @@ tr_capture_pw_t *tr_capture_pw_create_ex(tr_portal_session_t *portal,
     if (pw_stream_connect(pw->stream, PW_DIRECTION_INPUT, node_id, flags, params, n_params) < 0) {
         goto fail_locked;
     }
+    pw->settle_event = pw_loop_add_event(pw_thread_loop_get_loop(pw->loop),
+                                          on_pw_settle_event, pw);
+    if (!pw->settle_event) goto fail_locked;
     if (pw_thread_loop_start(pw->loop) < 0) {
         pw_stream_disconnect(pw->stream);
         goto fail_locked;
@@ -500,6 +471,10 @@ tr_capture_pw_t *tr_capture_pw_create_ex(tr_portal_session_t *portal,
     return pw;
 
 fail_locked:
+    if (pw->settle_event) {
+        pw_loop_destroy_source(pw_thread_loop_get_loop(pw->loop), pw->settle_event);
+        pw->settle_event = NULL;
+    }
     if (pw->revoke_event) {
         pw_loop_destroy_source(pw_thread_loop_get_loop(pw->loop), pw->revoke_event);
         pw->revoke_event = NULL;
@@ -686,6 +661,12 @@ void tr_capture_pw_disable_dmabuf(tr_capture_pw_t *pw) {
     }
 }
 
+void tr_capture_pw_request_settle(tr_capture_pw_t *pw) {
+    if (pw && pw->loop && pw->settle_event && !atomic_load(&pw->stopping)) {
+        pw_loop_signal_event(pw_thread_loop_get_loop(pw->loop), pw->settle_event);
+    }
+}
+
 void tr_capture_pw_destroy(tr_capture_pw_t *pw) {
     if (!pw) {
         return;
@@ -705,6 +686,14 @@ void tr_capture_pw_destroy(tr_capture_pw_t *pw) {
     pw->loop = NULL;
     if (loop) {
         pw_thread_loop_lock(loop);
+        if (pw->settle_event) {
+            pw_loop_destroy_source(pw_thread_loop_get_loop(loop), pw->settle_event);
+            pw->settle_event = NULL;
+        }
+        if (pw->last_buffer) {
+            pw_stream_queue_buffer(pw->stream, pw->last_buffer);
+            pw->last_buffer = NULL;
+        }
         if (pw->revoke_event) {
             pw_loop_destroy_source(pw_thread_loop_get_loop(loop), pw->revoke_event);
             pw->revoke_event = NULL;
@@ -764,6 +753,8 @@ void tr_capture_pw_get_size(tr_capture_pw_t *pw, uint32_t *w, uint32_t *h) {
 void tr_capture_pw_set_show_cursor(tr_capture_pw_t *pw, bool show) { (void)pw; (void)show; }
 void tr_capture_pw_set_fps(tr_capture_pw_t *pw, int fps) { (void)pw; (void)fps; }
 void tr_capture_pw_disable_dmabuf(tr_capture_pw_t *pw) { (void)pw; }
+void tr_capture_pw_request_settle(tr_capture_pw_t *pw) { (void)pw; }
+
 void tr_capture_pw_destroy(tr_capture_pw_t *pw) { (void)pw; }
 
 #endif /* TAILREMOTE_HAS_PIPEWIRE */

@@ -566,6 +566,7 @@ void tr_capture_request_settle(tr_capture_t *cap) {
         return;
     }
     if (cap->use_portal) {
+        tr_capture_pw_request_settle(cap->pw_cap);
         return;
     }
     atomic_store(&cap->settle_req, true);
