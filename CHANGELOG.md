@@ -3,6 +3,13 @@
 All notable changes are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## CokacRemote 1.3.0 (2026-12-20)
+
+- **Remote access at the login window (macOS, experimental)**: a new option, off by default, makes the Mac reachable after a restart or a logout, before anyone has logged in. Connect with the usual address and remote password to see the login window, then log in with your account password. Turn it on from the menu bar icon (Allow Remote Access at the Login Window) or with `cokacremote login-window on`. It needs Remote Unlock on, FileVault off, and Tailscale running as a system daemon. Before login only the screen, keyboard and mouse are available. Turning it on takes an administrator's password. It runs a restricted, signature-checked copy of the host as root at the login window, and its sign-ins appear in `cokacremote log`; see [SECURITY.md](SECURITY.md). Not yet confirmed on a real Mac.
+- **Media is tied to the Tailscale interface**: the UDP socket of a session used to listen on every network interface and drop packets by source address, which a device on the same Wi-Fi could forge to get its packets looked at (not to connect). It is now bound to the Tailscale interface, and a session is refused if that cannot be done.
+- **Access log (macOS)**: connections that pass the password check but cannot be started are now recorded as `session-failed` with the reason.
+- **macOS only: the Windows and Linux hosts were removed.** They were carried over from upstream and never verified here. Their sources, tests, packaging and the Windows build workflow are no longer in the repository; they remain in upstream TailRemote and in this repository's history up to `cokacremote-v1.1.0`. The web viewer still works from Windows, Linux and mobile browsers.
+
 ## CokacRemote 1.1.0 (2026-12-19)
 
 - **Access log (macOS)**: the host now records sign-ins that worked or failed, sign-in attempts that were blocked for too many wrong passwords, sign-outs, password changes, and remote sessions starting and ending, with the time and the other device's tailnet address and name. Read it with `cokacremote log`, or open `~/Library/Logs/CokacRemote/access.log`. It never holds passwords, session tokens, screen or input content, or file names. The Windows and Linux hosts do not have it.

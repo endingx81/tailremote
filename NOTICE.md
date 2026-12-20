@@ -34,8 +34,8 @@ This work was modified from TailRemote starting on **19 December 2026**. In summ
 The exact changes are the commits after `fcf3144` in this repository, and are
 summarized in [CHANGELOG.md](CHANGELOG.md).
 
-The modified program has been checked by its maintainer on macOS only. The Windows
-and Linux hosts carry the same modifications but have not been verified.
+The modified program is a macOS host only. The Windows and Linux hosts of the
+original program were removed from this repository in version 1.3.0.
 
 ## License
 
