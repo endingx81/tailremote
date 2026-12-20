@@ -101,6 +101,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private var queueFps: Int = 60
     private var recentMotionIntervalMs: Int = 0
     private var settleFramesRemaining = 0
+    private var settleArmed = false
     private var settleTimer: DispatchSourceTimer?
     private var dropRetriesRemaining = 0
     private var dropRetryTimer: DispatchSourceTimer?
@@ -144,7 +145,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func resetFrameStateForRestart() {
         queue.sync {
-            self.cancelSettleTimerLocked()
+            self.disarmSettleTimerLocked()
             self.cancelDropRetryTimerLocked()
             self.inPostStopPhase = false
             self.lastFrameWasMotion = false
@@ -187,8 +188,8 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             let initialDelayMs = self.postStopQuietDelayMsLocked()
             let delayMs = self.inPostStopPhase ? Self.postStopDropRetryDelayMs : initialDelayMs
             self.dropRetriesRemaining -= 1
-            self.settleTimer?.cancel()
-            self.settleTimer = nil
+            self.settleArmed = false
+            self.settleTimer?.schedule(deadline: .distantFuture)
             self.dropRetryTimer?.cancel()
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
             timer.schedule(deadline: .now() + .milliseconds(delayMs), leeway: .milliseconds(2))
@@ -223,10 +224,17 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         transport.pushVideoFrame(image, timestampNs: stampNs, forceKeyFrame: forceKeyFrame)
     }
 
+    private func disarmSettleTimerLocked() {
+        settleArmed = false
+        settleFramesRemaining = 0
+        settleTimer?.schedule(deadline: .distantFuture)
+    }
+
     private func cancelSettleTimerLocked() {
+        settleArmed = false
+        settleFramesRemaining = 0
         settleTimer?.cancel()
         settleTimer = nil
-        settleFramesRemaining = 0
     }
 
     private func cancelDropRetryTimerLocked() {
@@ -234,24 +242,15 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         dropRetryTimer = nil
     }
 
-    private func scheduleNextSettleLocked() {
-        settleTimer?.cancel()
-        settleTimer = nil
-        guard settleFramesRemaining > 0, lastPixelBuffer != nil else {
-            settleFramesRemaining = 0
-            return
-        }
-        let step = Self.settleIntervalsMs.count - settleFramesRemaining
-        let delayMs = step == 0
-            ? max(Self.settleIntervalsMs[0], postStopQuietDelayMsLocked())
-            : Self.settleIntervalsMs[step]
+    private func ensureSettleTimerLocked() -> DispatchSourceTimer {
+        if let timer = settleTimer { return timer }
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + .milliseconds(delayMs), leeway: .milliseconds(5))
+        timer.schedule(deadline: .distantFuture)
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            self.settleTimer = nil
+            guard self.settleArmed else { return }
             guard self.settleFramesRemaining > 0, let image = self.lastPixelBuffer else {
-                self.settleFramesRemaining = 0
+                self.disarmSettleTimerLocked()
                 return
             }
             self.settleFramesRemaining -= 1
@@ -260,10 +259,26 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             self.pushFrameLocked(image, timestampNs: Self.monotonicHostNs(), forceKeyFrame: false)
             if self.settleFramesRemaining > 0 {
                 self.scheduleNextSettleLocked()
+            } else {
+                self.disarmSettleTimerLocked()
             }
         }
-        settleTimer = timer
         timer.resume()
+        settleTimer = timer
+        return timer
+    }
+
+    private func scheduleNextSettleLocked() {
+        guard settleFramesRemaining > 0, lastPixelBuffer != nil else {
+            disarmSettleTimerLocked()
+            return
+        }
+        let step = Self.settleIntervalsMs.count - settleFramesRemaining
+        let delayMs = step == 0
+            ? max(Self.settleIntervalsMs[0], postStopQuietDelayMsLocked())
+            : Self.settleIntervalsMs[step]
+        settleArmed = true
+        ensureSettleTimerLocked().schedule(deadline: .now() + .milliseconds(delayMs), leeway: .milliseconds(5))
     }
 
     init(transport: TailRTCSession) {
@@ -495,7 +510,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                 self.queueColorTransition = false
                 self.queueFps = max(1, self.fps)
                 self.recentMotionIntervalMs = 0
-                self.cancelSettleTimerLocked()
+                self.disarmSettleTimerLocked()
                 self.cancelDropRetryTimerLocked()
                 self.firstPictureBuffer = nil
                 self.lastPixelBuffer = nil
@@ -586,7 +601,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             settleFramesRemaining = Self.settleIntervalsMs.count
             scheduleNextSettleLocked()
         } else {
-            cancelSettleTimerLocked()
+            disarmSettleTimerLocked()
         }
         let keyframe = forceKeyFrame || forceNextKeyframe
         forceNextKeyframe = false
@@ -644,7 +659,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             forceNextKeyframe = false
             pushFrameLocked(image, timestampNs: stamp.value, forceKeyFrame: keyframe)
         default:
-            cancelSettleTimerLocked()
+            disarmSettleTimerLocked()
             cancelDropRetryTimerLocked()
             firstPictureBuffer = nil
             lastPixelBuffer = nil

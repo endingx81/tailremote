@@ -13,6 +13,7 @@ final class DirectNetworkAdvertiser: NSObject, NetServiceDelegate, @unchecked Se
     }
 
     private let lock = NSLock()
+    private var generation: UInt64 = 0
     private var thread: Thread?
     private var runLoop: CFRunLoop?
     private var service: NetService?
@@ -120,6 +121,11 @@ final class DirectNetworkAdvertiser: NSObject, NetServiceDelegate, @unchecked Se
             )
         )
 
+        lock.lock()
+        generation &+= 1
+        let workerGeneration = generation
+        lock.unlock()
+
         let ready = DispatchSemaphore(value: 0)
         let worker = Thread { [weak self] in
             guard let self else {
@@ -134,47 +140,58 @@ final class DirectNetworkAdvertiser: NSObject, NetServiceDelegate, @unchecked Se
                 name: displayName,
                 port: Int32(port)
             )
-            svc.delegate = self
-            svc.setTXTRecord(txtData)
-            svc.schedule(in: rl, forMode: .common)
-            svc.publish()
 
             self.lock.lock()
+            guard self.generation == workerGeneration else {
+                self.lock.unlock()
+                ready.signal()
+                return
+            }
             self.runLoop = cfRL
             self.service = svc
             self.published = true
             self.activeConfig = nextConfig
             self.lock.unlock()
+
+            svc.delegate = self
+            svc.setTXTRecord(txtData)
+            svc.schedule(in: rl, forMode: .common)
+            svc.publish()
             ready.signal()
 
             CFRunLoopRun()
 
-            self.lock.lock()
-            let activeService = self.service
-            self.service = nil
-            self.runLoop = nil
-            self.published = false
-            self.activeConfig = nil
-            self.lock.unlock()
+            svc.delegate = nil
+            svc.stop()
+            svc.remove(from: rl, forMode: .common)
 
-            if let activeService {
-                activeService.delegate = nil
-                activeService.stop()
-                activeService.remove(from: rl, forMode: .common)
+            self.lock.lock()
+            if self.generation == workerGeneration {
+                self.thread = nil
+                self.service = nil
+                self.runLoop = nil
+                self.published = false
+                self.activeConfig = nil
             }
+            self.lock.unlock()
         }
         worker.name = "TailRemote.DirectBonjour"
 
         lock.lock()
-        thread = worker
+        let shouldStart = (generation == workerGeneration)
+        if shouldStart {
+            thread = worker
+        }
         lock.unlock()
 
+        guard shouldStart else { return }
         worker.start()
         _ = ready.wait(timeout: .now() + .seconds(2))
     }
 
     func stop() {
         lock.lock()
+        generation &+= 1
         let activeThread = thread
         let activeRunLoop = runLoop
         let activeService = service

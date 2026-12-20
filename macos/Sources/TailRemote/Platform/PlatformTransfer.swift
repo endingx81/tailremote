@@ -48,8 +48,10 @@ final class PlatformTransfer {
 
     func setWatching(_ active: Bool) {
         if active {
-            Self.pruneOldClipboardFiles()
             guard timer == nil else { return }
+            HTTPFileIO.async {
+                Self.pruneOldClipboardFiles()
+            }
             lastChangeCount = pasteboard.changeCount
             timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.pollPasteboard() }
