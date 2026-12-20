@@ -72,6 +72,7 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         ecfg.bitrate_bps = s->target_bitrate_bps > 0 ? s->target_bitrate_bps : s->max_bitrate_bps;
         ecfg.h264_profile_idc = 100; /* High profile */
         ecfg.h264_profile_iop = 0;
+        ecfg.preferred_render_idx = s->cap ? tr_capture_get_drm_render_idx(s->cap) : 0;
 
         s->enc = tr_encoder_create(&ecfg, on_encoded_packet, s);
         if (!s->enc) {

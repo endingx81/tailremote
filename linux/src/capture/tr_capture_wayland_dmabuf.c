@@ -5,10 +5,15 @@
 #include "tr_capture_internal.h"
 #include "linux-dmabuf-unstable-v1-client-protocol.h"
 
+#include <ctype.h>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
@@ -48,6 +53,78 @@ static bool drm_render_node_is_nvidia(int render_idx) {
     return is_nv;
 }
 
+bool tr_capture_resolve_render_node_from_dev(dev_t dev, int *out_render_idx) {
+    if (!out_render_idx) {
+        return false;
+    }
+    char sysfs_dir[128];
+    snprintf(sysfs_dir, sizeof(sysfs_dir),
+             "/sys/dev/char/%u:%u/device/drm",
+             (unsigned int)major(dev), (unsigned int)minor(dev));
+    DIR *d = opendir(sysfs_dir);
+    if (!d) {
+        return false;
+    }
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (strncmp(ent->d_name, "renderD", 7) != 0 ||
+            !isdigit((unsigned char)ent->d_name[7])) {
+            continue;
+        }
+        char *end = NULL;
+        long idx = strtol(ent->d_name + 7, &end, 10);
+        if (end && *end == '\0' && idx >= 128 && idx <= 255) {
+            *out_render_idx = (int)idx;
+            closedir(d);
+            return true;
+        }
+    }
+    closedir(d);
+    return false;
+}
+
+static bool try_open_gbm_render_node(tr_capture_t *cap, int render_idx) {
+    if (render_idx < 128 || drm_render_node_is_nvidia(render_idx)) {
+        return false;
+    }
+    char dev_path[64];
+    snprintf(dev_path, sizeof(dev_path), "/dev/dri/renderD%d", render_idx);
+    int fd = open(dev_path, O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    struct gbm_device *dev = cap->gbm.create_device(fd);
+    if (!dev) {
+        close(fd);
+        return false;
+    }
+
+    struct gbm_bo *bo = cap->gbm.bo_create(
+        dev, 64, 64, TR_DRM_FORMAT_XRGB8888,
+        TR_GBM_BO_USE_RENDERING | TR_GBM_BO_USE_LINEAR);
+    if (!bo) {
+        cap->gbm.device_destroy(dev);
+        close(fd);
+        return false;
+    }
+
+    int bo_fd = cap->gbm.bo_get_fd(bo);
+    if (bo_fd < 0) {
+        cap->gbm.bo_destroy(bo);
+        cap->gbm.device_destroy(dev);
+        close(fd);
+        return false;
+    }
+
+    close(bo_fd);
+    cap->gbm.bo_destroy(bo);
+
+    cap->drm_fd  = fd;
+    cap->gbm_dev = dev;
+    atomic_store(&cap->selected_render_idx, render_idx);
+    return true;
+}
+
 bool tr_capture_gbm_init(tr_capture_t *cap) {
     memset(&cap->gbm, 0, sizeof(cap->gbm));
     cap->drm_fd = -1;
@@ -74,23 +151,18 @@ bool tr_capture_gbm_init(tr_capture_t *cap) {
         return false;
     }
 
+    int preferred = cap->preferred_render_idx;
+    if (preferred >= 128 && try_open_gbm_render_node(cap, preferred)) {
+        return true;
+    }
+
     for (int idx = 128; idx <= 135; idx++) {
-        if (drm_render_node_is_nvidia(idx)) {
+        if (idx == preferred) {
             continue;
         }
-        char dev_path[64];
-        snprintf(dev_path, sizeof(dev_path), "/dev/dri/renderD%d", idx);
-        int fd = open(dev_path, O_RDWR | O_CLOEXEC);
-        if (fd < 0) {
-            continue;
-        }
-        struct gbm_device *dev = cap->gbm.create_device(fd);
-        if (dev) {
-            cap->drm_fd  = fd;
-            cap->gbm_dev = dev;
+        if (try_open_gbm_render_node(cap, idx)) {
             return true;
         }
-        close(fd);
     }
 
     dlclose(cap->gbm.so);
@@ -189,6 +261,12 @@ int tr_capture_dmabuf_ensure(tr_capture_t *cap, dmabuf_buf_t *b,
     uint32_t offset = cap->gbm.bo_get_offset ? cap->gbm.bo_get_offset(bo, 0) : 0;
     uint64_t mod    = cap->gbm.bo_get_modifier ? cap->gbm.bo_get_modifier(bo) : 0;
 
+    if (cap->dmabuf_ver >= 4u && !tr_capture_dmabuf_format_supported(cap, drm_fmt, mod)) {
+        close(fd);
+        cap->gbm.bo_destroy(bo);
+        return -1;
+    }
+
     struct wl_event_queue *q = wl_display_create_queue(cap->dpy);
     if (!q) {
         close(fd);
@@ -241,6 +319,103 @@ int tr_capture_dmabuf_ensure(tr_capture_t *cap, dmabuf_buf_t *b,
     b->id         = (uint64_t)atomic_fetch_add(&g_next_dmabuf_id, 1);
     b->wl_buf     = st.wl_buf;
     return 0;
+}
+
+void tr_capture_dmabuf_clear_format_table(tr_capture_t *cap) {
+    if (!cap) {
+        return;
+    }
+    if (cap->dmabuf_format_table && cap->dmabuf_format_table_size > 0) {
+        munmap(cap->dmabuf_format_table, cap->dmabuf_format_table_size);
+    }
+    cap->dmabuf_format_table      = NULL;
+    cap->dmabuf_format_table_size = 0;
+}
+
+void tr_capture_dmabuf_set_format_table(tr_capture_t *cap, int32_t fd, uint32_t size) {
+    if (!cap) {
+        if (fd >= 0) {
+            close(fd);
+        }
+        return;
+    }
+    tr_capture_dmabuf_clear_format_table(cap);
+    if (fd < 0) {
+        return;
+    }
+    if (size >= 16u) {
+        void *mapped = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (mapped != MAP_FAILED) {
+            cap->dmabuf_format_table      = mapped;
+            cap->dmabuf_format_table_size = size;
+        }
+    }
+    close(fd);
+}
+
+void tr_capture_dmabuf_clear_formats(tr_capture_t *cap) {
+    if (!cap) {
+        return;
+    }
+    tr_capture_dmabuf_clear_format_table(cap);
+    free(cap->dmabuf_formats);
+    cap->dmabuf_formats      = NULL;
+    cap->dmabuf_format_count = 0;
+    cap->dmabuf_format_cap   = 0;
+}
+
+bool tr_capture_dmabuf_format_supported(const tr_capture_t *cap, uint32_t drm_fmt, uint64_t mod) {
+    if (!cap || !cap->dmabuf_formats || cap->dmabuf_format_count == 0) {
+        return false;
+    }
+    for (size_t i = 0; i < cap->dmabuf_format_count; i++) {
+        if (cap->dmabuf_formats[i].format == drm_fmt &&
+            cap->dmabuf_formats[i].modifier == mod) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void tr_capture_dmabuf_add_tranche_formats(tr_capture_t *cap, const uint16_t *indices, size_t count) {
+    if (!cap || !indices || count == 0 ||
+        !cap->dmabuf_format_table || cap->dmabuf_format_table_size < 16u) {
+        return;
+    }
+    const uint8_t *table = (const uint8_t *)cap->dmabuf_format_table;
+    size_t table_entries = cap->dmabuf_format_table_size / 16u;
+    for (size_t i = 0; i < count; i++) {
+        size_t idx = indices[i];
+        if (idx >= table_entries) {
+            continue;
+        }
+        uint32_t fmt = 0;
+        uint64_t mod = 0;
+        memcpy(&fmt, table + idx * 16u, sizeof(fmt));
+        memcpy(&mod, table + idx * 16u + 8u, sizeof(mod));
+        if (tr_capture_dmabuf_format_supported(cap, fmt, mod)) {
+            continue;
+        }
+        if (cap->dmabuf_format_count >= 4096u) {
+            break;
+        }
+        if (cap->dmabuf_format_count == cap->dmabuf_format_cap) {
+            size_t next_cap = cap->dmabuf_format_cap ? cap->dmabuf_format_cap * 2u : 64u;
+            if (next_cap > 4096u) {
+                next_cap = 4096u;
+            }
+            tr_dmabuf_format_pair_t *grown = (tr_dmabuf_format_pair_t *)realloc(
+                cap->dmabuf_formats, next_cap * sizeof(*grown));
+            if (!grown) {
+                break;
+            }
+            cap->dmabuf_formats    = grown;
+            cap->dmabuf_format_cap = next_cap;
+        }
+        cap->dmabuf_formats[cap->dmabuf_format_count].format   = fmt;
+        cap->dmabuf_formats[cap->dmabuf_format_count].modifier = mod;
+        cap->dmabuf_format_count++;
+    }
 }
 
 void tr_capture_release_dmabufs(tr_capture_t *cap) {

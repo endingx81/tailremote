@@ -23,6 +23,7 @@ typedef struct {
     uint32_t bitrate_bps;
     uint8_t h264_profile_idc; /* 66=Baseline, 77=Main, 100=High */
     uint8_t h264_profile_iop; /* bit 0x80 = constraint_set1_flag */
+    int preferred_render_idx; /* >= 128 for /dev/dri/renderD<N>, 0 = auto */
 } tr_encoder_cfg_t;
 
 typedef struct {

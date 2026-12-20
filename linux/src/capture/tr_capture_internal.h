@@ -7,6 +7,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <string.h>
+#include <sys/types.h>
 
 #define TR_MAX_OUTPUTS 16
 #define TR_BUF_SLOTS 3
@@ -71,6 +72,11 @@ typedef struct {
     struct wl_buffer *wl_buf;
 } dmabuf_buf_t;
 
+typedef struct {
+    uint32_t format;
+    uint64_t modifier;
+} tr_dmabuf_format_pair_t;
+
 struct tr_capture {
     char         display_id[64];
     int          target_fps;
@@ -103,9 +109,18 @@ struct tr_capture {
     struct zwlr_screencopy_manager_v1  *screencopy_mgr;
     uint32_t                            screencopy_ver;
 
-    gbm_libs_t         gbm;
-    int                drm_fd;
-    struct gbm_device *gbm_dev;
+    gbm_libs_t               gbm;
+    int                      drm_fd;
+    struct gbm_device       *gbm_dev;
+    bool                     has_dmabuf_main_device;
+    dev_t                    dmabuf_main_device;
+    int                      preferred_render_idx;
+    atomic_int               selected_render_idx;
+    void                    *dmabuf_format_table;
+    size_t                   dmabuf_format_table_size;
+    tr_dmabuf_format_pair_t *dmabuf_formats;
+    size_t                   dmabuf_format_count;
+    size_t                   dmabuf_format_cap;
 
     wl_output_entry_t outputs[TR_MAX_OUTPUTS];
     int               output_count;
@@ -185,6 +200,12 @@ void tr_capture_start_frame(tr_capture_t *cap);
 void tr_capture_release_dmabufs(tr_capture_t *cap);
 
 bool tr_capture_is_supported_dmabuf_format(uint32_t fmt);
+bool tr_capture_resolve_render_node_from_dev(dev_t dev, int *out_render_idx);
+void tr_capture_dmabuf_set_format_table(tr_capture_t *cap, int32_t fd, uint32_t size);
+void tr_capture_dmabuf_add_tranche_formats(tr_capture_t *cap, const uint16_t *indices, size_t count);
+void tr_capture_dmabuf_clear_format_table(tr_capture_t *cap);
+void tr_capture_dmabuf_clear_formats(tr_capture_t *cap);
+bool tr_capture_dmabuf_format_supported(const tr_capture_t *cap, uint32_t drm_fmt, uint64_t mod);
 bool tr_capture_gbm_init(tr_capture_t *cap);
 void tr_capture_gbm_destroy(tr_capture_t *cap);
 int  tr_capture_dmabuf_ensure(tr_capture_t *cap, dmabuf_buf_t *b,

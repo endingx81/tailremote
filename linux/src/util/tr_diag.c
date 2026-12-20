@@ -179,7 +179,7 @@ void tr_diag_format_render_nodes_in(const char *dri_dir, char *out, size_t cap) 
 
     size_t pos = 0;
     int found = 0;
-    for (int idx = 128; idx <= 135 && found < 4; ++idx) {
+    for (int idx = 128; idx <= 135; ++idx) {
         char path[PATH_MAX];
         int pn = snprintf(path, sizeof(path), "%s/renderD%d", dir, idx);
         if (pn <= 0 || (size_t)pn >= sizeof(path)) continue;
@@ -197,7 +197,7 @@ void tr_diag_format_render_nodes_in(const char *dri_dir, char *out, size_t cap) 
     }
 
     if (found == 0) {
-        snprintf(out, cap, "renderD128=none");
+        snprintf(out, cap, "renderD=none");
     }
 }
 

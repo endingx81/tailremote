@@ -422,6 +422,7 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
     atomic_init(&cap->show_cursor, false);
     atomic_init(&cap->cursor_dirty, false);
     atomic_init(&cap->dmabuf_disabled, false);
+    atomic_init(&cap->selected_render_idx, 0);
     return cap;
 }
 
@@ -541,6 +542,13 @@ void tr_capture_request_settle(tr_capture_t *cap) {
     }
     atomic_store(&cap->settle_req, true);
     wake_capture_thread(cap);
+}
+
+int tr_capture_get_drm_render_idx(const tr_capture_t *cap) {
+    if (!cap || cap->use_portal) {
+        return 0;
+    }
+    return atomic_load(&cap->selected_render_idx);
 }
 
 struct tr_portal_session *tr_capture_get_portal_session(tr_capture_t *cap) {

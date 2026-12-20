@@ -212,6 +212,65 @@ static const struct zxdg_output_v1_listener k_xdg_output_listener = {
     .description      = xdg_output_handle_description,
 };
 
+#ifdef ZWP_LINUX_DMABUF_V1_GET_DEFAULT_FEEDBACK_SINCE_VERSION
+static void dmabuf_feedback_done(void *data, struct zwp_linux_dmabuf_feedback_v1 *fb) {
+    (void)data; (void)fb;
+}
+
+static void dmabuf_feedback_format_table(void *data, struct zwp_linux_dmabuf_feedback_v1 *fb,
+                                         int32_t fd, uint32_t size) {
+    (void)fb;
+    tr_capture_dmabuf_set_format_table((tr_capture_t *)data, fd, size);
+}
+
+static void dmabuf_feedback_main_device(void *data, struct zwp_linux_dmabuf_feedback_v1 *fb,
+                                        struct wl_array *device) {
+    (void)fb;
+    tr_capture_t *cap = (tr_capture_t *)data;
+    if (cap && device && device->size == sizeof(dev_t)) {
+        memcpy(&cap->dmabuf_main_device, device->data, sizeof(dev_t));
+        cap->has_dmabuf_main_device = true;
+    }
+}
+
+static void dmabuf_feedback_tranche_done(void *data, struct zwp_linux_dmabuf_feedback_v1 *fb) {
+    (void)data; (void)fb;
+}
+
+static void dmabuf_feedback_tranche_target_device(void *data,
+                                                  struct zwp_linux_dmabuf_feedback_v1 *fb,
+                                                  struct wl_array *device) {
+    (void)data; (void)fb; (void)device;
+}
+
+static void dmabuf_feedback_tranche_formats(void *data,
+                                            struct zwp_linux_dmabuf_feedback_v1 *fb,
+                                            struct wl_array *indices) {
+    (void)fb;
+    tr_capture_t *cap = (tr_capture_t *)data;
+    if (cap && indices && indices->data && indices->size >= sizeof(uint16_t)) {
+        tr_capture_dmabuf_add_tranche_formats(
+            cap, (const uint16_t *)indices->data, indices->size / sizeof(uint16_t));
+    }
+}
+
+static void dmabuf_feedback_tranche_flags(void *data,
+                                          struct zwp_linux_dmabuf_feedback_v1 *fb,
+                                          uint32_t flags) {
+    (void)data; (void)fb; (void)flags;
+}
+
+static const struct zwp_linux_dmabuf_feedback_v1_listener k_dmabuf_feedback_listener = {
+    .done                  = dmabuf_feedback_done,
+    .format_table          = dmabuf_feedback_format_table,
+    .main_device           = dmabuf_feedback_main_device,
+    .tranche_done          = dmabuf_feedback_tranche_done,
+    .tranche_target_device = dmabuf_feedback_tranche_target_device,
+    .tranche_formats       = dmabuf_feedback_tranche_formats,
+    .tranche_flags         = dmabuf_feedback_tranche_flags,
+};
+#endif
+
 /* wl_registry listener */
 static void registry_handle_global(void *data, struct wl_registry *reg,
                                    uint32_t name, const char *iface, uint32_t version) {
@@ -226,7 +285,12 @@ static void registry_handle_global(void *data, struct wl_registry *reg,
     } else if (strcmp(iface, wl_shm_interface.name) == 0) {
         cap->shm = (struct wl_shm *)wl_registry_bind(reg, name, &wl_shm_interface, 1);
     } else if (strcmp(iface, zwp_linux_dmabuf_v1_interface.name) == 0) {
-        uint32_t bind_ver = version < 3 ? version : 3;
+#ifdef ZWP_LINUX_DMABUF_V1_GET_DEFAULT_FEEDBACK_SINCE_VERSION
+        uint32_t max_ver = 4;
+#else
+        uint32_t max_ver = 3;
+#endif
+        uint32_t bind_ver = version < max_ver ? version : max_ver;
         cap->linux_dmabuf = (struct zwp_linux_dmabuf_v1 *)
             wl_registry_bind(reg, name, &zwp_linux_dmabuf_v1_interface, bind_ver);
         cap->dmabuf_ver = bind_ver;
@@ -538,7 +602,11 @@ void tr_capture_close_wayland(tr_capture_t *cap) {
         cap->flip_caps[i] = 0;
     }
     tr_capture_release_dmabufs(cap);
+    tr_capture_dmabuf_clear_formats(cap);
     tr_capture_gbm_destroy(cap);
+    cap->has_dmabuf_main_device = false;
+    cap->preferred_render_idx = 0;
+    atomic_store(&cap->selected_render_idx, 0);
 
     for (int i = 0; i < TR_MAX_OUTPUTS; i++) {
         if (cap->outputs[i].xdg_output) {
@@ -609,6 +677,10 @@ bool tr_capture_open_wayland(tr_capture_t *cap) {
         return false;
     }
 
+    cap->has_dmabuf_main_device = false;
+    cap->preferred_render_idx = 0;
+    atomic_store(&cap->selected_render_idx, 0);
+
     cap->registry = wl_display_get_registry(cap->dpy);
     wl_registry_add_listener(cap->registry, &k_registry_listener, cap);
     wl_display_roundtrip(cap->dpy); /* globals */
@@ -622,7 +694,31 @@ bool tr_capture_open_wayland(tr_capture_t *cap) {
             }
         }
     }
-    wl_display_roundtrip(cap->dpy); /* wl_output / zxdg_output name and mode events */
+#ifdef ZWP_LINUX_DMABUF_V1_GET_DEFAULT_FEEDBACK_SINCE_VERSION
+    struct zwp_linux_dmabuf_feedback_v1 *dmabuf_fb = NULL;
+    if (cap->linux_dmabuf && cap->dmabuf_ver >= 4u) {
+        dmabuf_fb = zwp_linux_dmabuf_v1_get_default_feedback(cap->linux_dmabuf);
+        if (dmabuf_fb) {
+            zwp_linux_dmabuf_feedback_v1_add_listener(
+                dmabuf_fb, &k_dmabuf_feedback_listener, cap);
+        }
+    }
+#endif
+    wl_display_roundtrip(cap->dpy); /* wl_output / zxdg_output / dmabuf feedback events */
+#ifdef ZWP_LINUX_DMABUF_V1_GET_DEFAULT_FEEDBACK_SINCE_VERSION
+    if (dmabuf_fb) {
+        zwp_linux_dmabuf_feedback_v1_destroy(dmabuf_fb);
+        dmabuf_fb = NULL;
+    }
+    tr_capture_dmabuf_clear_format_table(cap);
+#endif
+    if (cap->has_dmabuf_main_device) {
+        int render_idx = 0;
+        if (tr_capture_resolve_render_node_from_dev(cap->dmabuf_main_device, &render_idx)) {
+            cap->preferred_render_idx = render_idx;
+            atomic_store(&cap->selected_render_idx, render_idx);
+        }
+    }
     for (int i = 0; i < TR_MAX_OUTPUTS; i++) {
         if (cap->outputs[i].output && cap->outputs[i].name[0] == '\0') {
             snprintf(cap->outputs[i].name, sizeof(cap->outputs[i].name),

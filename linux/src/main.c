@@ -267,7 +267,7 @@ static void print_local_diagnostics(void) {
            (wl_dpy && wl_dpy[0]) ? wl_dpy : "unset",
            (hypr_sig && hypr_sig[0]) ? "yes" : "no");
 
-    char render_nodes[128];
+    char render_nodes[192];
     tr_diag_format_render_nodes(render_nodes, sizeof(render_nodes));
 
     tr_encoder_probe_t enc;

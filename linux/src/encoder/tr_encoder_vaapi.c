@@ -303,6 +303,7 @@ void *tr_vaapi_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     }
 
     if (!tr_vaapi_open_display(&enc->libs, enc->codec, enc->h264_profile_idc,
+                               cfg->preferred_render_idx,
                                &enc->drm_fd, &enc->dpy,
                                &enc->va_profile, &enc->va_entrypoint,
                                &enc->rc_mode, &enc->packed_hdr_caps)) {
