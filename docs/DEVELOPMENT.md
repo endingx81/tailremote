@@ -47,6 +47,20 @@ Options: `SKIP_TESTS=1`, `ALLOW_SAME_VERSION=1` (rebuild an already tagged versi
 
 ---
 
+## Checking the Root Parts on a Real Mac
+
+Two questions about the parts that run as root depend on what macOS does and cannot be settled by reading the code or by the unit tests. `scripts/verify-root-daemon.sh` answers them on a Mac with CokacRemote installed and Remote Unlock on:
+
+```sh
+scripts/verify-root-daemon.sh inspect          # changes nothing: who can write where the root daemon runs from
+scripts/verify-root-daemon.sh swap-test --yes  # does macOS run a replaced executable as root? (backs up and restores the app)
+scripts/verify-root-daemon.sh symlink-probe    # is a symbolic link copied into the root-only folder instead of the app?
+```
+
+Each prints a `RESULT:` line; `VULNERABLE` means the weakness is real on that macOS. Run it against the notarized release build, on a Mac you can afford to disturb: `swap-test` interrupts Remote Unlock for about a minute.
+
+---
+
 ## End-to-End Tests
 
 With a virtual display active on macOS, run the visual input fixture on the host:
