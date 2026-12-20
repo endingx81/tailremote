@@ -44,7 +44,7 @@ const DEFAULTS = {
   codec: 'auto',
   dataSaver: false,
   audio: true,
-  touch: 'trackpad',
+  touch: 'mouse',
   view: 'fit',
   hud: false,
   hdr: false,
@@ -55,13 +55,14 @@ startViewer();
 function startViewer() {
   initLanguage();
   document.body.classList.add('view-mode');
-  $('viewer').hidden = false;
   const video = $('screen');
   const touchViewer =
     matchMedia('(pointer: coarse)').matches ||
     (navigator.maxTouchPoints > 0 && matchMedia('(max-width: 1024px)').matches && !matchMedia('(pointer: fine)').matches);
   const phoneViewer = touchViewer && Math.min(screen.width, screen.height) < 600;
   document.body.classList.toggle('touch-mode', touchViewer);
+  $('viewer').hidden = false;
+  $('viewer').classList.remove('booting');
   const stage = $('stage');
   const toolbar = $('toolbar');
   const panel = $('panel');
@@ -596,7 +597,7 @@ function startViewer() {
     stage,
     touchCursor: $('touchCursor'),
     softKeyboard: $('softKeyboard'),
-    mode: () => prefs?.touch || 'trackpad',
+    mode: () => (prefs?.touch === 'direct' ? 'direct' : 'mouse'),
     getHost,
     getSwapCtrlCmd,
     send: (data) => getCurrent()?.sendInput(data) ?? false,

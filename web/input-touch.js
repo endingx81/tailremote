@@ -1,6 +1,6 @@
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function trackpadGain(frameWidth, stepPx) {
+export function mouseGain(frameWidth, stepPx) {
   if (!Number.isFinite(frameWidth) || !Number.isFinite(stepPx)) return 1;
   const maxGain = 1 + 0.45 * clamp((frameWidth - 450) / 650);
   return 1 + (maxGain - 1) * clamp((stepPx - 3) / 9);
@@ -83,8 +83,8 @@ export function installTouchInput({
     const visible = Boolean(touchViewer && !hardwarePointer && mode() !== 'direct' && frame && viewport);
     touchCursor.hidden = !visible;
     if (!visible) {
-      mouseDock?.classList.remove('cursor-under');
-      if (touchViewer) statsHud?.classList.remove('cursor-near');
+      if (mouseDock?.classList.contains('cursor-under')) mouseDock.classList.remove('cursor-under');
+      if (touchViewer && statsHud?.classList.contains('cursor-near')) statsHud.classList.remove('cursor-near');
       return;
     }
     const x = frame.left - viewport.left + state.pos.x * frame.width;
@@ -157,10 +157,10 @@ export function installTouchInput({
     renderCursor();
   }
 
-  function moveTrackpad(dx, dy) {
+  function moveMouse(dx, dy) {
     const { frame, viewport } = zoom;
     if (!frame || !viewport) return;
-    const g = trackpadGain(frame.width, Math.hypot(dx, dy));
+    const g = mouseGain(frame.width, Math.hypot(dx, dy));
     state.pos = {
       x: clamp(state.pos.x + (dx * g) / frame.width),
       y: clamp(state.pos.y + (dy * g) / frame.height),
@@ -197,7 +197,91 @@ export function installTouchInput({
     );
   }
 
+  const EDGE_MARGIN = 40;
+  const EDGE_MIN_SPEED = 140;
+  const EDGE_MAX_SPEED = 360;
+  let edgePanRaf = 0;
+  let edgePanLastTs = 0;
+
+  function edgeAxisVelocity(coord, low, high) {
+    const distLow = coord - low;
+    if (distLow < EDGE_MARGIN) {
+      return EDGE_MIN_SPEED + (EDGE_MAX_SPEED - EDGE_MIN_SPEED) * clamp(1 - distLow / EDGE_MARGIN);
+    }
+    const distHigh = high - coord;
+    if (distHigh < EDGE_MARGIN) {
+      return -(EDGE_MIN_SPEED + (EDGE_MAX_SPEED - EDGE_MIN_SPEED) * clamp(1 - distHigh / EDGE_MARGIN));
+    }
+    return 0;
+  }
+
+  function stopEdgeAutoPan() {
+    if (edgePanRaf) {
+      cancelAnimationFrame(edgePanRaf);
+      edgePanRaf = 0;
+    }
+    edgePanLastTs = 0;
+  }
+
+  function stepEdgeAutoPan(ts) {
+    edgePanRaf = 0;
+    if (!gesture || !gesture.direct || !gesture.drag || !zoom.isZoomed) {
+      edgePanLastTs = 0;
+      return;
+    }
+    const vp = zoom.viewport;
+    const beforeFrame = zoom.frame;
+    if (!vp || !beforeFrame) {
+      edgePanLastTs = 0;
+      return;
+    }
+    const vx = edgeAxisVelocity(gesture.last.x, vp.left, vp.left + vp.width);
+    const vy = edgeAxisVelocity(gesture.last.y, vp.top, vp.top + vp.height);
+    if (!vx && !vy) {
+      edgePanLastTs = 0;
+      return;
+    }
+    const dt = edgePanLastTs ? Math.min(0.05, Math.max(0, (ts - edgePanLastTs) / 1000)) : 1 / 60;
+    edgePanLastTs = ts;
+    if (dt > 0) {
+      const prevLeft = beforeFrame.left;
+      const prevTop = beforeFrame.top;
+      zoom.panBy(vx * dt, vy * dt);
+      const afterFrame = zoom.frame;
+      if (
+        afterFrame &&
+        afterFrame.width > 0 &&
+        afterFrame.height > 0 &&
+        (Math.abs(afterFrame.left - prevLeft) > 0.01 || Math.abs(afterFrame.top - prevTop) > 0.01)
+      ) {
+        state.pos.x = clamp((gesture.last.x - afterFrame.left) / afterFrame.width);
+        state.pos.y = clamp((gesture.last.y - afterFrame.top) / afterFrame.height);
+        pointer('move', 0, modifiers());
+      }
+    }
+    edgePanRaf = requestAnimationFrame(stepEdgeAutoPan);
+  }
+
+  function updateEdgeAutoPan() {
+    if (!gesture || !gesture.direct || !gesture.drag || !zoom.isZoomed || !zoom.viewport) {
+      stopEdgeAutoPan();
+      return;
+    }
+    const vp = zoom.viewport;
+    const vx = edgeAxisVelocity(gesture.last.x, vp.left, vp.left + vp.width);
+    const vy = edgeAxisVelocity(gesture.last.y, vp.top, vp.top + vp.height);
+    if (!vx && !vy) {
+      stopEdgeAutoPan();
+      return;
+    }
+    if (!edgePanRaf) {
+      edgePanLastTs = 0;
+      edgePanRaf = requestAnimationFrame(stepEdgeAutoPan);
+    }
+  }
+
   function endDrag() {
+    stopEdgeAutoPan();
     if (gesture?.drag) pointer('up', 0, modifiers());
     clearTimeout(holdTimer);
   }
@@ -229,10 +313,19 @@ export function installTouchInput({
         if (gesture.target) state.pos = gesture.target;
       } else if (direct) {
         const target = pointAt(p.x, p.y);
-        if (target) state.pos = target;
-        else gesture = null;
+        gesture.target = target;
+        if (target) {
+          state.pos = target;
+          holdTimer = setTimeout(() => {
+            if (!gesture || !gesture.direct || gesture.moved || state.buttons) return;
+            gesture.drag = true;
+            pointer('move', 0, modifiers());
+            pointer('down', 0, modifiers());
+            try { navigator.vibrate?.(10); } catch {}
+          }, 380);
+        }
       } else {
-        moveTrackpad(0, 0);
+        moveMouse(0, 0);
         pointer('move', 0, modifiers());
         if (!state.buttons) {
           holdTimer = setTimeout(() => {
@@ -253,7 +346,10 @@ export function installTouchInput({
       if (event.cancelable) event.preventDefault();
       const g = gesture;
       const touches = event.targetTouches;
-      if (touches.length !== g.count) return;
+      if (touches.length !== g.count) {
+        stopEdgeAutoPan();
+        return;
+      }
       const p = center(touches);
       const dx = p.x - g.last.x,
         dy = p.y - g.last.y;
@@ -277,23 +373,23 @@ export function installTouchInput({
         }
         g.span = distance;
       } else {
-        if (!g.moved && travel < 3) return;
+        if (!g.moved && !g.drag && travel < 3) return;
         clearTimeout(holdTimer);
-        if (g.kind === 'pan') {
+        if (g.kind === 'pan' || (g.direct && !g.drag)) {
           zoom.panBy(dx, dy);
         } else {
           if (g.direct) {
-            if (!g.drag) pointer('down', 0, modifiers());
-            g.drag = true;
-            state.pos = pointAt(p.x, p.y, true);
+            const next = pointAt(p.x, p.y, true);
+            if (next) state.pos = next;
           } else {
-            moveTrackpad(dx, dy);
+            moveMouse(dx, dy);
           }
           pointer('move', 0, modifiers());
         }
       }
       g.moved = true;
       g.last = p;
+      if (g.direct && g.drag) updateEdgeAutoPan();
     },
     { passive: false },
   );
@@ -303,6 +399,7 @@ export function installTouchInput({
     (event) => {
       if (!gesture) return;
       if (event.cancelable) event.preventDefault();
+      stopEdgeAutoPan();
       clearTimeout(holdTimer);
       if (event.targetTouches.length) return;
       if (gesture.drag) endDrag();
@@ -313,7 +410,7 @@ export function installTouchInput({
         }
       } else if (
         !gesture.moved &&
-        (gesture.count === 1 || gesture.target)
+        (gesture.direct ? Boolean(gesture.target) : (gesture.count === 1 || gesture.target))
       ) {
         const button = gesture.count === 2 ? 2 : 0;
         pulseCursorClick();
@@ -437,8 +534,9 @@ export function installTouchInput({
     renderCursor,
     updateHudAvoidance,
     clearHudAvoidance: () => statsHud?.classList.remove('cursor-near'),
-    moveTrackpad,
+    moveMouse,
     cancelGesture() {
+      stopEdgeAutoPan();
       clearTimeout(holdTimer);
       gesture = null;
     },

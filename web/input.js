@@ -632,7 +632,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     renderCursor,
     updateHudAvoidance,
     clearHudAvoidance,
-    moveTrackpad,
+    moveMouse,
     cancelGesture,
     cancelSoftKeyboard,
     isTouchGestureActive,
@@ -755,7 +755,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     },
     showCursor() {
       if (zoom.frame) {
-        moveTrackpad(0, 0);
+        moveMouse(0, 0);
         pointer('move', 0, modifiers());
       } else {
         renderCursor();
@@ -766,15 +766,15 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     },
     mouseButtonDown(button) {
       if (!zoom.frame || !buttonBits[button]) return;
-      moveTrackpad(0, 0);
+      moveMouse(0, 0);
       if (!(state.buttons & buttonBits[button])) pointer('down', button, modifiers());
     },
     mouseButtonUp(button) {
       if (state.buttons & buttonBits[button]) pointer('up', button, modifiers());
     },
-    dragTrackpad(dx, dy) {
+    dragMouse(dx, dy) {
       if (!zoom.frame) return;
-      moveTrackpad(dx, dy);
+      moveMouse(dx, dy);
       pointer('move', 0, modifiers());
     },
     scroll(dx, dy) {

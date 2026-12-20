@@ -24,7 +24,7 @@ from typing import Any
 
 if __package__:
     from .e2e.smoke.cdp import CDPClient
-    from .e2e.smoke.web_checks import run_display_panel_scroll_check, run_folder_drop_error_check, run_touch_cursor_pulse_check
+    from .e2e.smoke.web_checks import run_direct_touch_pan_and_drag_check, run_display_panel_scroll_check, run_folder_drop_error_check, run_touch_cursor_pulse_check
     from .e2e.smoke.web_harness import (
         MOCK_STATUS,
         Diagnostics,
@@ -37,7 +37,7 @@ if __package__:
     )
 else:
     from e2e.smoke.cdp import CDPClient
-    from e2e.smoke.web_checks import run_display_panel_scroll_check, run_folder_drop_error_check, run_touch_cursor_pulse_check
+    from e2e.smoke.web_checks import run_direct_touch_pan_and_drag_check, run_display_panel_scroll_check, run_folder_drop_error_check, run_touch_cursor_pulse_check
     from e2e.smoke.web_harness import (
         MOCK_STATUS,
         Diagnostics,
@@ -755,9 +755,10 @@ def main() -> int:
             # 9) Real-browser iOS WebKit Auto H.265 selection with stale cache
             run_ios_auto_hevc_check(cdp, session_id, status_state, offer_requests, wait_until)
 
-            # 10-12) Display scroll, touch cursor pulse, and folder-drop error checks
+            # 10-13) Display scroll, touch cursor pulse, direct touch pan/drag, and folder-drop error checks
             run_display_panel_scroll_check(cdp, session_id, status_state, wait_until)
             run_touch_cursor_pulse_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
+            run_direct_touch_pan_and_drag_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
             run_folder_drop_error_check(cdp, f"http://127.0.0.1:{port}", status_state, wait_until)
 
             time.sleep(0.15)

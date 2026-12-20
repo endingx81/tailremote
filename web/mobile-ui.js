@@ -70,7 +70,7 @@ export function installMobileUI({
   mouseButton.onclick = () => {
     const prefs = getPrefs();
     if (!prefs) return;
-    prefs.touch = prefs.touch === 'direct' ? 'trackpad' : 'direct';
+    prefs.touch = prefs.touch === 'direct' ? 'mouse' : 'direct';
     save();
     refreshTouchMode();
     restoreStageFocus?.(mouseButton);
@@ -134,7 +134,7 @@ export function installMobileUI({
       const dy = e.clientY - activeDrag.lastY;
       activeDrag.lastX = e.clientX;
       activeDrag.lastY = e.clientY;
-      input.dragTrackpad(dx, dy);
+      input.dragMouse(dx, dy);
     });
     btn.addEventListener('pointerup', release);
     btn.addEventListener('pointercancel', release);

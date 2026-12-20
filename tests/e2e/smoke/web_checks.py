@@ -395,6 +395,260 @@ def run_touch_cursor_pulse_check(
             pass
 
 
+def run_direct_touch_pan_and_drag_check(
+    cdp: Any,
+    base_url: str,
+    status_state: dict[str, Any],
+    wait_until: Any,
+) -> None:
+    """Verify Direct mode 1-finger pan, quick tap, and long-press drag via real CDP touch."""
+    prev_status = dict(status_state)
+    status_state.clear()
+    status_state.update(_desktop_status("touch-direct-1"))
+    target_id = cdp.call("Target.createTarget", {"url": "about:blank"})["targetId"]
+    sid = cdp.call("Target.attachToTarget", {"targetId": target_id, "flatten": True})["sessionId"]
+    try:
+        cdp.call("Target.activateTarget", {"targetId": target_id})
+        cdp.call("Page.enable", session_id=sid)
+        cdp.call("Runtime.enable", session_id=sid)
+        cdp.call(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 400, "height": 800, "deviceScaleFactor": 2, "mobile": True},
+            session_id=sid,
+        )
+        cdp.call(
+            "Emulation.setTouchEmulationEnabled",
+            {"enabled": True, "maxTouchPoints": 5},
+            session_id=sid,
+        )
+        cdp.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            {
+                "source": """(() => {
+                  window.__directInputEvents = [];
+                  window.__directInputOpen = false;
+                  RTCPeerConnection.prototype.createOffer = () => new Promise(() => {});
+                  const origCreateDC = RTCPeerConnection.prototype.createDataChannel;
+                  RTCPeerConnection.prototype.createDataChannel = function (label, opts) {
+                    if (label === 'input') {
+                      window.__directInputOpen = true;
+                      return {
+                        label,
+                        readyState: 'open',
+                        bufferedAmount: 0,
+                        bufferedAmountLowThreshold: 0,
+                        addEventListener() {},
+                        removeEventListener() {},
+                        close() {},
+                        send(data) {
+                          const u8 = data instanceof Uint8Array
+                            ? data
+                            : ArrayBuffer.isView(data)
+                              ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+                              : data instanceof ArrayBuffer
+                                ? new Uint8Array(data)
+                                : null;
+                          if (u8 && u8.length >= 1 && (u8[0] === 1 || u8[0] === 2 || u8[0] === 3)) {
+                            window.__directInputEvents.push({ op: u8[0], button: u8.length >= 3 ? u8[2] : 0 });
+                          }
+                        },
+                      };
+                    }
+                    return origCreateDC.call(this, label, opts);
+                  };
+                })()""",
+            },
+            session_id=sid,
+        )
+        cdp.call("Page.navigate", {"url": f"{base_url}/display/touch-direct-1"}, session_id=sid)
+        wait_until(
+            lambda: cdp.evaluate(
+                "window.__directInputOpen === true && !!document.getElementById('mouseButton')",
+                sid,
+            ),
+            "Timed out loading touch-direct-1 in mobile emulator",
+        )
+        cdp.evaluate(
+            """(async () => {
+              const canvas = document.createElement('canvas');
+              canvas.width = 1920;
+              canvas.height = 1080;
+              canvas.getContext('2d').fillRect(0, 0, 1920, 1080);
+              const video = document.getElementById('screen');
+              video.srcObject = canvas.captureStream(5);
+              await video.play();
+              video.dispatchEvent(new Event('resize'));
+            })()""",
+            sid,
+        )
+        wait_until(
+            lambda: cdp.evaluate("!document.getElementById('touchCursor').hidden", sid),
+            "Timed out waiting for touchCursor before switching to Direct mode",
+        )
+        cdp.evaluate("document.getElementById('mouseButton').click()", sid)
+        wait_until(
+            lambda: cdp.evaluate(
+                "document.getElementById('mouseButton').getAttribute('aria-pressed') === 'false' && document.getElementById('touchCursor').hidden",
+                sid,
+            ),
+            "Timed out switching mobile viewer to Direct mode",
+        )
+
+        def video_rect() -> dict[str, float]:
+            return cdp.evaluate(
+                "(() => { const r = document.getElementById('screen').getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; })()",
+                sid,
+            )
+
+        base_rect = video_rect()
+        cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 140, "y": 400, "id": 1}]}, session_id=sid)
+        cdp.call("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": 260, "y": 400, "id": 1}]}, session_id=sid)
+        cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}, session_id=sid)
+        unzoomed_rect = video_rect()
+        if abs(unzoomed_rect["left"] - base_rect["left"]) >= 1.0 or abs(unzoomed_rect["top"] - base_rect["top"]) >= 1.0:
+            raise RuntimeError(f"1x view drifted on swipe: before={base_rect!r} after={unzoomed_rect!r}")
+        # Pinch-zoom canvas to >= 1.8x using real 2-finger CDP touch events
+        cdp.call(
+            "Input.dispatchTouchEvent",
+            {"type": "touchStart", "touchPoints": [{"x": 170, "y": 400, "id": 1}, {"x": 230, "y": 400, "id": 2}]},
+            session_id=sid,
+        )
+        for step in range(1, 7):
+            dx = step * 15
+            cdp.call(
+                "Input.dispatchTouchEvent",
+                {"type": "touchMove", "touchPoints": [{"x": 170 - dx, "y": 400, "id": 1}, {"x": 230 + dx, "y": 400, "id": 2}]},
+                session_id=sid,
+            )
+            time.sleep(0.01)
+        cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}, session_id=sid)
+        zoomed_rect = video_rect()
+        if zoomed_rect["width"] < base_rect["width"] * 1.8:
+            raise RuntimeError(f"Pinch zoom did not reach >= 1.8x: base={base_rect!r} zoomed={zoomed_rect!r}")
+
+        # 1) 1-finger swipe without holding: pans canvas, sends 0 mouse down/move/up frames
+        cdp.evaluate("window.__directInputEvents = []", sid)
+        pan_before = video_rect()
+        cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 240, "y": 400, "id": 1}]}, session_id=sid)
+        for step in range(1, 6):
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": 240 - step * 20, "y": 400, "id": 1}]}, session_id=sid)
+            time.sleep(0.01)
+        cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}, session_id=sid)
+        pan_after = video_rect()
+        pan_events = cdp.evaluate("window.__directInputEvents", sid)
+        if abs(pan_after["left"] - pan_before["left"]) < 40:
+            raise RuntimeError(f"1-finger swipe did not pan zoomed canvas: before={pan_before!r} after={pan_after!r}")
+        if pan_events:
+            raise RuntimeError(f"1-finger pan unexpectedly emitted mouse frames: {pan_events!r}")
+
+        # 2) 1-finger quick tap: sends 1 balanced op=2 + op=3 pair
+        cdp.evaluate("window.__directInputEvents = []", sid)
+        cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 200, "y": 400, "id": 1}]}, session_id=sid)
+        time.sleep(0.02)
+        cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}, session_id=sid)
+        wait_until(
+            lambda: len(cdp.evaluate("window.__directInputEvents", sid)) >= 2,
+            "Timed out waiting for direct quick-tap mouse frames",
+            timeout=2.0,
+        )
+        tap_ops = [e["op"] for e in cdp.evaluate("window.__directInputEvents", sid) if e["op"] in (2, 3)]
+        if tap_ops != [2, 3]:
+            raise RuntimeError(f"Expected 1 balanced down/up pair on quick tap, got {tap_ops!r}")
+
+        # 3) 1-finger long-press (~430ms) + drag: emits down -> move -> up without panning
+        cdp.evaluate("window.__directInputEvents = []", sid)
+        drag_before = video_rect()
+        cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 200, "y": 400, "id": 1}]}, session_id=sid)
+        wait_until(
+            lambda: any(e["op"] == 2 for e in cdp.evaluate("window.__directInputEvents", sid)),
+            "Timed out waiting for op=2 down after long-press",
+            timeout=1.2,
+        )
+        for step in range(1, 5):
+            cdp.call(
+                "Input.dispatchTouchEvent",
+                {"type": "touchMove", "touchPoints": [{"x": 200 + step * 18, "y": 400 + step * 10, "id": 1}]},
+                session_id=sid,
+            )
+            time.sleep(0.02)
+        cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}, session_id=sid)
+        wait_until(
+            lambda: any(e["op"] == 3 for e in cdp.evaluate("window.__directInputEvents", sid)),
+            "Timed out waiting for op=3 up after touchEnd",
+            timeout=1.0,
+        )
+        drag_after = video_rect()
+        if abs(drag_after["left"] - drag_before["left"]) >= 1.0 or abs(drag_after["top"] - drag_before["top"]) >= 1.0:
+            raise RuntimeError(f"Long-press drag unexpectedly panned canvas: before={drag_before!r} after={drag_after!r}")
+        drag_ops = [e["op"] for e in cdp.evaluate("window.__directInputEvents", sid)]
+        if 2 not in drag_ops or 3 not in drag_ops:
+            raise RuntimeError(f"Long-press drag missing down/up frames: {drag_ops!r}")
+        down_idx = drag_ops.index(2)
+        up_idx = len(drag_ops) - 1 - drag_ops[::-1].index(3)
+        if not (down_idx < up_idx and 1 in drag_ops[down_idx + 1 : up_idx]):
+            raise RuntimeError(f"Expected op=2 -> op=1 -> op=3 sequence on long-press drag, got {drag_ops!r}")
+
+        # 4) Top, bottom, and side overscroll clearance in zoomed Direct mode
+        stage_bounds = cdp.evaluate(
+            "(() => { const r = document.getElementById('stage').getBoundingClientRect(); return { left: r.left, top: r.top, bottom: r.bottom, right: r.right }; })()",
+            sid,
+        )
+        for _ in range(3):
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 50, "y": 150, "id": 1}]}, session_id=sid)
+            for step in range(1, 7):
+                cdp.call("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": 50 + step * 50, "y": 150 + step * 50, "id": 1}]}, session_id=sid)
+                time.sleep(0.01)
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}, session_id=sid)
+        top_pulled = video_rect()
+        if top_pulled["top"] - stage_bounds["top"] < 40 or top_pulled["left"] - stage_bounds["left"] < 24:
+            raise RuntimeError(f"Top/left overscroll did not clear edges: video={top_pulled!r} stage={stage_bounds!r}")
+
+        cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 200, "y": 650, "id": 1}]}, session_id=sid)
+        for step in range(1, 11):
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": 200, "y": 650 - step * 50, "id": 1}]}, session_id=sid)
+            time.sleep(0.01)
+        cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}, session_id=sid)
+        bottom_pulled = video_rect()
+        if (bottom_pulled["top"] + bottom_pulled["height"]) > stage_bounds["bottom"] - 50:
+            raise RuntimeError(f"Bottom overscroll did not clear dock (<= stageBottom - 50px): video={bottom_pulled!r} stage={stage_bounds!r}")
+
+        # 5) Edge auto-pan during long-press drag near right edge
+        cdp.evaluate("window.__directInputEvents = []", sid)
+        cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 200, "y": 400, "id": 1}]}, session_id=sid)
+        wait_until(
+            lambda: any(e["op"] == 2 for e in cdp.evaluate("window.__directInputEvents", sid)),
+            "Timed out waiting for op=2 before edge auto-pan check",
+            timeout=1.2,
+        )
+        edge_x = int(stage_bounds["right"] - 12)
+        cdp.call("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": edge_x, "y": 400, "id": 1}]}, session_id=sid)
+        edge_before = video_rect()
+        cdp.evaluate("window.__directInputEvents = []", sid)
+        time.sleep(0.32)
+        edge_after = video_rect()
+        hold_ops = [e["op"] for e in cdp.evaluate("window.__directInputEvents", sid)]
+        if edge_after["left"] >= edge_before["left"] - 15:
+            raise RuntimeError(f"Edge auto-pan did not pan leftward during hold: before={edge_before!r} after={edge_after!r}")
+        if 1 not in hold_ops:
+            raise RuntimeError(f"Edge auto-pan did not emit op=1 move frames during hold: {hold_ops!r}")
+        cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}, session_id=sid)
+        release_ops = [e["op"] for e in cdp.evaluate("window.__directInputEvents", sid)]
+        if 3 not in release_ops:
+            raise RuntimeError(f"Edge auto-pan release missing op=3 frame: {release_ops!r}")
+        settled_before = video_rect()
+        time.sleep(0.12)
+        settled_after = video_rect()
+        if abs(settled_after["left"] - settled_before["left"]) >= 1.5:
+            raise RuntimeError(f"Edge auto-pan continued after touchEnd: before={settled_before!r} after={settled_after!r}")
+    finally:
+        status_state.clear()
+        status_state.update(prev_status)
+        try:
+            cdp.call("Target.closeTarget", {"targetId": target_id})
+        except Exception:
+            pass
+
+
 def _desktop_status(display_id: str) -> dict[str, Any]:
     return {
         "name": "smoke-host",

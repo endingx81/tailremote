@@ -1,17 +1,79 @@
 // Only the video moves. The same cached rectangle maps local input to the remote desktop.
 export function createZoom(stage, video) {
   let viewport, frame, baseWidth, baseHeight, savedZoom = null;
+  const frameObj = { left: 0, top: 0, width: 0, height: 0 };
+  const savedZoomObj = { pixelRatio: 0, u: 0.5, v: 0.5, sourceWidth: 0, sourceHeight: 0 };
   let scale = 1,
     maxScale = 1,
     dpr = 1,
     sourceWidth = 0,
     sourceHeight = 0,
+    lastPlacedScale = NaN,
+    lastPlacedX = NaN,
+    lastPlacedY = NaN,
     keyboardInset = 0,
     keyboardMargin = 0,
     autoKbShiftY = 0,
     kbAnchorNormY = null,
     kbUserPanned = false,
-    kbPanTimer = null;
+    kbPanTimer = null,
+    cachedTopSlack = null,
+    cachedBottomSlack = null;
+
+  const toolbarEl = typeof document !== 'undefined' ? document.getElementById('toolbar') : null;
+  const mouseDockEl = typeof document !== 'undefined' ? document.getElementById('mouseDock') : null;
+  const dockKeyboardEl = typeof document !== 'undefined' ? document.getElementById('dockKeyboard') : null;
+
+  function invalidateSlacks() {
+    cachedTopSlack = null;
+    cachedBottomSlack = null;
+  }
+
+  function isTouchMode() {
+    return Boolean(typeof document !== 'undefined' && document.body?.classList?.contains('touch-mode'));
+  }
+
+  function getTopSlack() {
+    if (!isTouchMode() || !viewport) return 0;
+    if (cachedTopSlack !== null) return cachedTopSlack;
+    const maxSlack = Math.max(56, viewport.height * 0.22);
+    let slack = 56;
+    if (toolbarEl && !toolbarEl.hidden && !toolbarEl.classList.contains('collapsed')) {
+      const r = toolbarEl.getBoundingClientRect();
+      if (r.height > 0) {
+        slack = Math.max(56, Math.min(maxSlack, r.bottom - viewport.top + 12));
+      }
+    }
+    cachedTopSlack = slack;
+    return slack;
+  }
+
+  function getBottomSlack() {
+    if (!isTouchMode() || !viewport) return 0;
+    if (cachedBottomSlack !== null) return cachedBottomSlack;
+    const maxSlack = Math.max(72, viewport.height * 0.25);
+    const viewBottom = viewport.top + viewport.height;
+    let inset = 0;
+    if (mouseDockEl && !mouseDockEl.hidden && !mouseDockEl.classList.contains('dock-hidden')) {
+      const r = mouseDockEl.getBoundingClientRect();
+      if (r.height > 0) inset = Math.max(inset, viewBottom - r.top);
+    }
+    if (dockKeyboardEl && !dockKeyboardEl.hidden && !dockKeyboardEl.classList.contains('dock-hidden')) {
+      const r = dockKeyboardEl.getBoundingClientRect();
+      if (r.height > 0) inset = Math.max(inset, viewBottom - r.top);
+    }
+    cachedBottomSlack = inset > 0 ? Math.max(72, Math.min(maxSlack, inset + 12)) : 72;
+    return cachedBottomSlack;
+  }
+
+  function overscrollFactor(s) {
+    return s > 1 ? Math.min(1, (s - 1) / 0.5) : 0;
+  }
+
+  function effectiveBottomSlack(s) {
+    const kbSlack = keyboardInset > 0 ? keyboardInset + keyboardMargin : 0;
+    return Math.max(getBottomSlack() * overscrollFactor(s), kbSlack);
+  }
 
   function clearKbPan() {
     if (kbPanTimer) {
@@ -31,43 +93,57 @@ export function createZoom(stage, video) {
     kbPanTimer?.unref?.();
   }
 
-  function offset(start, viewLength, imageLength) {
-    return imageLength <= viewLength
-      ? (viewLength - imageLength) / 2
-      : Math.max(viewLength - imageLength, Math.min(0, start));
+  function getSideSlack() {
+    if (!isTouchMode() || !viewport) return 0;
+    return Math.min(36, viewport.width * 0.12);
   }
 
-  function offsetY(start, viewLength, imageLength) {
-    const slack = keyboardInset > 0 ? keyboardInset + keyboardMargin : 0;
-    if (imageLength <= viewLength) {
-      const centered = (viewLength - imageLength) / 2;
-      return slack > 0
-        ? Math.max(centered - slack, Math.min(centered, start))
-        : centered;
-    }
-    return Math.max(viewLength - imageLength - slack, Math.min(0, start));
+  function offsetX(start, viewLength, imageLength, s) {
+    const slack = getSideSlack() * overscrollFactor(s);
+    const centered = (viewLength - imageLength) / 2;
+    const minX = Math.min(centered, viewLength - imageLength - slack);
+    const maxX = Math.max(centered, slack);
+    return Math.max(minX, Math.min(maxX, start));
+  }
+
+  function offsetY(start, viewLength, imageLength, s) {
+    const centered = (viewLength - imageLength) / 2;
+    const minY = Math.min(centered, viewLength - imageLength - effectiveBottomSlack(s));
+    const maxY = Math.max(centered, getTopSlack() * overscrollFactor(s));
+    return Math.max(minY, Math.min(maxY, start));
   }
 
   let onChange = null;
 
-  function place(requested, u, v, point) {
-    scale = Math.max(1, Math.min(maxScale, requested));
-    const width = baseWidth * scale;
-    const height = baseHeight * scale;
-    const x = offset(point.x - viewport.left - u * width, viewport.width, width);
-    const y = offsetY(point.y - viewport.top - v * height, viewport.height, height);
-    frame = { left: viewport.left + x, top: viewport.top + y, width, height };
+  function place(requested, u, v, pointX, pointY) {
+    const nextScale = Math.max(1, Math.min(maxScale, requested));
+    const width = baseWidth * nextScale;
+    const height = baseHeight * nextScale;
+    const x = offsetX(pointX - viewport.left - u * width, viewport.width, width, nextScale);
+    const y = offsetY(pointY - viewport.top - v * height, viewport.height, height, nextScale);
+    if (frame && nextScale === lastPlacedScale && x === lastPlacedX && y === lastPlacedY) {
+      return;
+    }
+    scale = nextScale;
+    lastPlacedScale = nextScale;
+    lastPlacedX = x;
+    lastPlacedY = y;
+    frameObj.left = viewport.left + x;
+    frameObj.top = viewport.top + y;
+    frameObj.width = width;
+    frameObj.height = height;
+    frame = frameObj;
     video.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) scale(' + scale + ')';
     if (scale > 1) {
-      const mid = center(viewport);
+      const midX = viewport.left + viewport.width / 2;
+      const midY = viewport.top + viewport.height / 2;
       const shift = keyboardInset > 0 && !kbUserPanned ? autoKbShiftY : 0;
-      savedZoom = {
-        pixelRatio: (frame.width / sourceWidth) * dpr,
-        u: (mid.x - frame.left) / frame.width,
-        v: (mid.y - (frame.top - shift)) / frame.height,
-        sourceWidth,
-        sourceHeight,
-      };
+      savedZoomObj.pixelRatio = (frame.width / sourceWidth) * dpr;
+      savedZoomObj.u = (midX - frame.left) / frame.width;
+      savedZoomObj.v = (midY - (frame.top - shift)) / frame.height;
+      savedZoomObj.sourceWidth = sourceWidth;
+      savedZoomObj.sourceHeight = sourceHeight;
+      savedZoom = savedZoomObj;
     } else {
       savedZoom = null;
     }
@@ -79,6 +155,10 @@ export function createZoom(stage, video) {
   }
 
   function measure() {
+    invalidateSlacks();
+    lastPlacedScale = NaN;
+    lastPlacedX = NaN;
+    lastPlacedY = NaN;
     const next = stage.getBoundingClientRect();
     if (!next.width || !next.height || !video.videoWidth || !video.videoHeight) {
       frame = null;
@@ -128,7 +208,7 @@ export function createZoom(stage, video) {
       const clampedScale = Math.max(1, Math.min(maxScale, nextScale));
       const newHeight = baseHeight * clampedScale;
       const mid = center(next);
-      const clampedBaseY = offsetY(mid.y - next.top - v * newHeight, next.height, newHeight);
+      const clampedBaseY = offsetY(mid.y - next.top - v * newHeight, next.height, newHeight, clampedScale);
       keyboardInset = savedInset;
       keyboardMargin = savedMargin;
       let desiredShift = prevShiftNorm * newHeight;
@@ -137,11 +217,12 @@ export function createZoom(stage, video) {
         const safeBottom = next.top + next.height - keyboardInset - keyboardMargin;
         desiredShift = baseAnchorY > safeBottom ? safeBottom - baseAnchorY : 0;
       }
-      const nextY = offsetY(clampedBaseY + desiredShift, next.height, newHeight);
+      const nextY = offsetY(clampedBaseY + desiredShift, next.height, newHeight, clampedScale);
       autoKbShiftY = nextY - clampedBaseY;
-      place(nextScale, u, 0, { x: mid.x, y: next.top + nextY });
+      place(nextScale, u, 0, mid.x, next.top + nextY);
     } else {
-      place(nextScale, u, v, center(next));
+      const mid = center(next);
+      place(nextScale, u, v, mid.x, mid.y);
     }
   }
 
@@ -154,7 +235,8 @@ export function createZoom(stage, video) {
       requested,
       (anchor.x - frame.left) / frame.width,
       (anchor.y - frame.top) / frame.height,
-      target,
+      target.x,
+      target.y,
     );
   }
 
@@ -195,13 +277,13 @@ export function createZoom(stage, video) {
         targetTop = baseTop + neededShift;
       }
     }
-    const nextY = offsetY(targetTop - viewport.top, viewport.height, frame.height);
+    const nextY = offsetY(targetTop - viewport.top, viewport.height, frame.height, scale);
     if (Math.abs(nextY - curY) > 0.5) {
       if (next > 0 && !kbUserPanned) {
         autoKbShiftY = nextY - baseY;
       }
       startKbPan();
-      place(scale, 0, 0, { x: frame.left, y: viewport.top + nextY });
+      place(scale, 0, 0, frame.left, viewport.top + nextY);
     }
   }
 
@@ -228,7 +310,7 @@ export function createZoom(stage, video) {
         clearKbPan();
         autoKbShiftY = 0;
         kbUserPanned = keyboardInset > 0;
-        place(scale, 0, 0, { x: frame.left + dx, y: frame.top + dy });
+        place(scale, 0, 0, frame.left + dx, frame.top + dy);
       }
     },
     set onChange(fn) {
@@ -239,6 +321,29 @@ export function createZoom(stage, video) {
   video.addEventListener('resize', measure);
   video.addEventListener('emptied', measure);
   window.addEventListener('resize', measure);
+  window.visualViewport?.addEventListener('resize', invalidateSlacks, { passive: true });
+  if (typeof MutationObserver === 'function') {
+    const readSlackLayoutSig = () =>
+      (isTouchMode() ? 1 : 0) |
+      (toolbarEl && !toolbarEl.hidden && !toolbarEl.classList.contains('collapsed') ? 2 : 0) |
+      (mouseDockEl && !mouseDockEl.hidden && !mouseDockEl.classList.contains('dock-hidden') ? 4 : 0) |
+      (dockKeyboardEl && !dockKeyboardEl.hidden && !dockKeyboardEl.classList.contains('dock-hidden') ? 8 : 0);
+    let lastSlackSig = readSlackLayoutSig();
+    const slackObserver = new MutationObserver(() => {
+      const nextSig = readSlackLayoutSig();
+      if (nextSig !== lastSlackSig) {
+        lastSlackSig = nextSig;
+        invalidateSlacks();
+      }
+    });
+    if (document.body) slackObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    if (toolbarEl) slackObserver.observe(toolbarEl, { attributes: true, attributeFilter: ['class', 'hidden'] });
+    if (mouseDockEl) slackObserver.observe(mouseDockEl, { attributes: true, attributeFilter: ['class', 'hidden', 'aria-hidden'] });
+    if (dockKeyboardEl) slackObserver.observe(dockKeyboardEl, { attributes: true, attributeFilter: ['class', 'hidden', 'aria-hidden'] });
+  }
+  toolbarEl?.addEventListener('transitionend', invalidateSlacks, { passive: true });
+  mouseDockEl?.addEventListener('transitionend', invalidateSlacks, { passive: true });
+  dockKeyboardEl?.addEventListener('transitionend', invalidateSlacks, { passive: true });
   function watchDensity() {
     const query = matchMedia('(resolution: ' + window.devicePixelRatio + 'dppx)');
     query.addEventListener(

@@ -2032,6 +2032,10 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
 #touchCursor.pressed svg {
   scale: 0.86;
 }
+#viewer.booting #toolbar,
+#viewer.booting #connectionTitle {
+  visibility: hidden;
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
