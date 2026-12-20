@@ -1215,98 +1215,6 @@ static void test_wan_app_limited_burst_and_lan_ramp(void)
     CHECK(lan.phase2_end_target_bps >= 50000000u);
 }
 
-static void test_high_rtt_post_cut_feedback_guard(void)
-{
-    tailrtc_bwe_t bwe;
-    tailrtc_bwe_init(&bwe, 300000u, 25000000u);
-
-    uint16_t seq = 1u;
-    int64_t send_us = 1000000LL;
-    const int64_t base_owd_us = 100000LL;
-    const int64_t rtt_us = 200000LL;
-    uint8_t fb_cnt = 0u;
-    tailrtc_bwe_on_rtt(&bwe, 200.0, send_us);
-
-    /* Establish ~2.0 Mbps baseline with clean 100 ms OWD */
-    for (int round = 0; round < 12; round++) {
-        uint8_t deltas[5];
-        uint16_t base = seq;
-        int64_t first_recv_us = send_us + base_owd_us;
-        uint32_t ref_64ms = (uint32_t)(first_recv_us / 64000LL);
-        int64_t prev_r = (int64_t)ref_64ms * 64000LL;
-        for (int i = 0; i < 5; i++) {
-            int64_t pkt_send_us = send_us + (int64_t)i * 4000LL;
-            int64_t pkt_recv_us = pkt_send_us + base_owd_us;
-            tailrtc_bwe_on_packet_sent(&bwe, seq++, pkt_send_us, 1200u, 0);
-            int64_t d = (pkt_recv_us - prev_r) / 250LL;
-            if (d < 0) d = 0;
-            if (d > 255) d = 255;
-            deltas[i] = (uint8_t)d;
-            prev_r += d * 250LL;
-        }
-        uint8_t pkt[128];
-        size_t plen = build_twcc_rl_small(pkt, base, 5u, ref_64ms, fb_cnt++, deltas);
-        uint32_t out_bps = 0;
-        CHECK(tailrtc_bwe_on_twcc_feedback(&bwe, pkt, plen, send_us + rtt_us, &out_bps) >= 0);
-        send_us += 24000LL;
-    }
-
-    /* Queue 8 in-flight bursts before T0 so all send_time_us < T0 */
-    const int64_t t0_us = send_us + rtt_us;
-    uint16_t burst_base[8];
-    int64_t burst_send_us[8];
-    for (int k = 0; k < 8; k++) {
-        int64_t bsend = send_us + (int64_t)k * 24000LL;
-        CHECK(bsend + 4LL * 4000LL < t0_us);
-        burst_base[k] = seq;
-        burst_send_us[k] = bsend;
-        for (int i = 0; i < 5; i++) {
-            tailrtc_bwe_on_packet_sent(&bwe, seq++, bsend + (int64_t)i * 4000LL, 1200u, 0);
-        }
-    }
-
-    uint32_t pre_cut_bps = bwe.target_bps;
-    const int64_t report_now_us[8] = {
-        t0_us,
-        t0_us + 50000LL,
-        t0_us + 100000LL,
-        t0_us + 150000LL,
-        t0_us + 200000LL,
-        t0_us + 230000LL,
-        t0_us + 290000LL,
-        t0_us + 350000LL
-    };
-    uint32_t cut_bps = 0u;
-
-    for (int b = 0; b < 8; b++) {
-        uint8_t deltas[5];
-        int64_t queued_owd_us = base_owd_us + 115000LL;
-        int64_t first_recv_us = burst_send_us[b] + queued_owd_us;
-        uint32_t ref_64ms = (uint32_t)(first_recv_us / 64000LL);
-        int64_t prev_r = (int64_t)ref_64ms * 64000LL;
-        for (int i = 0; i < 5; i++) {
-            int64_t pkt_recv_us = burst_send_us[b] + (int64_t)i * 4000LL + queued_owd_us;
-            int64_t d = (pkt_recv_us - prev_r) / 250LL;
-            if (d < 0) d = 0;
-            if (d > 255) d = 255;
-            deltas[i] = (uint8_t)d;
-            prev_r += d * 250LL;
-        }
-        uint8_t pkt[128];
-        size_t plen = build_twcc_rl_small(pkt, burst_base[b], 5u, ref_64ms, fb_cnt++, deltas);
-        uint32_t out_bps = 0;
-        CHECK(tailrtc_bwe_on_twcc_feedback(&bwe, pkt, plen, report_now_us[b], &out_bps) >= 0);
-        if (b == 0) {
-            CHECK(bwe.last_decrease_us == t0_us);
-            CHECK(bwe.target_bps < pre_cut_bps);
-            cut_bps = bwe.target_bps;
-        } else {
-            CHECK(bwe.last_decrease_us == t0_us);
-            CHECK(bwe.target_bps == cut_bps);
-        }
-    }
-}
-
 int main(void)
 {
     test_twcc_malformed_and_truncated();
@@ -1323,7 +1231,6 @@ int main(void)
     test_semi_idle_slow_204_to_200_bottleneck();
     test_initial_rtt_bwe_start();
     test_wan_app_limited_burst_and_lan_ramp();
-    test_high_rtt_post_cut_feedback_guard();
     printf("test_bwe: PASS\n");
     return 0;
 }

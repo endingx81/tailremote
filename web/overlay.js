@@ -1,6 +1,6 @@
 import { api } from './api.js';
 import { copyTextToClipboard } from './clipboard-data.js';
-import { getLanguage, t } from './i18n.js';
+import { getLanguage, localizeError, t } from './i18n.js';
 import { formatNetworkPath } from './panels.js';
 
 export const $ = (id) => document.getElementById(id);
@@ -264,11 +264,11 @@ export function initOverlay({
         $('connection').hidden = true;
         $('connectionSub').hidden = true;
         session.armFirstFrameWatchdog?.();
-      } else showConnection(t('update.failed'), true, {
+      } else showConnection(update.error ? localizeError(update.error) : t('update.failed'), true, {
         context: 'Host update',
         error: update.error || 'Update failed',
       });
-      if (update.state === 'error') getTransfer().showToast(update.error || t('update.failed'), 5000);
+      if (update.state === 'error') getTransfer().showToast(update.error ? localizeError(update.error) : t('update.failed'), 5000);
       return;
     }
     if (update?.state !== 'installing' || hostUpdating) return;

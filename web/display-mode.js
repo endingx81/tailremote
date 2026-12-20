@@ -113,6 +113,12 @@ export function resolveOfferMaxSize(touchViewer, display = null, dataSaver = fal
     : null;
 }
 
+export function sameOfferMaxSize(a, b) {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return a.maxWidth === b.maxWidth && a.maxHeight === b.maxHeight;
+}
+
 export function displayModeControls(content, id, onChange, initialHost) {
   const box = document.getElementById('displayMode').content.firstElementChild.cloneNode(true);
   applyDomI18n(box);

@@ -76,13 +76,18 @@ export async function api(path, method = 'GET', body, { signal } = {}) {
   try {
     data = text ? JSON.parse(text) : {};
   } catch {
-    throw new Error(localizeUnexpectedResponse(response.status));
+    const error = new Error(localizeUnexpectedResponse(response.status));
+    error.status = response.status;
+    error.detail = `Unexpected response (HTTP ${response.status})`;
+    throw error;
   }
   if (!response.ok) {
-    const error = new Error(localizeError(data.error, data.code, response.status));
+    const rawError = typeof data.error === 'string' ? data.error.trim() : '';
+    const error = new Error(localizeError(rawError, data.code, response.status));
     error.status = response.status;
     error.code = data.code;
     error.authRequired = Boolean(data.authRequired);
+    error.detail = rawError || `HTTP ${response.status}`;
     throw error;
   }
   return data;

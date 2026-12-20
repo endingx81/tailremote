@@ -1,6 +1,6 @@
 import { api } from './api.js';
-import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
-import { t } from './i18n.js';
+import { displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
+import { localizeError, t } from './i18n.js';
 import { el, formatNetworkPath, renderStreamPanel, segmentedField } from './panel-stream.js';
 
 export { formatNetworkPath };
@@ -111,7 +111,7 @@ export function installPanels({
       wrap.append(track, el('div', t('update.' + update.state, { version: update.available, pct }), 'updateStatus'));
       card.append(wrap);
     }
-    if (update.state === 'error') card.append(el('div', update.error || t('update.failed'), 'updateError'));
+    if (update.state === 'error') card.append(el('div', update.error ? localizeError(update.error) : t('update.failed'), 'updateError'));
     if (!busyUpdate()) {
       const button = el('button', t('update.action'), 'updatePrimary');
       button.onclick = async () => {
@@ -121,7 +121,7 @@ export function installPanels({
           onHostUpdate(result.update);
           if (result?.ok && result.update?.state === 'available') closePanel();
         } catch (error) {
-          onHostUpdate({ ...update, state: 'error', error: error.message });
+          onHostUpdate({ ...update, state: 'error', error: error.detail || error.message });
         }
       };
       card.append(button);
@@ -470,6 +470,12 @@ export function installPanels({
     save();
     refreshBadges();
     syncDataSaverUi?.(currentPrefs.dataSaver);
+    const current = getCurrent();
+    const nextMaxSize = resolveOfferMaxSize(touchViewer, getDisplay(), currentPrefs.dataSaver);
+    if (current && !sameOfferMaxSize(current.offerMaxSize, nextMaxSize)) {
+      connect();
+      return;
+    }
     updateLiveStream({
       fps: mode.fps,
       updateBitrate: true,
