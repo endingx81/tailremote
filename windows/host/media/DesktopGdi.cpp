@@ -209,9 +209,11 @@ bool Desktop::ensureSoftwareGdiSurface(UINT width, UINT height) {
     return true;
 }
 
-void Desktop::setSoftwareBridgeRecoveryPolicy(uint64_t probeDelayMs, uint32_t suppressedPid) {
+void Desktop::setSoftwareBridgeRecoveryPolicy(uint64_t probeDelayMs, uint32_t suppressedPid,
+                                              uint64_t suppressedUntilMs) {
     softwareBridgeProbeDelayMs_ = std::max<uint64_t>(kSoftwareBridgeProbeMs, probeDelayMs);
     suppressedBridgePid_ = suppressedPid;
+    suppressedBridgeUntilMs_ = suppressedPid != 0u ? suppressedUntilMs : 0u;
     if (softwareGdiFallback_ && softwareGdiRecoverable_) {
         nextBridgeRetryAt_ = GetTickCount64() + softwareBridgeProbeDelayMs_;
     }
@@ -283,12 +285,13 @@ CaptureResult Desktop::captureSoftwareGdi(unsigned timeout, bool showCursor, std
     if (shouldProbeSoftwareBridgeRecovery(monitorCapture_, softwareGdiRecoverable_, bridgeUnsupported_,
                                           sync.attachedToInput && !sync.isSecure, now, nextBridgeRetryAt_)) {
         const uint32_t pid = WgcBridgeClient::probeServerPid();
-        if (pid != 0u && pid != suppressedBridgePid_) {
+        if (pid != 0u && !isSoftwareBridgePidSuppressed(pid, suppressedBridgePid_, now, suppressedBridgeUntilMs_)) {
             probedBridgePid_ = pid;
             return CaptureResult::Recreate;
         }
         if (pid == 0u) {
             suppressedBridgePid_ = 0;
+            suppressedBridgeUntilMs_ = 0;
             softwareBridgeProbeDelayMs_ = kSoftwareBridgeProbeMs;
         }
         nextBridgeRetryAt_ = now + softwareBridgeProbeDelayMs_;
