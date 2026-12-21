@@ -516,17 +516,21 @@ test('inputSender encodes binary text (0x07) and magnify (0x08), and decodeHostM
 
   const av = new TextEncoder().encode('2.4.0');
   const er = new TextEncoder().encode('boom');
-  const updBuf = new ArrayBuffer(2 + 2 + av.length + 2 + er.length);
+  const nt = new TextEncoder().encode('Release notes');
+  const updBuf = new ArrayBuffer(3 + 2 + av.length + 2 + er.length + 2 + nt.length);
   const uView = new DataView(updBuf);
   uView.setUint8(0, 0x16);
-  uView.setUint8(1, 5);
-  uView.setUint16(2, av.length, true);
-  new Uint8Array(updBuf, 4).set(av);
-  uView.setUint16(4 + av.length, er.length, true);
-  new Uint8Array(updBuf, 6 + av.length).set(er);
+  uView.setUint8(1, 6);
+  uView.setUint8(2, 42);
+  uView.setUint16(3, av.length, true);
+  new Uint8Array(updBuf, 5).set(av);
+  uView.setUint16(5 + av.length, er.length, true);
+  new Uint8Array(updBuf, 7 + av.length).set(er);
+  uView.setUint16(7 + av.length + er.length, nt.length, true);
+  new Uint8Array(updBuf, 9 + av.length + er.length).set(nt);
   assert.deepEqual(decodeHostMessage(updBuf), {
     type: 'host-update-state',
-    update: { state: 'error', available: '2.4.0', error: 'boom' },
+    update: { state: 'error', progress: 0.42, available: '2.4.0', error: 'boom', notes: 'Release notes' },
   });
 
   // Truncated / unknown frames safely return null.
