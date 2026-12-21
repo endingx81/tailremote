@@ -260,6 +260,57 @@ def run_desktop_actual_scaling_check(
         close_cdp_target(cdp, target_id, sid)
 
 
+DIRECT_TOUCH_INIT_SCRIPT = """(() => {
+  window.__directInputEvents = [];
+  window.__directInputOpen = false;
+  RTCPeerConnection.prototype.createOffer = async () => ({ type: 'offer', sdp: 'v=0\\r\\n' });
+  RTCPeerConnection.prototype.setLocalDescription = async function (desc) {
+    Object.defineProperty(this, 'localDescription', { configurable: true, value: desc });
+    Object.defineProperty(this, 'iceGatheringState', { configurable: true, value: 'complete' });
+  };
+  RTCPeerConnection.prototype.setRemoteDescription = () => new Promise(() => {});
+  const origOfferFetch = window.fetch;
+  window.fetch = (input, init) => {
+    const u = typeof input === 'string' ? input : (input?.url || '');
+    if (u.endsWith('/api/offer')) {
+      return Promise.resolve(new Response(JSON.stringify({ sessionID: 'mock-touch-1', sdp: 'v=0\\r\\n' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+    }
+    return origOfferFetch(input, init);
+  };
+  const origCreateDC = RTCPeerConnection.prototype.createDataChannel;
+  RTCPeerConnection.prototype.createDataChannel = function (label, opts) {
+    if (label === 'input') {
+      window.__directInputOpen = true;
+      return (window.__directInputCh = {
+        label,
+        readyState: 'open',
+        bufferedAmount: 0,
+        bufferedAmountLowThreshold: 0,
+        addEventListener() {},
+        removeEventListener() {},
+        close() {},
+        send(data) {
+          const u8 = data instanceof Uint8Array
+            ? data
+            : ArrayBuffer.isView(data)
+              ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+              : data instanceof ArrayBuffer
+                ? new Uint8Array(data)
+                : null;
+          if (u8 && u8.length >= 1 && u8[0] >= 1 && u8[0] <= 7) {
+            window.__directInputEvents.push({ op: u8[0], button: u8.length >= 3 ? u8[2] : 0 });
+          }
+        },
+      });
+    }
+    return origCreateDC.call(this, label, opts);
+  };
+})()"""
+
+
 def run_direct_touch_thumb_zoom_and_bounce_check(
     cdp: Any,
     sid: str,
@@ -287,14 +338,13 @@ def run_direct_touch_thumb_zoom_and_bounce_check(
     )
     time.sleep(0.35)
 
-    # 2) One-handed thumb zoom: quick tap + immediate vertical drag down zooms in without a 2nd click
+    # 2) One-handed thumb zoom: quick tap + immediate vertical drag down zooms in with ZERO mouse frames
     before_zoom = video_rect()
     cdp.evaluate("window.__directInputEvents = []", sid)
     touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
     time.sleep(0.02)
     touch("touchEnd", [])
     time.sleep(0.05)
-    cdp.evaluate("window.__directInputEvents = []", sid)
     touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
     for step in range(1, 8):
         touch("touchMove", [{"x": 200, "y": 320 + step * 16, "id": 1}])
@@ -303,9 +353,155 @@ def run_direct_touch_thumb_zoom_and_bounce_check(
     after_zoom = video_rect()
     if after_zoom["width"] <= before_zoom["width"] * 1.25:
         raise RuntimeError(f"One-handed thumb zoom did not zoom in: before={before_zoom!r} after={after_zoom!r}")
+    time.sleep(0.30)
     if cdp.evaluate("window.__directInputEvents", sid):
-        raise RuntimeError(f"One-handed thumb zoom emitted mouse frames on 2nd touch: {cdp.evaluate('window.__directInputEvents', sid)!r}")
-    time.sleep(0.35)
+        raise RuntimeError(f"One-handed thumb zoom emitted mouse frames: {cdp.evaluate('window.__directInputEvents', sid)!r}")
+
+    # 2b) Isolated direct tap emits one left-click after the disambiguation window
+    cdp.evaluate("window.__directInputEvents = []", sid)
+    touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
+    time.sleep(0.02)
+    touch("touchEnd", [])
+    wait_until(
+        lambda: [e["op"] for e in cdp.evaluate("window.__directInputEvents", sid) if e["op"] in (2, 3)] == [2, 3],
+        lambda: f"Isolated direct tap did not emit one left-click: {cdp.evaluate('window.__directInputEvents', sid)!r}",
+        timeout=0.8,
+    )
+
+    # 2c) Direct tap immediately followed by mode switch or keyboard button (<180ms) flushes the tap
+    cdp.evaluate("window.__directInputEvents = []", sid)
+    touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
+    time.sleep(0.02)
+    touch("touchEnd", [])
+    time.sleep(0.03)
+    cdp.evaluate("document.getElementById('mouseButton')?.click()", sid)
+    wait_until(
+        lambda: [e["op"] for e in cdp.evaluate("window.__directInputEvents", sid) if e["op"] in (2, 3)] == [2, 3],
+        lambda: f"Direct tap before mode switch was dropped: {cdp.evaluate('window.__directInputEvents', sid)!r}",
+        timeout=0.5,
+    )
+    cdp.evaluate("document.getElementById('mouseButton')?.click()", sid)
+    cdp.evaluate("window.__directInputEvents = []", sid)
+    touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
+    time.sleep(0.02)
+    touch("touchEnd", [])
+    time.sleep(0.03)
+    cdp.evaluate("document.getElementById('dockKeyboard')?.click()", sid)
+    wait_until(
+        lambda: [e["op"] for e in cdp.evaluate("window.__directInputEvents", sid) if e["op"] in (2, 3)] == [2, 3],
+        lambda: f"Direct tap before keyboard button was dropped: {cdp.evaluate('window.__directInputEvents', sid)!r}",
+        timeout=0.5,
+    )
+
+    # 2d) With keyboard open, direct tap followed by text, Backspace, or Enter (<180ms) delivers click first
+    cdp.evaluate("window.__directInputEvents = []", sid)
+    touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
+    time.sleep(0.02)
+    touch("touchEnd", [])
+    time.sleep(0.03)
+    cdp.call("Input.insertText", {"text": "a"}, session_id=sid)
+    wait_until(
+        lambda: (
+            (ops := [e["op"] for e in cdp.evaluate("window.__directInputEvents", sid) if e["op"] in (2, 3, 7)])
+            and ops == [2, 3, 7]
+        ),
+        lambda: f"Keyboard text input overtook pending direct tap: {cdp.evaluate('window.__directInputEvents', sid)!r}",
+        timeout=0.5,
+    )
+    for key_name, key_code, extra in (("Backspace", 8, {}), ("Enter", 13, {"text": "\r"})):
+        cdp.evaluate("window.__directInputEvents = []", sid)
+        touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
+        time.sleep(0.02)
+        touch("touchEnd", [])
+        time.sleep(0.03)
+        cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": key_name, "code": key_name, "windowsVirtualKeyCode": key_code, **extra}, session_id=sid)
+        cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": key_name, "code": key_name, "windowsVirtualKeyCode": key_code}, session_id=sid)
+        wait_until(
+            lambda: (
+                (ops := [e["op"] for e in cdp.evaluate("window.__directInputEvents", sid) if e["op"] in (2, 3, 5, 6)])
+                and ops == [2, 3, 5, 6]
+            ),
+            lambda kn=key_name: f"{kn} key overtook pending direct tap: {cdp.evaluate('window.__directInputEvents', sid)!r}",
+            timeout=0.5,
+        )
+
+    # 2e) Pending clipboard sync: flushed tap survives keyboard-open blur and precedes queued text/Enter
+    cdp.evaluate("""(() => {
+        window.__origClipDescForTap = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+        window.__holdClipboardSync = () => {
+            window.__syncResolvers = [];
+            Object.defineProperty(navigator, 'clipboard', {
+                configurable: true,
+                value: {
+                    readText: () => new Promise((resolve) => window.__syncResolvers.push(() => resolve(''))),
+                },
+            });
+        };
+        window.__releaseClipboardSync = () => {
+            const list = window.__syncResolvers || [];
+            window.__syncResolvers = [];
+            for (const r of list) r();
+        };
+        window.__restoreClipForTap = () => {
+            window.__releaseClipboardSync();
+            if (window.__origClipDescForTap) Object.defineProperty(navigator, 'clipboard', window.__origClipDescForTap);
+            else delete navigator.clipboard;
+        };
+        window.__clickPasteCombo = () => {
+            const btn = [...document.querySelectorAll('#keyBar button')].find((b) => b.textContent === '^V' || b.textContent === '⌘V');
+            if (!btn) throw new Error('Missing paste button in keyBar');
+            btn.click();
+        };
+    })()""", sid)
+    try:
+        cdp.evaluate("window.__holdClipboardSync()", sid)
+        # 2e-i: keyboard open + held paste -> tap + insertText -> resolve sync -> click precedes text
+        cdp.evaluate("window.__directInputEvents = []", sid)
+        cdp.evaluate("window.__clickPasteCombo()", sid)
+        wait_until(
+            lambda: bool(cdp.evaluate("(window.__syncResolvers || []).length > 0", sid)),
+            "Timed out waiting for held clipboard sync on keyBar paste",
+            timeout=0.8,
+        )
+        touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
+        time.sleep(0.02)
+        touch("touchEnd", [])
+        time.sleep(0.03)
+        cdp.call("Input.insertText", {"text": "a"}, session_id=sid)
+        cdp.evaluate("window.__releaseClipboardSync()", sid)
+        wait_until(
+            lambda: (
+                (ops := [e["op"] for e in cdp.evaluate("window.__directInputEvents", sid) if e["op"] in (2, 3, 7)])
+                and ops == [2, 3, 7]
+            ),
+            lambda: f"Queued text overtook pending tap behind clipboard sync: {cdp.evaluate('window.__directInputEvents', sid)!r}",
+            timeout=0.8,
+        )
+        # 2e-ii: stage focused + held paste -> tap + dockKeyboard click (blur) -> resolve sync -> click survives
+        cdp.evaluate("document.getElementById('softKeyboard')?.blur(); document.getElementById('stage')?.focus()", sid)
+        cdp.evaluate("window.__directInputEvents = []", sid)
+        cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Control", "code": "ControlLeft", "windowsVirtualKeyCode": 17, "modifiers": 2}, session_id=sid)
+        cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "v", "code": "KeyV", "windowsVirtualKeyCode": 86, "modifiers": 2}, session_id=sid)
+        cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "v", "code": "KeyV", "windowsVirtualKeyCode": 86, "modifiers": 2}, session_id=sid)
+        cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Control", "code": "ControlLeft", "windowsVirtualKeyCode": 17, "modifiers": 0}, session_id=sid)
+        wait_until(
+            lambda: bool(cdp.evaluate("(window.__syncResolvers || []).length > 0", sid)),
+            "Timed out waiting for held clipboard sync on stage Ctrl+V",
+            timeout=0.8,
+        )
+        touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
+        time.sleep(0.02)
+        touch("touchEnd", [])
+        time.sleep(0.03)
+        cdp.evaluate("document.getElementById('dockKeyboard')?.click()", sid)
+        cdp.evaluate("window.__releaseClipboardSync()", sid)
+        wait_until(
+            lambda: [e["op"] for e in cdp.evaluate("window.__directInputEvents", sid) if e["op"] in (2, 3)] == [2, 3],
+            lambda: f"Flushed tap lost across blur cancellation with pending clipboard sync: {cdp.evaluate('window.__directInputEvents', sid)!r}",
+            timeout=0.8,
+        )
+    finally:
+        cdp.evaluate("window.__restoreClipForTap?.(); document.getElementById('softKeyboard')?.blur()", sid)
 
     # 3) Tap + 2nd touch long-press (>380ms) + vertical move stays a drag (does not enter thumb zoom)
     drag_before = video_rect()

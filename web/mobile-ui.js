@@ -67,7 +67,12 @@ export function installMobileUI({
     else input.syncCursor();
   }
 
+  mouseButton.addEventListener('pointerdown', () => {
+    input.flushPendingTap?.();
+  });
+
   mouseButton.onclick = () => {
+    input.flushPendingTap?.();
     const prefs = getPrefs();
     if (!prefs) return;
     prefs.touch = prefs.touch === 'direct' ? 'mouse' : 'direct';
@@ -482,6 +487,7 @@ export function installMobileUI({
   });
 
   const toggleSoftKeyboard = () => {
+    input.flushPendingTap?.();
     closePanel();
     if (input.isSoftKeyboardOpen()) {
       input.closeSoftKeyboard();

@@ -21,6 +21,7 @@ export function installTouchInput({
   modifiers,
   pointAt,
   pointer,
+  commitTap,
   send,
   transmit,
   emitKey,
@@ -237,7 +238,7 @@ export function installTouchInput({
   const INERTIA_MAX_IDLE_MS = 65;
   const INERTIA_BOUNCE_MIN = 220;
   const INERTIA_BOUNCE_CAP = 520;
-  const THUMB_ZOOM_WINDOW_MS = 280;
+  const THUMB_ZOOM_WINDOW_MS = 180;
   const THUMB_ZOOM_RADIUS = 32;
   let inertiaRaf = 0;
   let inertiaKind = '';
@@ -246,9 +247,32 @@ export function installTouchInput({
   let inertiaVy = 0;
   let inertiaScrollX = 0.5;
   let inertiaScrollY = 0.5;
-  let lastTapTime = 0;
-  let lastTapX = 0;
-  let lastTapY = 0;
+  let pendingTap = null;
+  let pendingTapTimer = null;
+
+  function clearPendingTap() {
+    if (pendingTapTimer) {
+      clearTimeout(pendingTapTimer);
+      pendingTapTimer = null;
+    }
+    pendingTap = null;
+  }
+
+  function emitPendingTap(tap, direct = false) {
+    if (!tap || !tap.target) return;
+    state.pos = tap.target;
+    pulseCursorClick();
+    pointer('move', 0, tap.mods, 0, direct);
+    pointer('down', 0, tap.mods, 0, direct);
+    pointer('up', 0, tap.mods, 0, direct);
+  }
+
+  function flushPendingTap() {
+    const tap = pendingTap;
+    clearPendingTap();
+    if (!tap || !tap.target) return;
+    commitTap(tap, emitPendingTap);
+  }
 
   function trackVelocity(g, dx, dy) {
     const now = performance.now();
@@ -464,11 +488,15 @@ export function installTouchInput({
         direct &&
         count === 1 &&
         !caughtInertia &&
-        lastTapTime > 0 &&
-        now - lastTapTime <= THUMB_ZOOM_WINDOW_MS &&
-        Math.hypot(p.x - lastTapX, p.y - lastTapY) <= THUMB_ZOOM_RADIUS,
+        pendingTap &&
+        Math.hypot(p.x - pendingTap.x, p.y - pendingTap.y) <= THUMB_ZOOM_RADIUS,
       );
-      if (count !== 1 || !direct) lastTapTime = 0;
+      if (zoomArm) {
+        clearTimeout(pendingTapTimer);
+        pendingTapTimer = null;
+      } else if (pendingTap) {
+        flushPendingTap();
+      }
       if (document.activeElement !== softKeyboard) stage.focus({ preventScroll: true });
       gesture = {
         count,
@@ -504,7 +532,7 @@ export function installTouchInput({
             if (!gesture || !gesture.direct || gesture.moved || state.buttons) return;
             gesture.drag = true;
             gesture.zoomArm = false;
-            lastTapTime = 0;
+            clearPendingTap();
             pointer('move', 0, modifiers());
             pointer('down', 0, modifiers());
             try { navigator.vibrate?.(10); } catch {}
@@ -569,9 +597,9 @@ export function installTouchInput({
           const totalDy = p.y - g.start.y;
           if (Math.hypot(totalDx, totalDy) < 8) return;
           clearTimeout(holdTimer);
-          lastTapTime = 0;
           g.zoomArm = false;
           if (Math.abs(totalDy) >= Math.abs(totalDx) * 0.7) {
+            clearPendingTap();
             const f = zoom.frame;
             g.kind = 'oneHandZoom';
             g.zoomAnchor = g.target
@@ -579,6 +607,8 @@ export function installTouchInput({
               : { x: f.left + f.width / 2, y: f.top + f.height / 2 };
             g.zoomStartScale = zoom.scale;
             g.zoomStartY = p.y;
+          } else {
+            flushPendingTap();
           }
         }
         if (g.kind === 'oneHandZoom') {
@@ -590,7 +620,6 @@ export function installTouchInput({
         }
         if (!g.moved && !g.drag && travel < 3) return;
         clearTimeout(holdTimer);
-        lastTapTime = 0;
         if (g.kind === 'pan' || (g.direct && !g.drag)) {
           zoom.panBy(dx, dy, g.direct && g.count === 1);
           if (g.direct && g.count === 1) trackVelocity(g, dx, dy);
@@ -621,32 +650,42 @@ export function installTouchInput({
       if (event.targetTouches.length) return;
       if (gesture.drag) endDrag();
       else if (gesture.kind === 'oneHandZoom') {
-        lastTapTime = 0;
         zoom.settle?.();
       } else if (gesture.kind === 'pinch' || gesture.kind === 'pan') {
-        lastTapTime = 0;
         zoom.settle?.();
         if (!gesture.direct) {
           clampCursorToViewport();
           pointer('move', 0, modifiers());
         }
       } else if (!gesture.moved && !gesture.caughtInertia) {
-        if (gesture.direct ? Boolean(gesture.target) : (gesture.count === 1 || gesture.target)) {
+        if (gesture.direct && gesture.count === 1) {
+          if (gesture.zoomArm) {
+            flushPendingTap();
+            if (gesture.target) {
+              const mods = modifiers();
+              state.pos = gesture.target;
+              pulseCursorClick();
+              pointer('move', 0, mods);
+              pointer('down', 0, mods);
+              pointer('up', 0, mods);
+            }
+          } else {
+            pendingTap = {
+              target: gesture.target,
+              mods: modifiers(),
+              x: gesture.start.x,
+              y: gesture.start.y,
+            };
+            pendingTapTimer = setTimeout(flushPendingTap, THUMB_ZOOM_WINDOW_MS);
+          }
+        } else if (gesture.direct ? Boolean(gesture.target) : (gesture.count === 1 || gesture.target)) {
           const button = gesture.count === 2 ? 2 : 0;
           pulseCursorClick();
           pointer('down', button, modifiers());
           pointer('up', button, modifiers());
         }
-        if (gesture.direct && gesture.count === 1 && !gesture.zoomArm) {
-          lastTapTime = performance.now();
-          lastTapX = gesture.start.x;
-          lastTapY = gesture.start.y;
-        } else {
-          lastTapTime = 0;
-        }
         if (zoom.isOutOfBounds?.()) zoom.settle?.();
       } else if (gesture.kind === 'scroll' && gesture.moved) {
-        lastTapTime = 0;
         if (
           gesture.lastSpeed >= INERTIA_MIN_SPEED &&
           performance.now() - gesture.velTs <= INERTIA_MAX_IDLE_MS
@@ -654,7 +693,6 @@ export function installTouchInput({
           startInertia('scroll', gesture.vx, gesture.vy);
         }
       } else if (gesture.direct && !gesture.drag && gesture.count === 1 && gesture.moved) {
-        lastTapTime = 0;
         if (zoom.isOutOfBounds?.()) {
           zoom.settle?.();
         } else if (
@@ -664,7 +702,6 @@ export function installTouchInput({
           startInertia('pan', gesture.vx, gesture.vy);
         }
       } else {
-        lastTapTime = 0;
         if (zoom.isOutOfBounds?.()) zoom.settle?.();
       }
       gesture = null;
@@ -673,7 +710,7 @@ export function installTouchInput({
   );
 
   stage.addEventListener('touchcancel', () => {
-    lastTapTime = 0;
+    clearPendingTap();
     stopPanInertia();
     zoom.settle?.();
     endDrag();
@@ -703,8 +740,9 @@ export function installTouchInput({
     updateHudAvoidance,
     clearHudAvoidance: () => statsHud?.classList.remove('cursor-near'),
     moveMouse,
+    flushPendingTap,
     cancelGesture() {
-      lastTapTime = 0;
+      clearPendingTap();
       mouseLastTs = 0;
       mouseVelEma = 0;
       stopPanInertia();

@@ -1,42 +1,18 @@
 import { setReliableChannelCloseHandler } from './input-sender.js';
-import { isClipboardShortcut } from './input-soft-keyboard.js';
+import { canSwapCtrlCmd, isClipboardShortcut, isMetaCode, modifierBits, swapCodes, swapModBits } from './input-soft-keyboard.js';
 import { installTouchInput } from './input-touch.js';
 import { extractClipboardData } from './transfer-clipboard.js';
 
 export { inputSender } from './input-sender.js';
+export { canSwapCtrlCmd };
 
-const modifierBits = {
-  ShiftLeft: 1,
-  ShiftRight: 1,
-  ControlLeft: 2,
-  ControlRight: 2,
-  AltLeft: 4,
-  AltRight: 4,
-  MetaLeft: 8,
-  MetaRight: 8,
-};
 const buttonBits = [1, 4, 2, 8, 16];
-const swapCodes = {
-  ControlLeft: 'MetaLeft',
-  ControlRight: 'MetaRight',
-  MetaLeft: 'ControlLeft',
-  MetaRight: 'ControlRight',
-};
-const isMetaCode = (code) => code === 'MetaLeft' || code === 'MetaRight';
-const swapModBits = (flags) => (flags & ~10) | ((flags & 2) << 2) | ((flags & 8) >> 2);
 const clamp = (n) => Math.max(0, Math.min(1, n));
-
-export function canSwapCtrlCmd(hostPlatform, touchViewer = false) {
-  if (touchViewer || !hostPlatform) return false;
-  const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
-  const plat = typeof navigator !== 'undefined' ? (navigator.platform || ua) : '';
-  if (/iPhone|iPad|iPod|Android/i.test(ua)) return false;
-  return /Mac/i.test(plat) ? (hostPlatform === 'windows' || hostPlatform === 'linux') : hostPlatform === 'macos';
-}
 
 export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, getSwapCtrlCmd, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
   const rawTransmit = send;
   let wireButtons = 0;
+  let flushPendingTapRef = null;
   function transmit(event) {
     const ok = rawTransmit(event);
     if (event?.type === 'pointer') {
@@ -53,6 +29,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   let pendingInput = null;
   let inputGeneration = 0;
   let queuedMove = null;
+  const queuedTaps = [];
   function enqueue(command) {
     if (!pendingInput) {
       const result = command();
@@ -67,7 +44,21 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     const tail = pendingInput;
     tail.finally(() => { if (pendingInput === tail) pendingInput = null; });
   }
+  function commitTap(tap, emitTap) {
+    if (!tap) return;
+    if (!pendingInput) {
+      emitTap(tap, false);
+      return;
+    }
+    queuedTaps.push({ tap, emitTap });
+    enqueue(() => {
+      const idx = queuedTaps.findIndex((entry) => entry.tap === tap);
+      if (idx >= 0) queuedTaps.splice(idx, 1);
+      emitTap(tap, true);
+    });
+  }
   send = (event) => {
+    if (event?.type === 'key' || event?.type === 'text') flushPendingTapRef?.();
     if (pendingInput && event.type === 'pointer' && event.action === 'move') {
       if (
         queuedMove &&
@@ -90,6 +81,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   };
   const activePasteControllers = new Set();
   function paste(command, payloadPromise, onCancel) {
+    flushPendingTapRef?.();
     const generation = inputGeneration;
     const prev = pendingInput;
     const controller = new AbortController();
@@ -266,6 +258,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     return swapEnabled() ? swapModBits(flags) : flags;
   }
   function key(action, code, flags = 0, repeat = false) {
+    flushPendingTapRef?.();
     queuedMove = null;
     enqueue(() => emitKey(action, code, flags, repeat));
   }
@@ -323,7 +316,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       y = (clientY - frame.top) / Math.max(1, frame.height - 1);
     return { x: clamp(x), y: clamp(y) };
   }
-  function pointer(action, button, flags = 0, detail = 0) {
+  function pointer(action, button, flags = 0, detail = 0, direct = false) {
     if (action === 'down') {
       const now = performance.now();
       const frame = zoom.frame;
@@ -350,7 +343,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       clickCount: detail || lastClick.count || 1,
       modifiers: flags,
     };
-    send(event);
+    if (direct) transmit(event);
+    else send(event);
     renderCursor();
   }
 
@@ -631,6 +625,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     updateHudAvoidance,
     clearHudAvoidance,
     moveMouse,
+    flushPendingTap,
     cancelGesture,
     cancelSoftKeyboard,
     isTouchGestureActive,
@@ -648,6 +643,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     modifiers,
     pointAt,
     pointer,
+    commitTap,
     send,
     transmit,
     emitKey,
@@ -660,6 +656,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     onBeforePaste,
     onRemoteClipboardAction,
   });
+  flushPendingTapRef = flushPendingTap;
 
   function releaseAll(emitWire = true) {
     cancelPending?.();
@@ -673,6 +670,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     clearPendingPaste();
     pendingInput = null;
     queuedMove = null;
+    queuedTaps.length = 0;
     endPinch();
     const hadLatched = latched.size > 0;
     if (emitWire) {
@@ -704,7 +702,10 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   window.addEventListener('blur', () => releaseAll());
   stage.addEventListener('blur', () => {
     if (capturingPaste) return;
+    flushPendingTap();
+    const surviving = queuedTaps.splice(0);
     releaseAll();
+    for (const { tap, emitTap } of surviving) emitTap(tap, true);
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) releaseAll();
@@ -762,6 +763,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     syncCursor() {
       renderCursor();
     },
+    flushPendingTap,
     mouseButtonDown(button) {
       if (!zoom.frame || !buttonBits[button]) return;
       moveMouse(0, 0);
