@@ -8,9 +8,9 @@
 
 **Der schnellste Remote-Desktop. Nativer 0,5-MB-Host (macOS · Windows · Linux) über Tailscale & LAN.**
 
-**[Native Apps für iPad, Android & Desktop (macOS · Windows · Linux) · TestFlight beitreten →](https://tailremote.com/de/apps)**
+**[Native Apps: iPad, Android, Desktop & Steam Deck (über Steam) · TestFlight beitreten →](https://tailremote.com/de/apps)**
 
-**[Website](https://tailremote.com/de)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/de/docs)** &nbsp;·&nbsp; **[#1 Benchmark](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac-Benchmark](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[Unterstützen](https://buymeacoffee.com/lewisorton)**
+**[Website](https://tailremote.com/de)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/de/docs)** &nbsp;·&nbsp; **[#1 Benchmark](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac-Benchmark](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[Unterstützen](https://buymeacoffee.com/lewisorton)**
 
 <sub>
 <a href="../../README.md">English</a> ·
@@ -68,19 +68,33 @@ Oder auf dem traditionellen Weg:
 
 ## Vergleich
 
-| | **TailRemote** | TeamViewer / AnyDesk | RustDesk | Parsec | Moonlight + Sunshine |
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/compare-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="../assets/compare-light.svg" />
+  <img src="../assets/compare-dark.svg" width="800" alt="Funktionsvergleich von TailRemote mit TeamViewer, RustDesk, Parsec und Moonlight + Sunshine" />
+</picture>
+</div>
+
+<details>
+<summary>Vollständige Vergleichstabelle anzeigen</summary>
+
+| | **TailRemote** | TeamViewer | RustDesk | Parsec | Moonlight + Sunshine |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Browser-Viewer (keine Client-App)** | **Ja (jeder Browser)** | Web (Konto / Cloud) | Web (Pro / Vorschau) | Nein | Nein |
-| **Host-Paketgröße** | **0,54 MB** macOS / **0,52 MB** Win / **< 0,5 MB** Linux | ~100-200 MB+ | ~20-40 MB | ~25-70 MB | ~40-100+ MB |
-| **Kein Cloud-Relay & keine Paywall** | **Ja** (AGPL-3.0, Tailscale / LAN) | Nein (Abo / Popups) | Self-Host oder Relay | Konto / Warp kostenpflichtig | **Ja** (LAN / VPN) |
-| **Hardware-HEVC bis 120fps** | **Ja** | Nein (Office-FPS) | Teilweise | **Ja** | **Ja** |
-| **Virtueller Bildschirm + Bildschirm anpassen** | **Ja** (nativ / 1-Klick-VDD) | Begrenzt / kostenpflichtig | Manuell | Kostenpflichtig (Warp) | Manuell |
-| **Fernentsperrung (Sperrbildschirm / UAC)** | **Ja** (nativer Dienst) | **Ja** | **Ja** | Eingeschränkt | **Ja** |
-| **Agent-taugliche CLI + `SKILL.md`** | **Ja** | Nein | Nein | Nein | Nein |
-| **Ad-hoc-Support für Laien** | Nein (Tailscale oder LAN/VPN nötig) | **Ja** | **Ja** | Konto nötig | Nein (LAN / VPN) |
+| **Browser-Viewer (keine Viewer-App)** | **Jeder Browser** | Kostenpflichtig / Konto | Pro / Vorschau | Chromium (Windows-Hosts) | Nein |
+| **Host-Größe** | **~0.5 MB** (macOS / Win / Linux) | 65–200 MB | 26–89 MB | 50–120 MB installiert (3–5 MB Downloader) | 10–43 MB (Sunshine) |
+| **Kein Konto / keine Paywall** | **Ja** (AGPL-3.0, P2P) | Kostenpflichtig / Popups | **Ja** (Self-Host) | Konto / Warp kostenpflichtig | **Ja** |
+| **120fps Hardware-HEVC** | **Ja** | Nein (max. 60fps) | **Ja** | **Ja** | **Ja** |
+| **Virtueller Bildschirm + Anpassung** | **Ja** (macOS / Win / Linux) | Kostenpflichtig / begrenzt | Nur Windows | Windows (Extras kostenpflichtig) | Externes VDD |
+| **Fernentsperrung (Sperre / UAC)** | **Ja** | **Ja** | **Ja** | **Ja** | **Ja** |
+| **Agent-freundlich** | **Ja** (CLI + `SKILL.md`) | Nein | Nein | Nein | Nein |
 | **Linux-Host** | **Ja** (Wayland · [Matrix](../../linux/README.md)) | **Ja** | **Ja** | Nur Client | **Ja** |
-| **HDR10-Streaming** | **Ja** (Windows) | Nein | Nein | **Ja** (kostenpflichtig) | **Ja** |
-| **4:4:4 / Gamepad-Streaming** | Nein (4:2:0-Desktop-Fokus) | Nein | Nein | **Ja** (4:4:4 kostenpflichtig) | **Ja** |
+| **HDR10-Streaming** | **Ja** (Windows) | Nein | Nein | Nein | **Ja** |
+| **Spontaner Support (ohne VPN)** | Nein | **Ja** | **Ja** | Konto | Nein |
+| **4:4:4-Chroma** | Nein (4:2:0) | Nein | **Ja** | Kostenpflichtig (Warp) | **Ja** |
+| **Gamepad** | Nein | Nein | Nein | **Ja** | **Ja** |
+
+</details>
 
 <br />
 

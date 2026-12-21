@@ -8,9 +8,9 @@
 
 **The fastest remote desktop. 0.5 MB native host (macOS · Windows · Linux) over Tailscale & LAN.**
 
-**[Native Apps: iPad, Android & Desktop (macOS · Windows · Linux) · Join TestFlight →](https://tailremote.com/apps)**
+**[Native Apps: iPad, Android, Desktop & Steam Deck (via Steam) · Join TestFlight →](https://tailremote.com/apps)**
 
-**[Website](https://tailremote.com)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/docs)** &nbsp;·&nbsp; **[#1 Benchmark](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac Benchmark](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[SKILL.md](SKILL.md)** &nbsp;·&nbsp; **[Support](https://buymeacoffee.com/lewisorton)**
+**[Website](https://tailremote.com)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/docs)** &nbsp;·&nbsp; **[#1 Benchmark](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac Benchmark](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[Support](https://buymeacoffee.com/lewisorton)**
 
 <sub>
 <b>English</b> ·
@@ -82,19 +82,33 @@ Or, if you prefer the traditional way:
 
 ## How It Compares
 
-| | **TailRemote** | TeamViewer / AnyDesk | RustDesk | Parsec | Moonlight + Sunshine |
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/compare-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/compare-light.svg" />
+  <img src="docs/assets/compare-dark.svg" width="800" alt="TailRemote feature comparison matrix against TeamViewer, RustDesk, Parsec, and Moonlight + Sunshine: 0.5 MB native host, any browser viewer without an app, no vendor account or paywall, 120fps hardware HEVC, built-in virtual display and screen match, remote unlock, agent-friendly CLI and SKILL.md, Linux Wayland host, and Windows HDR10" />
+</picture>
+</div>
+
+<details>
+<summary>View full text comparison table</summary>
+
+| | **TailRemote** | TeamViewer | RustDesk | Parsec | Moonlight + Sunshine |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Browser viewer (no viewer app)** | **Yes (any browser)** | Web (account / cloud) | Web (Pro / preview) | No | No |
-| **Host package size** | **0.54 MB** macOS / **0.52 MB** Win / **< 0.5 MB** Linux | ~100-200 MB+ | ~20-40 MB | ~25-70 MB | ~40-100+ MB |
-| **No vendor cloud & no paywall** | **Yes** (AGPL-3.0, Tailscale / LAN) | No (paid / popups) | Self-host or relay | Account / Warp paid | **Yes** (LAN / VPN) |
-| **Hardware HEVC up to 120fps** | **Yes** | No (office FPS) | Partial | **Yes** | **Yes** |
-| **Virtual display + Match screen** | **Yes** (native / 1-click VDD) | Limited / paid | Manual setup | Paid (Warp) | Manual setup |
-| **Remote unlock (Lock / UAC)** | **Yes** (native helper) | **Yes** | **Yes** | Limited | **Yes** |
-| **Agent-ready CLI + `SKILL.md`** | **Yes** | No | No | No | No |
-| **Ad-hoc support for non-tech users** | No (needs Tailscale or LAN/VPN) | **Yes** | **Yes** | Account | No (LAN / VPN) |
+| **Browser viewer (no viewer app)** | **Any browser** | Paid / account | Pro / preview | Chromium (Windows hosts) | No |
+| **Host size** | **~0.5 MB** (macOS / Win / Linux) | 65–200 MB | 26–89 MB | 50–120 MB installed (3–5 MB downloader) | 10–43 MB (Sunshine) |
+| **No account / paywall** | **Yes** (AGPL-3.0, P2P) | Paid / popups | **Yes** (self-host) | Account / Warp paid | **Yes** |
+| **120fps hardware HEVC** | **Yes** | No (60fps max) | **Yes** | **Yes** | **Yes** |
+| **Virtual display + Match** | **Yes** (macOS / Win / Linux) | Paid / limited | Windows only | Windows (extras paid) | External VDD |
+| **Remote unlock (Lock / UAC)** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** |
+| **Agent-friendly** | **Yes** (CLI + `SKILL.md`) | No | No | No | No |
 | **Linux host** | **Yes** (Wayland · [matrix](linux/README.md)) | **Yes** | **Yes** | Client only | **Yes** |
-| **HDR10 streaming** | **Yes** (Windows) | No | No | **Yes** (paid) | **Yes** |
-| **4:4:4 / Gamepad streaming** | No (4:2:0 desktop focus) | No | No | **Yes** (4:4:4 paid) | **Yes** |
+| **HDR10 streaming** | **Yes** (Windows) | No | No | No | **Yes** |
+| **Ad-hoc support (no VPN)** | No | **Yes** | **Yes** | Account | No |
+| **4:4:4 chroma** | No (4:2:0) | No | **Yes** | Paid (Warp) | **Yes** |
+| **Gamepad** | No | No | No | **Yes** | **Yes** |
+
+</details>
 
 <br />
 

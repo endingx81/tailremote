@@ -8,9 +8,9 @@
 
 **最速のリモートデスクトップ。0.5 MB ネイティブホスト（macOS · Windows · Linux）、Tailscale・LAN 対応。**
 
-**[iPad・Android・デスクトップ（macOS · Windows · Linux）ネイティブアプリ · TestFlight 参加 →](https://tailremote.com/ja/apps)**
+**[ネイティブアプリ：iPad・Android・デスクトップ & Steam Deck（Steam 経由） · TestFlight 参加 →](https://tailremote.com/ja/apps)**
 
-**[公式サイト](https://tailremote.com/ja)** &nbsp;·&nbsp; **[ドキュメント](https://tailremote.com/ja/docs)** &nbsp;·&nbsp; **[ベンチマーク1位](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac ベンチマーク](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[サポート](https://buymeacoffee.com/lewisorton)**
+**[公式サイト](https://tailremote.com/ja)** &nbsp;·&nbsp; **[ドキュメント](https://tailremote.com/ja/docs)** &nbsp;·&nbsp; **[ベンチマーク1位](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac ベンチマーク](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[サポート](https://buymeacoffee.com/lewisorton)**
 
 <sub>
 <a href="../../README.md">English</a> ·
@@ -68,19 +68,33 @@ https://tailremote.com/SKILL.md を読んで、このマシンに TailRemote を
 
 ## 比較
 
-| | **TailRemote** | TeamViewer / AnyDesk | RustDesk | Parsec | Moonlight + Sunshine |
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/compare-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="../assets/compare-light.svg" />
+  <img src="../assets/compare-dark.svg" width="800" alt="TailRemote と TeamViewer、RustDesk、Parsec、Moonlight + Sunshine の機能比較" />
+</picture>
+</div>
+
+<details>
+<summary>完全なテキスト比較表を表示</summary>
+
+| | **TailRemote** | TeamViewer | RustDesk | Parsec | Moonlight + Sunshine |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **ブラウザ操作（クライアント不要）** | **対応（任意ブラウザ）** | Web（アカウント / クラウド必須） | Web（Pro / プレビュー） | 非対応 | 非対応 |
-| **ホスト容量** | **0.54 MB** macOS / **0.52 MB** Win / **< 0.5 MB** Linux | ~100-200 MB+ | ~20-40 MB | ~25-70 MB | ~40-100+ MB |
-| **ベンダークラウド・課金制限なし** | **対応**（AGPL-3.0 / Tailscale・LAN） | 非対応（商用制限・有料） | 自前構築または中継 | アカウント / Warp 有料 | **対応**（LAN / VPN） |
-| **最大 120fps ハードウェア HEVC** | **対応** | 非対応（オフィス向け） | 一部対応 | **対応** | **対応** |
-| **仮想ディスプレイ + 解像度一致** | **対応**（ネイティブ / 1クリック VDD） | 制限あり / 有料 | 手動設定 | 有料（Warp） | 手動設定 |
-| **ロック画面 / UAC リモート解除** | **対応**（ネイティブサービス） | **対応** | **対応** | 制限あり | **対応** |
-| **Agent 対応 CLI + `SKILL.md`** | **対応** | 非対応 | 非対応 | 非対応 | 非対応 |
-| **非技術者向けの単発リモート支援** | 非対応（Tailscale または LAN/VPN 必須） | **対応** | **対応** | アカウント必須 | 非対応（LAN / VPN） |
-| **Linux ホスト** | **対応**（Wayland · [対応マトリクス](../../linux/README.md)） | **対応** | **対応** | クライアントのみ | **対応** |
-| **HDR10 ストリーミング** | **対応**（Windows） | 非対応 | 非対応 | **対応**（有料） | **対応** |
-| **4:4:4 / ゲームパッド** | 非対応（4:2:0 デスクトップ向け） | 非対応 | 非対応 | **対応**（4:4:4 有料） | **対応** |
+| **ブラウザー操作（アプリ不要）** | **すべてのブラウザー** | 有料 / アカウント | Pro / プレビュー | Chromium（Windows ホスト） | 非対応 |
+| **ホストサイズ** | **~0.5 MB** (macOS / Win / Linux) | 65–200 MB | 26–89 MB | インストール後 50–120 MB（ダウンローダー 3–5 MB） | 10–43 MB (Sunshine) |
+| **アカウント不要 / 課金制限なし** | **対応** (AGPL-3.0, P2P) | 有料 / ポップアップ | **対応** (セルフホスト) | アカウント / Warp は有料 | **対応** |
+| **120fps ハードウェア HEVC** | **対応** | 非対応 (最大 60fps) | **対応** | **対応** | **対応** |
+| **仮想ディスプレイ + 解像度の一致** | **対応** (macOS / Win / Linux) | 有料 / 制限あり | Windows のみ | Windows（追加機能は有料） | 外部 VDD |
+| **リモート解除（ロック / UAC）** | **対応** | **対応** | **対応** | **対応** | **対応** |
+| **エージェント対応** | **対応** (CLI + `SKILL.md`) | 非対応 | 非対応 | 非対応 | 非対応 |
+| **Linux ホスト** | **対応** (Wayland · [対応表](../../linux/README.md)) | **対応** | **対応** | クライアントのみ | **対応** |
+| **HDR10 ストリーミング** | **対応** (Windows) | 非対応 | 非対応 | 非対応 | **対応** |
+| **臨時リモートサポート（VPN 不要）** | 非対応 | **対応** | **対応** | アカウント | 非対応 |
+| **4:4:4 クロマ** | 非対応 (4:2:0) | 非対応 | **対応** | 有料（Warp） | **対応** |
+| **ゲームパッド** | 非対応 | 非対応 | 非対応 | **対応** | **対応** |
+
+</details>
 
 <br />
 

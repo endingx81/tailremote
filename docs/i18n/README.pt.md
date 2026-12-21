@@ -8,9 +8,9 @@
 
 **O acesso remoto mais rápido. Host nativo de 0,5 MB (macOS · Windows · Linux) via Tailscale e LAN.**
 
-**[Apps nativos para iPad, Android e Desktop (macOS · Windows · Linux) · Entrar no TestFlight →](https://tailremote.com/pt/apps)**
+**[Apps nativos: iPad, Android, Desktop e Steam Deck (via Steam) · Entrar no TestFlight →](https://tailremote.com/pt/apps)**
 
-**[Site](https://tailremote.com/pt)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/pt/docs)** &nbsp;·&nbsp; **[1º Benchmark](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Benchmark Mac](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[Apoiar](https://buymeacoffee.com/lewisorton)**
+**[Site](https://tailremote.com/pt)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/pt/docs)** &nbsp;·&nbsp; **[1º Benchmark](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Benchmark Mac](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[Apoiar](https://buymeacoffee.com/lewisorton)**
 
 <sub>
 <a href="../../README.md">English</a> ·
@@ -68,19 +68,33 @@ Ou, se preferir o modo tradicional:
 
 ## Comparação
 
-| | **TailRemote** | TeamViewer / AnyDesk | RustDesk | Parsec | Moonlight + Sunshine |
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/compare-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="../assets/compare-light.svg" />
+  <img src="../assets/compare-dark.svg" width="800" alt="Comparação de recursos do TailRemote com TeamViewer, RustDesk, Parsec e Moonlight + Sunshine" />
+</picture>
+</div>
+
+<details>
+<summary>Ver a tabela comparativa completa</summary>
+
+| | **TailRemote** | TeamViewer | RustDesk | Parsec | Moonlight + Sunshine |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Visualizador no navegador (sem app)** | **Sim (qualquer navegador)** | Web (conta / nuvem) | Web (Pro / prévia) | Não | Não |
-| **Tamanho do pacote host** | **0,54 MB** macOS / **0,52 MB** Win / **< 0,5 MB** Linux | ~100-200 MB+ | ~20-40 MB | ~25-70 MB | ~40-100+ MB |
-| **Sem relay nem paywall** | **Sim** (AGPL-3.0, Tailscale / LAN) | Não (pago / popups) | Auto-hospedado ou relay | Conta / Warp pago | **Sim** (LAN / VPN) |
-| **HEVC por hardware até 120fps** | **Sim** | Não (FPS baixo, para escritório) | Parcial | **Sim** | **Sim** |
-| **Tela virtual + ajuste de resolução** | **Sim** (nativo / VDD 1 clique) | Limitado / pago | Manual | Pago (Warp) | Manual |
-| **Desbloqueio remoto (bloqueio / UAC)** | **Sim** (serviço nativo) | **Sim** | **Sim** | Limitado | **Sim** |
-| **CLI para agentes + `SKILL.md`** | **Sim** | Não | Não | Não | Não |
-| **Suporte ad-hoc para usuários leigos** | Não (requer Tailscale ou LAN/VPN) | **Sim** | **Sim** | Requer conta | Não (LAN / VPN) |
-| **Host Linux** | **Sim** (Wayland · [matriz](../../linux/README.md)) | **Sim** | **Sim** | Apenas cliente | **Sim** |
-| **Streaming HDR10** | **Sim** (Windows) | Não | Não | **Sim** (pago) | **Sim** |
-| **4:4:4 / controle de jogos** | Não (foco desktop 4:2:0) | Não | Não | **Sim** (4:4:4 pago) | **Sim** |
+| **Visualizador web (sem aplicativo)** | **Qualquer navegador** | Pago / conta | Pro / prévia | Chromium (hosts Windows) | Não |
+| **Tamanho do host** | **~0.5 MB** (macOS / Win / Linux) | 65–200 MB | 26–89 MB | 50–120 MB instalado (baixador de 3–5 MB) | 10–43 MB (Sunshine) |
+| **Sem conta / sem barreira de pagamento** | **Sim** (AGPL-3.0, P2P) | Pago / pop-ups | **Sim** (Hospedagem própria) | Conta / Warp pago | **Sim** |
+| **HEVC por hardware a 120fps** | **Sim** | Não (Máx. 60fps) | **Sim** | **Sim** | **Sim** |
+| **Tela virtual + ajuste** | **Sim** (macOS / Win / Linux) | Pago / limitado | Somente Windows | Windows (extras pagos) | VDD externo |
+| **Desbloqueio remoto (bloqueio / UAC)** | **Sim** | **Sim** | **Sim** | **Sim** | **Sim** |
+| **Pronto para agentes** | **Sim** (CLI + `SKILL.md`) | Não | Não | Não | Não |
+| **Host Linux** | **Sim** (Wayland · [matriz](../../linux/README.md)) | **Sim** | **Sim** | Somente cliente | **Sim** |
+| **Streaming HDR10** | **Sim** (Windows) | Não | Não | Não | **Sim** |
+| **Suporte pontual (sem VPN)** | Não | **Sim** | **Sim** | Conta | Não |
+| **Croma 4:4:4** | Não (4:2:0) | Não | **Sim** | Pago (Warp) | **Sim** |
+| **Controle** | Não | Não | Não | **Sim** | **Sim** |
+
+</details>
 
 <br />
 

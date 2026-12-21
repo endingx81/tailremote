@@ -8,9 +8,9 @@
 
 **El escritorio remoto más rápido. Host nativo de 0,5 MB (macOS · Windows · Linux) por Tailscale y LAN.**
 
-**[Apps nativas para iPad, Android y Escritorio (macOS · Windows · Linux) · Unirse a TestFlight →](https://tailremote.com/es/apps)**
+**[Apps nativas: iPad, Android, Escritorio y Steam Deck (vía Steam) · Unirse a TestFlight →](https://tailremote.com/es/apps)**
 
-**[Sitio web](https://tailremote.com/es)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/es/docs)** &nbsp;·&nbsp; **[N.º 1 Benchmark](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Benchmark Mac](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[Apoyar](https://buymeacoffee.com/lewisorton)**
+**[Sitio web](https://tailremote.com/es)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/es/docs)** &nbsp;·&nbsp; **[N.º 1 Benchmark](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Benchmark Mac](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[Apoyar](https://buymeacoffee.com/lewisorton)**
 
 <sub>
 <a href="../../README.md">English</a> ·
@@ -68,19 +68,33 @@ O, si prefieres el método tradicional:
 
 ## Comparativa
 
-| | **TailRemote** | TeamViewer / AnyDesk | RustDesk | Parsec | Moonlight + Sunshine |
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/compare-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="../assets/compare-light.svg" />
+  <img src="../assets/compare-dark.svg" width="800" alt="Comparación de funciones de TailRemote con TeamViewer, RustDesk, Parsec y Moonlight + Sunshine" />
+</picture>
+</div>
+
+<details>
+<summary>Ver la tabla comparativa completa</summary>
+
+| | **TailRemote** | TeamViewer | RustDesk | Parsec | Moonlight + Sunshine |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Visor en navegador (sin instalar app)** | **Sí (cualquier navegador)** | Web (cuenta / nube) | Web (Pro / vista previa) | No | No |
-| **Tamaño del paquete host** | **0,54 MB** macOS / **0,52 MB** Win / **< 0,5 MB** Linux | ~100-200 MB+ | ~20-40 MB | ~25-70 MB | ~40-100+ MB |
-| **Sin nube de terceros ni muros de pago** | **Sí** (AGPL-3.0, Tailscale / LAN) | No (de pago / avisos) | Propio o relay | Cuenta / Warp de pago | **Sí** (LAN / VPN) |
-| **HEVC por hardware hasta 120fps** | **Sí** | No (FPS limitados) | Parcial | **Sí** | **Sí** |
-| **Pantalla virtual + ajuste de pantalla** | **Sí** (nativo / VDD en 1 clic) | Limitado / de pago | Manual | De pago (Warp) | Manual |
-| **Desbloqueo remoto (bloqueo / UAC)** | **Sí** (servicio nativo) | **Sí** | **Sí** | Limitado | **Sí** |
-| **CLI para agentes + `SKILL.md`** | **Sí** | No | No | No | No |
-| **Soporte puntual para usuarios no técnicos** | No (requiere Tailscale o LAN/VPN) | **Sí** | **Sí** | Requiere cuenta | No (LAN / VPN) |
+| **Visor web (sin aplicación)** | **Cualquier navegador** | De pago / cuenta | Pro / vista previa | Chromium (hosts Windows) | No |
+| **Tamaño del host** | **~0.5 MB** (macOS / Win / Linux) | 65–200 MB | 26–89 MB | 50–120 MB instalado (descargador de 3–5 MB) | 10–43 MB (Sunshine) |
+| **Sin cuenta / sin barrera de pago** | **Sí** (AGPL-3.0, P2P) | De pago / ventanas emergentes | **Sí** (Alojamiento propio) | Cuenta / Warp de pago | **Sí** |
+| **HEVC por hardware a 120fps** | **Sí** | No (60fps máx.) | **Sí** | **Sí** | **Sí** |
+| **Pantalla virtual + ajuste** | **Sí** (macOS / Win / Linux) | De pago / limitado | Solo Windows | Windows (extras de pago) | VDD externo |
+| **Desbloqueo remoto (bloqueo / UAC)** | **Sí** | **Sí** | **Sí** | **Sí** | **Sí** |
+| **Compatible con agentes** | **Sí** (CLI + `SKILL.md`) | No | No | No | No |
 | **Host Linux** | **Sí** (Wayland · [matriz](../../linux/README.md)) | **Sí** | **Sí** | Solo cliente | **Sí** |
-| **Streaming HDR10** | **Sí** (Windows) | No | No | **Sí** (de pago) | **Sí** |
-| **4:4:4 / mando de juego** | No (enfoque escritorio 4:2:0) | No | No | **Sí** (4:4:4 de pago) | **Sí** |
+| **Streaming HDR10** | **Sí** (Windows) | No | No | No | **Sí** |
+| **Soporte puntual (sin VPN)** | No | **Sí** | **Sí** | Cuenta | No |
+| **Croma 4:4:4** | No (4:2:0) | No | **Sí** | De pago (Warp) | **Sí** |
+| **Mando** | No | No | No | **Sí** | **Sí** |
+
+</details>
 
 <br />
 

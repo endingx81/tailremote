@@ -6,11 +6,11 @@
 
 # TailRemote
 
-**最快的遠端桌面。0.5 MB 原生主機（macOS · Windows · Linux），透過 Tailscale 與區域網路連線。**
+**最快的遠端桌面。0.5 MB 原生被控端（macOS · Windows · Linux），透過 Tailscale 與區域網路連線。**
 
-**[iPad、Android 與桌面端（macOS · Windows · Linux）原生用戶端 · 報名 TestFlight →](https://tailremote.com/zh-tw/apps)**
+**[原生用戶端：iPad、Android、桌面端與 Steam Deck（透過 Steam）· 報名 TestFlight →](https://tailremote.com/zh-tw/apps)**
 
-**[官網](https://tailremote.com/zh-tw)** &nbsp;·&nbsp; **[文件](https://tailremote.com/zh-tw/docs)** &nbsp;·&nbsp; **[實測第一](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac 實測](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[SKILL.md](../../SKILL.md)** &nbsp;·&nbsp; **[贊助](https://buymeacoffee.com/lewisorton)**
+**[官網](https://tailremote.com/zh-tw)** &nbsp;·&nbsp; **[文件](https://tailremote.com/zh-tw/docs)** &nbsp;·&nbsp; **[實測第一](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac 實測](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[贊助](https://buymeacoffee.com/lewisorton)**
 
 <sub>
 <a href="../../README.md">English</a> ·
@@ -68,19 +68,33 @@
 
 ## 比較
 
-| | **TailRemote** | TeamViewer / AnyDesk | RustDesk | Parsec | Moonlight + Sunshine |
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/compare-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="../assets/compare-light.svg" />
+  <img src="../assets/compare-dark.svg" width="800" alt="TailRemote 與 TeamViewer、RustDesk、Parsec 和 Moonlight + Sunshine 的功能比較" />
+</picture>
+</div>
+
+<details>
+<summary>查看完整文字比較表</summary>
+
+| | **TailRemote** | TeamViewer | RustDesk | Parsec | Moonlight + Sunshine |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **瀏覽器直連（免裝用戶端）** | **支援（任意瀏覽器）** | 網頁版（需帳號 / 雲端） | 網頁版（Pro / 預覽） | 不支援 | 不支援 |
-| **主機端安裝檔大小** | **0.54 MB** macOS / **0.52 MB** Win / **< 0.5 MB** Linux | ~100-200 MB+ | ~20-40 MB | ~25-70 MB | ~40-100+ MB |
-| **無廠商中繼、無付費牆** | **支援**（AGPL-3.0，Tailscale / 區網） | 不支援（彈出視窗 / 付費） | 自建或公共中繼 | 需帳號 / Warp 付費 | **支援**（區網 / VPN） |
-| **最高 120fps 硬體 HEVC** | **支援** | 不支援（一般文書影格率） | 部分支援 | **支援** | **支援** |
-| **虛擬顯示器 + 自動符合解析度** | **支援**（原生 / 一鍵 VDD） | 受限 / 付費 | 需手動設定 | 付費（Warp） | 需手動設定 |
-| **遠端解鎖（鎖定畫面 / UAC）** | **支援**（原生常駐服務） | **支援** | **支援** | 受限 | **支援** |
-| **Agent 友善 CLI + `SKILL.md`** | **支援** | 不支援 | 不支援 | 不支援 | 不支援 |
-| **零門檻協助非技術用戶** | 不支援（需 Tailscale 或區網/VPN） | **支援** | **支援** | 需帳號 | 不支援（區網 / VPN） |
-| **Linux 主機端** | **支援**（Wayland · [支援矩陣](../../linux/README.md)） | **支援** | **支援** | 僅用戶端 | **支援** |
-| **HDR10 串流** | **支援**（Windows） | 不支援 | 不支援 | **支援**（付費） | **支援** |
-| **4:4:4 / 手把串流** | 不支援（專注 4:2:0 桌面） | 不支援 | 不支援 | **支援**（4:4:4 付費） | **支援** |
+| **瀏覽器控制端（免裝應用程式）** | **任意瀏覽器** | 付費 / 需帳號 | Pro / 預覽 | Chromium（Windows 被控端） | 不支援 |
+| **被控端大小** | **~0.5 MB** (macOS / Win / Linux) | 65–200 MB | 26–89 MB | 安裝後 50–120 MB（下載器 3–5 MB） | 10–43 MB (Sunshine) |
+| **無需帳號 / 無付費牆** | **支援** (AGPL-3.0, P2P) | 付費 / 彈出視窗 | **支援** (自行架設) | 需帳號 / Warp 付費 | **支援** |
+| **120fps 硬體 HEVC** | **支援** | 不支援 (最高 60fps) | **支援** | **支援** | **支援** |
+| **虛擬顯示器 + 解析度匹配** | **支援** (macOS / Win / Linux) | 付費 / 受限 | 僅 Windows | Windows（額外功能付費） | 外部 VDD |
+| **遠端解鎖（鎖定畫面 / UAC）** | **支援** | **支援** | **支援** | **支援** | **支援** |
+| **Agent 友善** | **支援** (CLI + `SKILL.md`) | 不支援 | 不支援 | 不支援 | 不支援 |
+| **Linux 被控端** | **支援** (Wayland · [支援矩陣](../../linux/README.md)) | **支援** | **支援** | 僅用戶端 | **支援** |
+| **HDR10 串流** | **支援** (Windows) | 不支援 | 不支援 | 不支援 | **支援** |
+| **臨時遠端協助（無需 VPN）** | 不支援 | **支援** | **支援** | 需帳號 | 不支援 |
+| **4:4:4 色度** | 不支援 (4:2:0) | 不支援 | **支援** | 付費（Warp） | **支援** |
+| **遊戲控制器** | 不支援 | 不支援 | 不支援 | **支援** | **支援** |
+
+</details>
 
 <br />
 
