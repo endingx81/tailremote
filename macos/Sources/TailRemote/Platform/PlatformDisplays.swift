@@ -380,7 +380,7 @@ final class PlatformDisplays {
 
     func stableID(_ id: CGDirectDisplayID) -> String {
         if id == activeVirtualDisplayID { return "virtual" }
-        if CGDisplayIsOnline(id) != 0,
+        if onlineDisplays().contains(id),
            let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() {
             let s = (CFUUIDCreateString(nil, uuid) as String).lowercased()
             if s != "00000000-0000-0000-0000-000000000000" { return s }
