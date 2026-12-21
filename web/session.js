@@ -4,6 +4,7 @@ import { api, getClientId } from './api.js';
 import { resolveOfferMaxSize } from './display-mode.js';
 import { t } from './i18n.js';
 import { inputSender } from './input.js';
+import { decodeHostMessage } from './input-sender.js';
 import {
   $,
   resetRemoteCursor,
@@ -312,6 +313,7 @@ export function initSession({
       if (!window.RTCPeerConnection) throw new Error(t('conn.noWebRTC'));
       const pc = new RTCPeerConnection({ iceServers: [] });
       const channel = pc.createDataChannel('input');
+      channel.binaryType = 'arraybuffer';
       const mouseChannel = pc.createDataChannel('mouse', { ordered: false, maxRetransmits: 0 });
       const session = {
         pc,
@@ -336,36 +338,29 @@ export function initSession({
       };
       channel.onmessage = async ({ data }) => {
         if (session !== current) return;
-        if (typeof data === 'string' && data.startsWith('{')) {
-          try {
-            const msg = JSON.parse(data);
-            if (msg?.type === 'host-update-state' && current === session) {
-              ov()?.receiveHostUpdate(msg.update);
-              return;
-            }
-            if (msg?.type === 'direction-switched') {
-              directionSwitched();
-              return;
-            }
-            if (msg?.type === 'sas-result' && current === session) {
-              if (msg.ok === false) getTransfer?.()?.showToast(t('sas.requiresUnlock'), 5000);
-              return;
-            }
-            if (msg?.type === 'cursor-embedded' && current === session) {
-              stage.classList.toggle('cursor-embedded', !!msg.embedded);
-              return;
-            }
-            if (msg?.type === 'cursor-shape' && current === session && typeof msg.cursor === 'string') {
-              const valid = ALLOWED_CURSOR_SHAPES.has(msg.cursor);
-              const nextCursor = valid ? msg.cursor : 'default';
-              stage.style.cursor = valid ? msg.cursor : '';
-              setTouchCursorShape(nextCursor);
-              return;
-            }
-            await getTransfer().handleRemoteMessage(msg);
-          } catch {
-            // Ignore malformed control payload.
+        if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+          const msg = decodeHostMessage(data);
+          if (!msg || current !== session) return;
+          if (msg.type === 'host-update-state') {
+            ov()?.receiveHostUpdate(msg.update);
+            return;
           }
+          if (msg.type === 'sas-result') {
+            if (msg.ok === false) getTransfer?.()?.showToast(t('sas.requiresUnlock'), 5000);
+            return;
+          }
+          if (msg.type === 'cursor-embedded') {
+            stage.classList.toggle('cursor-embedded', !!msg.embedded);
+            return;
+          }
+          if (msg.type === 'cursor-shape' && typeof msg.cursor === 'string') {
+            const valid = ALLOWED_CURSOR_SHAPES.has(msg.cursor);
+            const nextCursor = valid ? msg.cursor : 'default';
+            stage.style.cursor = valid ? msg.cursor : '';
+            setTouchCursorShape(nextCursor);
+            return;
+          }
+          await getTransfer().handleRemoteMessage(msg);
           return;
         }
         if (data === 'display-configuration-changed') {

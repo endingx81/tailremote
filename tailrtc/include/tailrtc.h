@@ -145,6 +145,7 @@ int tailrtc_renegotiate_offer(tailrtc_t *rtc,
  * Returns 0 on success, negative on error or if DataChannel is not open.
  */
 int tailrtc_send_datachannel(tailrtc_t *rtc, const char *utf8, size_t len);
+int tailrtc_send_datachannel_binary(tailrtc_t *rtc, const uint8_t *data, size_t len);
 
 /*
  * Enqueues an encoded Opus audio packet into the priority audio ring (zero malloc,

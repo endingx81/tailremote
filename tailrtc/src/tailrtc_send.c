@@ -227,9 +227,9 @@ int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *fra
     return pkts;
 }
 
-int tailrtc_send_datachannel(tailrtc_t *rtc, const char *utf8, size_t len)
+static int send_datachannel_impl(tailrtc_t *rtc, const uint8_t *data, size_t len, bool is_binary)
 {
-    if (!rtc || !rtc->sctp || (!utf8 && len > 0)) {
+    if (!rtc || !rtc->sctp || (!data && len > 0)) {
         return -1;
     }
     uint32_t effective_max = atomic_load_explicit(&rtc->peer_max_dc_msg_size, memory_order_acquire);
@@ -242,9 +242,21 @@ int tailrtc_send_datachannel(tailrtc_t *rtc, const char *utf8, size_t len)
     if (!atomic_load_explicit(&rtc->connected, memory_order_acquire)) {
         return -2;
     }
-    int rc = tailrtc_sctp_enqueue_text(rtc->sctp, utf8, len);
+    int rc = is_binary
+        ? tailrtc_sctp_enqueue_binary(rtc->sctp, data, len)
+        : tailrtc_sctp_enqueue_text(rtc->sctp, (const char *)data, len);
     if (rc == 0) {
         tailrtc_wake_io_thread(rtc);
     }
     return rc;
+}
+
+int tailrtc_send_datachannel(tailrtc_t *rtc, const char *utf8, size_t len)
+{
+    return send_datachannel_impl(rtc, (const uint8_t *)utf8, len, false);
+}
+
+int tailrtc_send_datachannel_binary(tailrtc_t *rtc, const uint8_t *data, size_t len)
+{
+    return send_datachannel_impl(rtc, data, len, true);
 }
