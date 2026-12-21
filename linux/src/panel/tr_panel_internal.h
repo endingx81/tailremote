@@ -79,6 +79,7 @@ typedef struct {
 
     /* Live Omarchy theme inotify */
     int inotify_fd;
+    int wd_omarchy;
     int wd_current;
     int wd_theme;
     char config_base[PATH_MAX];

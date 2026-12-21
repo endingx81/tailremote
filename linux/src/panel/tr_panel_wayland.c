@@ -421,6 +421,7 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
     p.running = true;
     p.inotify_fd = -1;
     p.wake_evfd = -1;
+    p.wd_omarchy = -1;
     p.wd_current = -1;
     p.wd_theme = -1;
 

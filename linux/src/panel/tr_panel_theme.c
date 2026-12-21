@@ -1,7 +1,9 @@
 #include "tr_panel_internal.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <math.h>
+#include <stdalign.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -262,7 +264,20 @@ static void rearm_theme_watch(tr_wl_panel_t *p) {
     snprintf(theme_dir, sizeof(theme_dir), "%s/omarchy/current/theme", p->config_base);
     p->wd_theme = inotify_add_watch(
         p->inotify_fd, theme_dir,
-        IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE_SELF | IN_MOVE_SELF);
+        IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE_SELF | IN_MOVE_SELF | IN_ATTRIB);
+}
+
+static void rearm_omarchy_watch(tr_wl_panel_t *p) {
+    if (p->inotify_fd < 0 || !p->config_base[0]) return;
+    if (p->wd_omarchy >= 0) {
+        inotify_rm_watch(p->inotify_fd, p->wd_omarchy);
+        p->wd_omarchy = -1;
+    }
+    char omarchy_dir[PATH_MAX];
+    snprintf(omarchy_dir, sizeof(omarchy_dir), "%s/omarchy", p->config_base);
+    p->wd_omarchy = inotify_add_watch(
+        p->inotify_fd, omarchy_dir,
+        IN_CREATE | IN_MOVED_TO | IN_DELETE | IN_DELETE_SELF | IN_MOVE_SELF);
 }
 
 static void rearm_current_watch(tr_wl_panel_t *p) {
@@ -275,11 +290,12 @@ static void rearm_current_watch(tr_wl_panel_t *p) {
     snprintf(current_dir, sizeof(current_dir), "%s/omarchy/current", p->config_base);
     p->wd_current = inotify_add_watch(
         p->inotify_fd, current_dir,
-        IN_CREATE | IN_MOVED_TO | IN_MODIFY | IN_ATTRIB | IN_DELETE);
+        IN_CREATE | IN_MOVED_TO | IN_MODIFY | IN_ATTRIB | IN_DELETE | IN_DELETE_SELF | IN_MOVE_SELF);
 }
 
 void tr_panel_theme_watch_init(tr_wl_panel_t *p) {
     p->inotify_fd = -1;
+    p->wd_omarchy = -1;
     p->wd_current = -1;
     p->wd_theme = -1;
     if (!tr_panel_is_omarchy_session() || (p->cfg.theme_path && p->cfg.theme_path[0])) {
@@ -291,28 +307,63 @@ void tr_panel_theme_watch_init(tr_wl_panel_t *p) {
     p->inotify_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (p->inotify_fd < 0) return;
 
+    rearm_omarchy_watch(p);
     rearm_current_watch(p);
     rearm_theme_watch(p);
 }
 
 void tr_panel_theme_watch_handle(tr_wl_panel_t *p) {
     if (p->inotify_fd < 0) return;
-    char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+    alignas(struct inotify_event) char buf[4096];
     bool changed = false;
     for (;;) {
-        ssize_t n = read(p->inotify_fd, buf, sizeof(buf));
-        if (n <= 0) break;
+        bool batch_changed = false;
+        bool omarchy_changed = false;
+        bool current_changed = false;
+        for (;;) {
+            ssize_t n = read(p->inotify_fd, buf, sizeof(buf));
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) break;
+            for (size_t off = 0; off + sizeof(struct inotify_event) <= (size_t)n;) {
+                const struct inotify_event *ev = (const struct inotify_event *)(buf + off);
+                size_t event_size = sizeof(*ev) + ev->len;
+                if (event_size > (size_t)n - off) break;
+                if (ev->mask & (IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE |
+                                IN_DELETE | IN_DELETE_SELF | IN_MOVE_SELF | IN_ATTRIB | IN_Q_OVERFLOW)) {
+                    batch_changed = true;
+                    if ((ev->mask & IN_Q_OVERFLOW) ||
+                        (ev->wd == p->wd_omarchy && (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF)))) {
+                        omarchy_changed = true;
+                    }
+                    if ((ev->mask & IN_Q_OVERFLOW) ||
+                        (ev->wd == p->wd_omarchy && (ev->mask & (IN_CREATE | IN_MOVED_TO))) ||
+                        (ev->wd == p->wd_current && (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF)))) {
+                        current_changed = true;
+                    }
+                }
+                if (ev->mask & IN_IGNORED) {
+                    if (ev->wd == p->wd_omarchy) p->wd_omarchy = -1;
+                    if (ev->wd == p->wd_current) p->wd_current = -1;
+                    if (ev->wd == p->wd_theme) p->wd_theme = -1;
+                }
+                off += event_size;
+            }
+        }
+        if (!batch_changed) break;
         changed = true;
+
+        char resolved_base[PATH_MAX];
+        if (tr_omarchy_resolve_base(resolved_base, sizeof(resolved_base)) &&
+            strcmp(resolved_base, p->config_base) != 0) {
+            snprintf(p->config_base, sizeof(p->config_base), "%s", resolved_base);
+            omarchy_changed = true;
+            current_changed = true;
+        }
+        if (omarchy_changed || p->wd_omarchy < 0) rearm_omarchy_watch(p);
+        if (current_changed || p->wd_current < 0) rearm_current_watch(p);
+        rearm_theme_watch(p);
     }
     if (!changed) return;
-
-    char resolved_base[PATH_MAX];
-    if (tr_omarchy_resolve_base(resolved_base, sizeof(resolved_base)) &&
-        strcmp(resolved_base, p->config_base) != 0) {
-        snprintf(p->config_base, sizeof(p->config_base), "%s", resolved_base);
-        rearm_current_watch(p);
-    }
-    rearm_theme_watch(p);
     tr_omarchy_theme_t next;
     tr_panel_load_theme(p->cfg.theme_path, &next);
     p->theme = next;
