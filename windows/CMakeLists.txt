@@ -57,6 +57,7 @@ endif()
 
 add_library(noeh_stubs OBJECT host/NoEhStubs.cpp)
 add_library(media STATIC
+  host/media/SehGuard.c
   host/media/WgcTrayBridge.cpp
   host/media/Desktop.cpp
   host/media/DesktopCapture.cpp
@@ -279,8 +280,12 @@ if(TAILREMOTE_BUILD_TESTS)
   target_link_libraries(test_peers_auth PRIVATE host)
   add_test(NAME test_peers_auth COMMAND test_peers_auth)
 
+  add_executable(test_wgc_seh tests/test_wgc_seh.cpp)
+  target_link_libraries(test_wgc_seh PRIVATE media)
+  add_test(NAME test_wgc_seh COMMAND test_wgc_seh)
+
   if(MSVC)
-    foreach(_tv_test test_json test_capture_fit test_software_pipeline test_encoder_async test_transfer_path test_miniqr test_tailopus test_lzma_bcj test_wake_on_lan test_direct_network test_input test_tailnet_serve test_session_bitrate test_transfer_download test_privileged_boundaries test_peers_auth)
+    foreach(_tv_test test_json test_capture_fit test_software_pipeline test_encoder_async test_transfer_path test_miniqr test_tailopus test_lzma_bcj test_wake_on_lan test_direct_network test_input test_tailnet_serve test_session_bitrate test_transfer_download test_privileged_boundaries test_peers_auth test_wgc_seh)
       target_compile_options(${_tv_test} PRIVATE /utf-8)
     endforeach()
   endif()
