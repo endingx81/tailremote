@@ -171,6 +171,8 @@ final class HubViewController: NSViewController {
         emptyIconView.contentTintColor = .secondaryLabelColor
         emptyIconView.setContentHuggingPriority(.required, for: .horizontal)
         emptyIconView.setContentCompressionResistancePriority(.required, for: .horizontal)
+        emptyTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        emptySubtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         emptySubtitleLabel.preferredMaxLayoutWidth = 380
         emptyAICopyButton.isHidden = true
         emptyAICopyButton.onClick = { [weak self] in self?.model.copyTroubleshootingForAI(.discovery) }
@@ -212,7 +214,7 @@ final class HubViewController: NSViewController {
             HubTheme.makeSpacer(),
             remoteUnlockCheckbox,
             launchAtLoginCheckbox
-        ], orientation: .horizontal, alignment: .centerY, spacing: 10)
+        ], orientation: .horizontal, alignment: .centerY, spacing: 12)
         footerBar.addSubview(footerStack)
         footerStack.pinEdges(to: footerBar, horizontal: 18, vertical: 12)
 
