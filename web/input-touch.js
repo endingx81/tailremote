@@ -3,10 +3,11 @@ import { installSoftKeyboard } from './input-soft-keyboard.js';
 
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function mouseGain(frameWidth, stepPx) {
-  if (!Number.isFinite(frameWidth) || !Number.isFinite(stepPx)) return 1;
-  const maxGain = 1 + 0.45 * clamp((frameWidth - 450) / 650);
-  return 1 + (maxGain - 1) * clamp((stepPx - 3) / 9);
+export function mouseGain(frameWidth, speedPxPerMs) {
+  if (!Number.isFinite(frameWidth) || !Number.isFinite(speedPxPerMs)) return 1;
+  const maxGain = 1.8 + 1.0 * clamp((frameWidth - 400) / 800);
+  const t = clamp((speedPxPerMs - 0.16) / 1.14);
+  return 1 + (maxGain - 1) * t * t * (3 - 2 * t);
 }
 
 export function installTouchInput({
@@ -161,10 +162,30 @@ export function installTouchInput({
     renderCursor();
   }
 
+  let mouseLastTs = 0;
+  let mouseVelEma = 0;
+
   function moveMouse(dx, dy) {
     const { frame, viewport } = zoom;
     if (!frame || !viewport) return;
-    const g = mouseGain(frame.width, Math.hypot(dx, dy));
+    const now = performance.now();
+    const dist = Math.hypot(dx, dy);
+    let g = 1;
+    if (dist > 0) {
+      const gapMs = mouseLastTs ? now - mouseLastTs : 0;
+      mouseLastTs = now;
+      if (gapMs > 80) {
+        mouseVelEma = 0;
+      } else if (gapMs > 0) {
+        const dtMs = Math.max(4, Math.min(80, gapMs));
+        const instSpeed = dist / dtMs;
+        mouseVelEma = mouseVelEma > 0 ? mouseVelEma * 0.55 + instSpeed * 0.45 : instSpeed;
+      }
+      g = mouseGain(frame.width, mouseVelEma);
+    } else {
+      mouseLastTs = now;
+      mouseVelEma = 0;
+    }
     state.pos = {
       x: clamp(state.pos.x + (dx * g) / frame.width),
       y: clamp(state.pos.y + (dy * g) / frame.height),
@@ -684,6 +705,8 @@ export function installTouchInput({
     moveMouse,
     cancelGesture() {
       lastTapTime = 0;
+      mouseLastTs = 0;
+      mouseVelEma = 0;
       stopPanInertia();
       zoom.stopSettle?.();
       stopEdgeAutoPan();
