@@ -1,6 +1,7 @@
 #include "tr_host_internal.h"
 #include "transfer_pacer.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -207,12 +208,11 @@ static void on_rtc_target_bitrate(void *userdata, uint32_t bitrate_bps) {
     atomic_store_explicit(&s->pending_bitrate_dirty, true, memory_order_release);
 }
 
-static void on_rtc_datachannel_open(void *userdata, const char *label) {
-    tr_session_t *s = (tr_session_t *)userdata;
+void tr_host_media_on_datachannel_open(tr_session_t *s, const char *label) {
     if (!s || !s->rtc || !label) return;
     if (strcmp(label, "input") == 0) {
-        const char *msg = "{\"type\":\"cursor-embedded\",\"embedded\":false}";
-        tailrtc_send_datachannel(s->rtc, msg, strlen(msg));
+        const uint8_t msg[2] = { 0x10u, 0u };
+        tailrtc_send_datachannel_binary(s->rtc, msg, sizeof(msg));
         if (atomic_load(&s->codec_mismatch)) {
             static const char k_reneg[] = "display-configuration-changed";
             pthread_mutex_lock(&s->media_mu);
@@ -225,74 +225,17 @@ static void on_rtc_datachannel_open(void *userdata, const char *label) {
     }
 }
 
-static void handle_json_input(tr_session_t *s, const char *data, size_t len) {
-    tr_jv_t *root = tr_json_parse(data, len);
-    if (!tr_jv_is_obj(root)) {
-        tr_json_free(root);
-        return;
-    }
-    tr_input_t *in = s->input ? s->input : (s->host ? s->host->input : NULL);
-    const char *type = tr_jv_str(tr_jv_get(root, "type"), "");
-    if (strcmp(type, "pointer") == 0 && in) {
-        const char *action = tr_jv_str(tr_jv_get(root, "action"), "");
-        double x = tr_jv_num(tr_jv_get(root, "x"), 0.5);
-        double y = tr_jv_num(tr_jv_get(root, "y"), 0.5);
-        uint32_t btn = (uint32_t)tr_jv_i64(tr_jv_get(root, "button"), 0);
-        tr_input_mouse_move(in, x, y);
-        if (strcmp(action, "down") == 0) tr_input_mouse_button(in, btn, true);
-        else if (strcmp(action, "up") == 0) tr_input_mouse_button(in, btn, false);
-    } else if (strcmp(type, "wheel") == 0 && in) {
-        const tr_jv_t *jx = tr_jv_get(root, "x");
-        const tr_jv_t *jy = tr_jv_get(root, "y");
-        if (tr_jv_is_num(jx) && tr_jv_is_num(jy)) {
-            tr_input_mouse_move(in, tr_jv_num(jx, 0.5), tr_jv_num(jy, 0.5));
-        }
-        double dx = tr_jv_num(tr_jv_get(root, "dx"), 0.0);
-        double dy = tr_jv_num(tr_jv_get(root, "dy"), 0.0);
-        tr_input_mouse_wheel(in, dx, dy);
-    } else if (strcmp(type, "magnify") == 0 && in) {
-        const char *phase_str = tr_jv_str(tr_jv_get(root, "phase"), "");
-        tr_magnify_phase_t phase;
-        if (strcmp(phase_str, "begin") == 0) phase = TR_MAGNIFY_BEGIN;
-        else if (strcmp(phase_str, "change") == 0) phase = TR_MAGNIFY_CHANGE;
-        else if (strcmp(phase_str, "end") == 0) phase = TR_MAGNIFY_END;
-        else {
-            tr_json_free(root);
-            return;
-        }
-        const tr_jv_t *jx = tr_jv_get(root, "x");
-        const tr_jv_t *jy = tr_jv_get(root, "y");
-        bool has_pos = tr_jv_is_num(jx) && tr_jv_is_num(jy);
-        double x = has_pos ? tr_jv_num(jx, 0.5) : 0.5;
-        double y = has_pos ? tr_jv_num(jy, 0.5) : 0.5;
-        double amount = tr_jv_num(tr_jv_get(root, "amount"), 0.0);
-        tr_input_magnify(in, phase, has_pos, x, y, amount);
-    } else if (strcmp(type, "key") == 0 && in) {
-        const char *action = tr_jv_str(tr_jv_get(root, "action"), "");
-        const char *code = tr_jv_str(tr_jv_get(root, "code"), "");
-        uint8_t mods = (uint8_t)tr_jv_i64(tr_jv_get(root, "modifiers"), 0);
-        if (code[0]) {
-            tr_input_key(in, code, strcmp(action, "down") == 0, mods);
-        }
-    } else if (strcmp(type, "text") == 0 && in) {
-        const char *text = tr_jv_str(tr_jv_get(root, "text"), "");
-        if (text[0]) {
-            tr_input_text(in, text);
-        }
-    }
-    tr_json_free(root);
+static void on_rtc_datachannel_open(void *userdata, const char *label) {
+    tr_host_media_on_datachannel_open((tr_session_t *)userdata, label);
 }
 
-static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size_t len) {
-    tr_session_t *s = (tr_session_t *)userdata;
+void tr_host_media_on_datachannel_message(tr_session_t *s, const uint8_t *data, size_t len) {
     if (!s || !data || len == 0) return;
 
-    /* Binary input frames from web/input-sender.js (opcodes 0x01..0x06) */
     uint8_t op = data[0];
     tr_input_t *in = s->input ? s->input : (s->host ? s->host->input : NULL);
 
     if (op == 0x01 && len == 10 && in) {
-        /* BIN_MOUSE_MOVE: [0]=1, [1]=mods, [2..3]=u16 x, [4..5]=u16 y, [6..9]=u32 seq */
         uint32_t seq = read_le32(data + 6);
         if (seq != 0 && s->last_pointer_seq != 0 && (int32_t)(seq - s->last_pointer_seq) <= 0) {
             return;
@@ -304,7 +247,6 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
         return;
     }
     if ((op == 0x02 || op == 0x03) && len == 11 && in) {
-        /* BIN_MOUSE_DOWN / UP: [0]=2/3, [1]=mods, [2]=button, [3..4]=u16 x, [5..6]=u16 y, [7..10]=u32 seq */
         uint8_t button = data[2];
         double nx = (double)read_le16(data + 3) / 65535.0;
         double ny = (double)read_le16(data + 5) / 65535.0;
@@ -314,7 +256,6 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
         return;
     }
     if (op == 0x04 && len == 15 && in) {
-        /* BIN_WHEEL: [0]=4, [1]=mods, [2]=flags, [3..4]=u16 x, [5..6]=u16 y, [7..10]=f32 dx, [11..14]=f32 dy */
         uint8_t flags = data[2];
         if (flags & 0x02) {
             double nx = (double)read_le16(data + 3) / 65535.0;
@@ -327,7 +268,6 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
         return;
     }
     if ((op == 0x05 || op == 0x06) && len >= 5 && in) {
-        /* BIN_KEY_DOWN / UP: [0]=5/6, [1]=mods, [2]=repeat, [3]=code_len, [4..]=code */
         uint8_t mods = data[1];
         uint8_t code_len = data[3];
         if ((size_t)4 + code_len <= len) {
@@ -338,8 +278,40 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
         }
         return;
     }
+    if (op == 0x07 && len >= 3 && in) {
+        uint16_t byte_len = read_le16(data + 1);
+        if (byte_len > 0 && (size_t)3 + byte_len <= len) {
+            char stack_buf[512];
+            char *buf = stack_buf;
+            if ((size_t)byte_len >= sizeof(stack_buf)) {
+                buf = (char *)malloc((size_t)byte_len + 1u);
+                if (!buf) return;
+            }
+            size_t out_len = 0;
+            for (size_t i = 0; i < (size_t)byte_len; i++) {
+                if (data[3 + i] != 0) buf[out_len++] = (char)data[3 + i];
+            }
+            buf[out_len] = '\0';
+            if (out_len > 0) tr_input_text(in, buf);
+            if (buf != stack_buf) free(buf);
+        }
+        return;
+    }
+    if (op == 0x08 && len == 11 && in) {
+        uint8_t phase_raw = data[1];
+        if (phase_raw > 2) return;
+        tr_magnify_phase_t phase = (phase_raw == 0) ? TR_MAGNIFY_BEGIN
+                                 : (phase_raw == 1) ? TR_MAGNIFY_CHANGE
+                                                    : TR_MAGNIFY_END;
+        bool has_pos = (data[2] & 0x01u) != 0;
+        double nx = has_pos ? (double)read_le16(data + 3) / 65535.0 : 0.5;
+        double ny = has_pos ? (double)read_le16(data + 5) / 65535.0 : 0.5;
+        float amount_f = read_le_f32(data + 7);
+        double amount = isfinite(amount_f) ? (double)amount_f : 0.0;
+        tr_input_magnify(in, phase, has_pos, nx, ny, amount);
+        return;
+    }
 
-    /* Plain text control messages */
     if (len == 16 && memcmp(data, "request-keyframe", 16) == 0) {
         atomic_store(&s->force_idr, true);
         pthread_mutex_lock(&s->media_mu);
@@ -350,11 +322,10 @@ static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size
     if (len == 11 && memcmp(data, "video-ready", 11) == 0) {
         return;
     }
+}
 
-    /* JSON control / input payload */
-    if (data[0] == '{') {
-        handle_json_input(s, (const char *)data, len);
-    }
+static void on_rtc_datachannel_message(void *userdata, const uint8_t *data, size_t len) {
+    tr_host_media_on_datachannel_message((tr_session_t *)userdata, data, len);
 }
 
 tailrtc_t *tr_host_create_rtc(tr_session_t *s) {

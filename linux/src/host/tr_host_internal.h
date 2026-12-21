@@ -177,6 +177,8 @@ void tr_host_handle_wake(tr_host_t *host, tailhttp_conn_t *conn,
 void tr_host_handle_peers(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);
 
 /* tr_host_media.c */
+void tr_host_media_on_datachannel_open(tr_session_t *s, const char *label);
+void tr_host_media_on_datachannel_message(tr_session_t *s, const uint8_t *data, size_t len);
 tailrtc_t *tr_host_create_rtc(tr_session_t *s);
 tr_capture_t *tr_host_create_capture(tr_session_t *s);
 void tr_host_start_audio(tr_session_t *s);
