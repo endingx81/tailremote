@@ -231,8 +231,9 @@ final class HostController {
             let response: Any
             switch (req.method, req.path) {
             case ("GET", "/api/status"):
+                let system = await PlatformStatusCache.shared.snapshot()
                 let sessions = await media.sessionSummaries()
-                response = buildStatusPayload(req, sessions: sessions)
+                response = buildStatusPayload(req, sessions: sessions, system: system)
             case ("GET", "/api/peers"):
                 guard !req.direct else { throw PlatformError("Tailnet access required.", status: 403) }
                 guard let access, access.online else {

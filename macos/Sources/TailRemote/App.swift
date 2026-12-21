@@ -105,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             } catch {
                 NSLog("TailRemote login item: %@", error.localizedDescription)
             }
+            PlatformStatusCache.shared.invalidate()
         }
 
         let resources = Bundle.main.resourceURL!.appendingPathComponent("Web")

@@ -1,5 +1,5 @@
 import AppKit
-import ServiceManagement
+import ApplicationServices
 
 extension HostController {
     private static let supportedFrameRates = [30, 60, 90, 120]
@@ -55,8 +55,7 @@ extension HostController {
     }
 
     @inline(never)
-    func buildStatusPayload(_ req: HostRequest, sessions: [[String: Any]]) -> [String: Any] {
-        let permissions = PlatformPermissions.status()
+    func buildStatusPayload(_ req: HostRequest, sessions: [[String: Any]], system: PlatformStatusCache.Snapshot) -> [String: Any] {
         let localLANs = WakeOnLAN.activeLANInterfaces()
         var status: [String: Any] = [
             "name": deviceName,
@@ -64,9 +63,9 @@ extension HostController {
             "url": access?.url.absoluteString as Any,
             "sameDevice": isSameDeviceRequest(req),
             "networkError": networkError as Any, "displayError": displayError as Any,
-            "screenRecording": permissions["screen"] ?? false,
-            "accessibility": permissions["control"] ?? false,
-            "launchAtLogin": SMAppService.mainApp.status == .enabled,
+            "screenRecording": system.screenRecording,
+            "accessibility": AXIsProcessTrusted(),
+            "launchAtLogin": system.launchAtLogin,
             "connections": media.sessionCount, "sessions": sessions,
             "displays": displays.list(),
             "codecs": media.supportedCodecs, "localSettings": req.local,

@@ -637,6 +637,7 @@ final class HubViewModel {
             } catch {
                 caught = error
             }
+            PlatformStatusCache.shared.invalidate()
             self.handleServiceToggleResult(
                 .launchAtLogin,
                 enabled: enabled,
