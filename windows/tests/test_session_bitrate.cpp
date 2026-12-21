@@ -115,12 +115,10 @@ int main() {
         {
             tv::Session s(rtc, makeTestDisplay(), 60, 25000000, false, &Sink::cb, &sink);
             CHECK(s.valid());
-            const char keyDown[] = R"({"type":"key","action":"down","code":"KeyA"})";
-            const char btnDown[] = R"({"type":"pointer","action":"down","button":0,"x":0.5,"y":0.5})";
-            tv::SessionBitrateTestAccess::onDataChannelMessage(
-                s, reinterpret_cast<const uint8_t*>(keyDown), sizeof(keyDown) - 1);
-            tv::SessionBitrateTestAccess::onDataChannelMessage(
-                s, reinterpret_cast<const uint8_t*>(btnDown), sizeof(btnDown) - 1);
+            const uint8_t keyDown[] = {0x05u, 0u, 0u, 4u, 'K', 'e', 'y', 'A'};
+            const uint8_t btnDown[] = {0x02u, 0u, 0u, 0x00u, 0x80u, 0x00u, 0x80u, 0u, 0u, 0u, 0u};
+            tv::SessionBitrateTestAccess::onDataChannelMessage(s, keyDown, sizeof(keyDown));
+            tv::SessionBitrateTestAccess::onDataChannelMessage(s, btnDown, sizeof(btnDown));
             {
                 std::lock_guard lock(sink.m);
                 sink.events.clear();
@@ -136,8 +134,7 @@ int main() {
                 sink.events.clear();
             }
             CHECK(sawKeyUp && sawBtnUp);
-            tv::SessionBitrateTestAccess::onDataChannelMessage(
-                s, reinterpret_cast<const uint8_t*>(keyDown), sizeof(keyDown) - 1);
+            tv::SessionBitrateTestAccess::onDataChannelMessage(s, keyDown, sizeof(keyDown));
             {
                 std::lock_guard lock(sink.m);
                 CHECK(sink.events.empty());

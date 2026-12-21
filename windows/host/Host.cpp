@@ -10,6 +10,7 @@
 #include "WinFs.h"
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <objbase.h>
 #include <roapi.h>
 #include <thread>
@@ -291,17 +292,47 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     registerTailnetAuth(server, state);
     updaterMgr.setOnStateChanged([&](const updater::RemoteSnapshot& snap) {
         if (quitting) return;
-        auto msgDoc = MutJsonDoc::object();
-        msgDoc.root().set("type", "host-update-state");
-        host_detail::writeUpdateStatus(msgDoc.root().addObj("update"), snap);
-        const std::string msg = msgDoc.dump();
+        uint8_t stateCode = 0;
+        switch (snap.phase) {
+        case updater::RemotePhase::Idle:        stateCode = 0; break;
+        case updater::RemotePhase::Available:   stateCode = 2; break;
+        case updater::RemotePhase::Downloading: stateCode = 3; break;
+        case updater::RemotePhase::Verifying:   stateCode = 4; break;
+        case updater::RemotePhase::Installing:  stateCode = 5; break;
+        case updater::RemotePhase::Error:       stateCode = 6; break;
+        }
+        uint8_t progressPct = 255u;
+        if (std::isfinite(snap.progress)) {
+            const double clamped = std::max(0.0, std::min(1.0, snap.progress));
+            progressPct = static_cast<uint8_t>(std::lround(clamped * 100.0));
+        }
+        const std::string_view avail = (snap.phase != updater::RemotePhase::Idle) ? std::string_view(snap.available) : std::string_view{};
+        const std::string_view err = (snap.phase == updater::RemotePhase::Error) ? std::string_view(snap.error) : std::string_view{};
+        const std::string_view notes = (snap.phase != updater::RemotePhase::Idle) ? std::string_view(snap.notes) : std::string_view{};
+        const uint16_t availLen = static_cast<uint16_t>(std::min<size_t>(avail.size(), 0xFFFFu));
+        const uint16_t errLen = static_cast<uint16_t>(std::min<size_t>(err.size(), 0xFFFFu));
+        const uint16_t notesLen = static_cast<uint16_t>(std::min<size_t>(notes.size(), 0xFFFFu));
+        std::vector<uint8_t> frame;
+        frame.reserve(9u + availLen + errLen + notesLen);
+        frame.push_back(0x16u);
+        frame.push_back(stateCode);
+        frame.push_back(progressPct);
+        frame.push_back(static_cast<uint8_t>(availLen & 0xFFu));
+        frame.push_back(static_cast<uint8_t>((availLen >> 8) & 0xFFu));
+        frame.insert(frame.end(), avail.data(), avail.data() + availLen);
+        frame.push_back(static_cast<uint8_t>(errLen & 0xFFu));
+        frame.push_back(static_cast<uint8_t>((errLen >> 8) & 0xFFu));
+        frame.insert(frame.end(), err.data(), err.data() + errLen);
+        frame.push_back(static_cast<uint8_t>(notesLen & 0xFFu));
+        frame.push_back(static_cast<uint8_t>((notesLen >> 8) & 0xFFu));
+        frame.insert(frame.end(), notes.data(), notes.data() + notesLen);
         std::vector<std::shared_ptr<Session>> targets;
         {
             std::lock_guard lock(mutex);
             targets.reserve(sessions.size());
             for (const auto& [k, active] : sessions) targets.push_back(active.session);
         }
-        for (const auto& s : targets) s->sendMessage(msg);
+        for (const auto& s : targets) s->sendBinary(frame);
     });
 
     auto stopDirectServer = [&] {
@@ -607,7 +638,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                         targets.reserve(sessions.size());
                         for (const auto& [k, active] : sessions) targets.push_back(active.session);
                     }
-                    for (const auto& s : targets) s->sendMessage(*event);
+                    for (const auto& s : targets) s->sendBinary(*event);
                 }
             }
             if (ticks % 100 == 0) expireAuthFailures(state);
