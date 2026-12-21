@@ -368,7 +368,7 @@ def run_direct_touch_thumb_zoom_and_bounce_check(
         timeout=0.8,
     )
 
-    # 2c) Direct tap immediately followed by mode switch or keyboard button (<180ms) flushes the tap
+    # 2c) Direct tap immediately followed by mode switch or keyboard button (<150ms) flushes the tap
     cdp.evaluate("window.__directInputEvents = []", sid)
     touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
     time.sleep(0.02)
@@ -393,7 +393,7 @@ def run_direct_touch_thumb_zoom_and_bounce_check(
         timeout=0.5,
     )
 
-    # 2d) With keyboard open, direct tap followed by text, Backspace, or Enter (<180ms) delivers click first
+    # 2d) With keyboard open, direct tap followed by text, Backspace, or Enter (<150ms) delivers click first
     cdp.evaluate("window.__directInputEvents = []", sid)
     touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
     time.sleep(0.02)

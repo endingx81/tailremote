@@ -238,7 +238,7 @@ export function installTouchInput({
   const INERTIA_MAX_IDLE_MS = 65;
   const INERTIA_BOUNCE_MIN = 220;
   const INERTIA_BOUNCE_CAP = 520;
-  const THUMB_ZOOM_WINDOW_MS = 180;
+  const THUMB_ZOOM_WINDOW_MS = 150;
   const THUMB_ZOOM_RADIUS = 32;
   let inertiaRaf = 0;
   let inertiaKind = '';
