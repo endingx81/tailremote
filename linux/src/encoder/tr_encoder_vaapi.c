@@ -328,6 +328,11 @@ void *tr_vaapi_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         }
     }
 
+    const char *vendor = enc->libs.vaQueryVendorString
+        ? enc->libs.vaQueryVendorString(enc->dpy)
+        : NULL;
+    enc->is_intel_ihd = (vendor && strstr(vendor, "iHD") != NULL);
+
     if (enc->codec == TR_CODEC_HEVC) {
         VAConfigAttrib hevc_attribs[2];
         hevc_attribs[0].type  = VAConfigAttribEncHEVCBlockSizes;
@@ -341,9 +346,6 @@ void *tr_vaapi_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
             bs_val   = hevc_attribs[0].value;
             feat_val = hevc_attribs[1].value;
         }
-        const char *vendor = enc->libs.vaQueryVendorString
-            ? enc->libs.vaQueryVendorString(enc->dpy)
-            : NULL;
         tr_vaapi_hevc_select_geom(bs_val, enc->va_entrypoint, vendor, &enc->hevc_geom);
         enc->hevc_amp_enabled = tr_vaapi_hevc_select_amp(feat_val);
     }

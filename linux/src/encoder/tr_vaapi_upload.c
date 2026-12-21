@@ -300,6 +300,16 @@ static int dmabuf_cache_acquire(tr_vaapi_ctx_t *enc, const tr_frame_t *frame,
         plane_strides[0] = stride;
     }
 
+    if (enc->is_intel_ihd && frame->drm_modifier == 0ULL) {
+        for (uint32_t p = 0; p < num_planes; p++) {
+            if ((plane_strides[p] & 63U) != 0U) {
+                fprintf(stderr, "[vaapi] unaligned linear DMA-BUF pitch=%u on Intel iHD\n",
+                        plane_strides[p]);
+                return -1;
+            }
+        }
+    }
+
     for (int i = 0; i < TR_VAAPI_DMABUF_CACHE_SIZE; i++) {
         va_dmabuf_cache_entry_t *e = &enc->dmabuf_cache[i];
         if (e->surface != VA_INVALID_SURFACE &&

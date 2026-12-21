@@ -127,10 +127,12 @@ bool tr_capture_gbm_init(tr_capture_t *cap) {
     if (!cap->gbm.so) {
         return false;
     }
-    cap->gbm.create_device   = (pfn_gbm_create_device)dlsym(cap->gbm.so, "gbm_create_device");
-    cap->gbm.device_destroy  = (pfn_gbm_device_destroy)dlsym(cap->gbm.so, "gbm_device_destroy");
-    cap->gbm.bo_create       = (pfn_gbm_bo_create)dlsym(cap->gbm.so, "gbm_bo_create");
-    cap->gbm.bo_destroy      = (pfn_gbm_bo_destroy)dlsym(cap->gbm.so, "gbm_bo_destroy");
+    cap->gbm.create_device            = (pfn_gbm_create_device)dlsym(cap->gbm.so, "gbm_create_device");
+    cap->gbm.device_destroy           = (pfn_gbm_device_destroy)dlsym(cap->gbm.so, "gbm_device_destroy");
+    cap->gbm.bo_create                = (pfn_gbm_bo_create)dlsym(cap->gbm.so, "gbm_bo_create");
+    cap->gbm.bo_create_with_modifiers = (pfn_gbm_bo_create_with_modifiers)dlsym(
+        cap->gbm.so, "gbm_bo_create_with_modifiers");
+    cap->gbm.bo_destroy               = (pfn_gbm_bo_destroy)dlsym(cap->gbm.so, "gbm_bo_destroy");
     cap->gbm.bo_get_fd       = (pfn_gbm_bo_get_fd)dlsym(cap->gbm.so, "gbm_bo_get_fd");
     cap->gbm.bo_get_stride   = (pfn_gbm_bo_get_stride)dlsym(cap->gbm.so, "gbm_bo_get_stride");
     cap->gbm.bo_get_offset   = (pfn_gbm_bo_get_offset)dlsym(cap->gbm.so, "gbm_bo_get_offset");
@@ -238,8 +240,16 @@ int tr_capture_dmabuf_ensure(tr_capture_t *cap, dmabuf_buf_t *b,
         return -1;
     }
 
-    struct gbm_bo *bo = cap->gbm.bo_create(cap->gbm_dev, w, h, drm_fmt,
-                                           TR_GBM_BO_USE_RENDERING | TR_GBM_BO_USE_LINEAR);
+    struct gbm_bo *bo = NULL;
+    if (cap->gbm.bo_create_with_modifiers) {
+        static const uint64_t k_linear_mod = 0ULL;
+        bo = cap->gbm.bo_create_with_modifiers(
+            cap->gbm_dev, w, h, drm_fmt, &k_linear_mod, 1U);
+    }
+    if (!bo) {
+        bo = cap->gbm.bo_create(cap->gbm_dev, w, h, drm_fmt,
+                                TR_GBM_BO_USE_RENDERING | TR_GBM_BO_USE_LINEAR);
+    }
     if (!bo) {
         return -1;
     }

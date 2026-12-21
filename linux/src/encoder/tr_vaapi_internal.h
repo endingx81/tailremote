@@ -125,6 +125,7 @@ typedef struct tr_vaapi_ctx {
     uint8_t      level_idc;
     tr_vaapi_hevc_geom_t hevc_geom;
     bool         hevc_amp_enabled;
+    bool         is_intel_ihd;
     char         backend_tag[24];
 
     uint32_t     frame_num;

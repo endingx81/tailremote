@@ -19,6 +19,10 @@ typedef struct gbm_device *(*pfn_gbm_create_device)(int fd);
 typedef void (*pfn_gbm_device_destroy)(struct gbm_device *gbm);
 typedef struct gbm_bo *(*pfn_gbm_bo_create)(struct gbm_device *gbm, uint32_t width,
                                             uint32_t height, uint32_t format, uint32_t flags);
+typedef struct gbm_bo *(*pfn_gbm_bo_create_with_modifiers)(struct gbm_device *gbm, uint32_t width,
+                                                           uint32_t height, uint32_t format,
+                                                           const uint64_t *modifiers,
+                                                           unsigned int count);
 typedef void (*pfn_gbm_bo_destroy)(struct gbm_bo *bo);
 typedef int (*pfn_gbm_bo_get_fd)(struct gbm_bo *bo);
 typedef uint32_t (*pfn_gbm_bo_get_stride)(struct gbm_bo *bo);
@@ -26,15 +30,16 @@ typedef uint32_t (*pfn_gbm_bo_get_offset)(struct gbm_bo *bo, int plane);
 typedef uint64_t (*pfn_gbm_bo_get_modifier)(struct gbm_bo *bo);
 
 typedef struct {
-    void                   *so;
-    pfn_gbm_create_device   create_device;
-    pfn_gbm_device_destroy  device_destroy;
-    pfn_gbm_bo_create       bo_create;
-    pfn_gbm_bo_destroy      bo_destroy;
-    pfn_gbm_bo_get_fd       bo_get_fd;
-    pfn_gbm_bo_get_stride   bo_get_stride;
-    pfn_gbm_bo_get_offset   bo_get_offset;
-    pfn_gbm_bo_get_modifier bo_get_modifier;
+    void                              *so;
+    pfn_gbm_create_device              create_device;
+    pfn_gbm_device_destroy             device_destroy;
+    pfn_gbm_bo_create                  bo_create;
+    pfn_gbm_bo_create_with_modifiers   bo_create_with_modifiers;
+    pfn_gbm_bo_destroy                 bo_destroy;
+    pfn_gbm_bo_get_fd                  bo_get_fd;
+    pfn_gbm_bo_get_stride              bo_get_stride;
+    pfn_gbm_bo_get_offset              bo_get_offset;
+    pfn_gbm_bo_get_modifier            bo_get_modifier;
 } gbm_libs_t;
 
 typedef struct {
