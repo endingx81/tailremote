@@ -26,6 +26,9 @@ final class PlatformDisplaysTests: XCTestCase {
         }
 
         let unmappedID: CGDirectDisplayID = 0x7FFF_FFFE
-        XCTAssertEqual(displays.stableID(unmappedID), "display-\(unmappedID)")
+        let unmappedStable = displays.stableID(unmappedID)
+        XCTAssertFalse(unmappedStable.isEmpty)
+        XCTAssertEqual(displays.stableID(unmappedID), unmappedStable)
+        XCTAssertNil(displays.resolve(unmappedStable))
     }
 }

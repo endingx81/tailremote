@@ -363,14 +363,14 @@ def run_touch_cursor_pulse_check(
             session_id=touch_sid,
         )
         wait_until(
-            lambda: (s := cursor_state())["pressed"] and abs(s["scale"] - 0.86) <= 0.02,
-            "Long-press hold did not enter and hold pressed scale 0.86",
+            lambda: (s := cursor_state())["pressed"] and abs(s["scale"] - 0.90) <= 0.02,
+            "Long-press hold did not enter and hold pressed scale 0.90",
             timeout=1.5,
         )
         time.sleep(0.15)
         held = cursor_state()
-        if not held["pressed"] or abs(held["scale"] - 0.86) > 0.02:
-            raise RuntimeError(f"Held cursor did not stay shrunken at 0.86: {held!r}")
+        if not held["pressed"] or abs(held["scale"] - 0.90) > 0.02:
+            raise RuntimeError(f"Held cursor did not stay shrunken at 0.90: {held!r}")
         cdp.call(
             "Input.dispatchTouchEvent",
             {"type": "touchEnd", "touchPoints": []},

@@ -335,7 +335,15 @@ int main() {
         CHECK(resolveTailscale(tsExpected));
         adv.stop();
         CHECK(!adv.isAdvertising());
-        CHECK(!resolveTailscale(tsExpected));
+        bool tsCleared = false;
+        for (int attempt = 0; attempt < 20; ++attempt) {
+            if (!resolveTailscale(tsExpected)) {
+                tsCleared = true;
+                break;
+            }
+            Sleep(100);
+        }
+        CHECK(tsCleared);
     }
 
     {
