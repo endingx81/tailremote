@@ -60,8 +60,9 @@ enum UITestHarness {
     private static func checkInvariants(_ win: HubWindow, _ tag: String) {
         check(win.contentView != nil, tag)
         let cs = win.contentRect(forFrameRect: win.frame).size
-        check(cs.width >= HubTheme.windowWidth - 1 && cs.width <= HubTheme.windowWidth + 1, tag)
-        check(cs.height >= HubTheme.minHeight - 1 && cs.height <= HubTheme.maxManualHeight + 1, tag)
+        let details = "\(tag) content=\(Int(cs.width))x\(Int(cs.height)) frame=\(win.frame)"
+        check(cs.width >= HubTheme.windowWidth - 1 && cs.width <= HubTheme.windowWidth + 1, details)
+        check(cs.height >= HubTheme.minHeight - 1 && cs.height <= HubTheme.maxManualHeight + 1, details)
     }
 
     private static func makePeers() -> [DesktopPeer] {
@@ -234,6 +235,7 @@ enum UITestHarness {
 
         _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
         pump(0.03)
+        win.layoutIfNeeded()
         check(win.isVisible, "smoke-reopen")
         checkInvariants(win, "smoke-reopen-bounds")
 
@@ -247,7 +249,6 @@ enum UITestHarness {
             NonModalAlert.dismiss(tag: "launch-at-login-error")
             NonModalAlert.dismiss(tag: "remote-unlock-error")
             model.serviceHooks = originalHooks
-            model.refreshLocal()
             NSPasteboard.general.clearContents()
             if let savedPasteboard {
                 NSPasteboard.general.setString(savedPasteboard, forType: .string)
