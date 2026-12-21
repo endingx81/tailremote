@@ -626,6 +626,19 @@ final class TailRTCSession {
         }
     }
 
+    @MainActor
+    @discardableResult
+    func sendDataChannelBinary(_ data: Data) -> Bool {
+        guard !closed, let activeRTC = rtc else { return false }
+        if data.isEmpty {
+            return tailrtc_send_datachannel_binary(activeRTC, nil, 0) == 0
+        }
+        return data.withUnsafeBytes { raw in
+            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return false }
+            return tailrtc_send_datachannel_binary(activeRTC, ptr, raw.count) == 0
+        }
+    }
+
     private func encoderSnapshot() -> (width: Int, height: Int, frames: Int, fps: Double, totalEncodeSec: Double, avgEncodeMs: Double, name: String) {
         statsLock.withLock { st in
             let elapsedSec = st.lastFrameUptimeNs > st.firstFrameUptimeNs

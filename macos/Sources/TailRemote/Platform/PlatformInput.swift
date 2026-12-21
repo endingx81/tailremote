@@ -6,6 +6,8 @@ enum BinaryInputFrame: Equatable {
     case mouseButton(down: Bool, modifiers: UInt8, button: UInt8, x: UInt16, y: UInt16, seq: UInt32)
     case wheel(modifiers: UInt8, isPixel: Bool, hasCoords: Bool, x: UInt16, y: UInt16, dx: Float, dy: Float)
     case key(down: Bool, modifiers: UInt8, isRepeat: Bool, code: String)
+    case text(String)
+    case magnify(phase: UInt8, hasPos: Bool, x: UInt16, y: UInt16, amount: Float)
 
     static func decode(_ data: Data) -> BinaryInputFrame? {
         guard !data.isEmpty else { return nil }
@@ -70,6 +72,27 @@ enum BinaryInputFrame: Equatable {
                 let codeBuf = UnsafeBufferPointer(start: base.advanced(by: 4), count: codeLen)
                 guard let code = String(bytes: codeBuf, encoding: .utf8) else { return nil }
                 return .key(down: tag == 0x05, modifiers: mods, isRepeat: isRepeat, code: code)
+            case 0x07:
+                guard count >= 3 else { return nil }
+                let byteLen = Int(UInt16(base[1]) | (UInt16(base[2]) << 8))
+                guard byteLen > 0, count >= 3 + byteLen else { return nil }
+                let textBuf = UnsafeBufferPointer(start: base.advanced(by: 3), count: byteLen)
+                guard let text = String(bytes: textBuf, encoding: .utf8) else { return nil }
+                return .text(text)
+            case 0x08:
+                guard count == 11 else { return nil }
+                let phase = base[1]
+                guard phase <= 2 else { return nil }
+                let hasPos = (base[2] & 1) != 0
+                let x = UInt16(base[3]) | (UInt16(base[4]) << 8)
+                let y = UInt16(base[5]) | (UInt16(base[6]) << 8)
+                let amountBits = UInt32(base[7])
+                    | (UInt32(base[8]) << 8)
+                    | (UInt32(base[9]) << 16)
+                    | (UInt32(base[10]) << 24)
+                let amount = Float(bitPattern: amountBits)
+                guard amount.isFinite else { return nil }
+                return .magnify(phase: phase, hasPos: hasPos, x: x, y: y, amount: amount)
             default:
                 return nil
             }
@@ -158,128 +181,8 @@ final class PlatformInputSession: NSObject {
     }
 
     func handleDirect(_ data: Data) {
-        guard let first = data.first else { return }
-        if first != 0x7B {
-            guard let frame = BinaryInputFrame.decode(data) else { return }
-            handleBinary(frame)
-            return
-        }
-        guard let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        switch message["type"] as? String {
-        case "pointer":
-            guard let nx = message["x"] as? Double,
-                  let ny = message["y"] as? Double,
-                  let point = point(normalizedX: nx, normalizedY: ny),
-                  let action = message["action"] as? String else { return }
-            let buttons = message["buttons"] as? Int ?? 0
-            let seq = (message["seq"] as? Int).flatMap { $0 > 0 ? UInt32(truncatingIfNeeded: $0) : nil } ?? 0
-            if seq != 0 {
-                if action == "move" && hasPointerSeq && Int32(bitPattern: seq &- lastPointerSeq) <= 0 { return }
-                if !hasPointerSeq || Int32(bitPattern: seq &- lastPointerSeq) > 0 {
-                    lastPointerSeq = seq
-                    hasPointerSeq = true
-                }
-            }
-            let previousLocation = lastPointerLocation
-            let buttonNumber: Int64
-            let type: CGEventType
-            if action == "move" {
-                if buttons & 1 != 0 { (buttonNumber, type) = (0, .leftMouseDragged) }
-                else if buttons & 2 != 0 { (buttonNumber, type) = (1, .rightMouseDragged) }
-                else if buttons & 4 != 0 { (buttonNumber, type) = (2, .otherMouseDragged) }
-                else if buttons & 8 != 0 { (buttonNumber, type) = (3, .otherMouseDragged) }
-                else if buttons & 16 != 0 { (buttonNumber, type) = (4, .otherMouseDragged) }
-                else { (buttonNumber, type) = (0, .mouseMoved) }
-            } else {
-                guard action == "down" || action == "up",
-                      let domButton = message["button"] as? Int,
-                      let mapped = Self.cgButtonNumber(for: domButton) else { return }
-                let down = action == "down"
-                buttonNumber = mapped
-                type = mapped == 0 ? (down ? .leftMouseDown : .leftMouseUp)
-                     : mapped == 1 ? (down ? .rightMouseDown : .rightMouseUp)
-                     : (down ? .otherMouseDown : .otherMouseUp)
-            }
-            let eventPoint: CGPoint
-            let deltaX: Int64
-            let deltaY: Int64
-            if type == .mouseMoved {
-                let resolved = Self.resolvePointerMove(
-                    point: point,
-                    normalizedX: nx,
-                    normalizedY: ny,
-                    previous: previousLocation,
-                    bounds: bounds
-                )
-                eventPoint = resolved.point
-                deltaX = resolved.deltaX
-                deltaY = resolved.deltaY
-            } else {
-                eventPoint = point
-                deltaX = 0
-                deltaY = 0
-            }
-            lastPointerLocation = eventPoint
-            guard let event = Self.makeMouseEvent(
-                type: type,
-                point: eventPoint,
-                cgButtonNumber: buttonNumber,
-                deltaX: deltaX,
-                deltaY: deltaY
-            ) else { return }
-            if action != "move" {
-                if action == "down" {
-                    if !buttonsDown.contains(buttonNumber) { buttonsDown.append(buttonNumber) }
-                } else {
-                    buttonsDown.removeAll { $0 == buttonNumber }
-                }
-                event.setIntegerValueField(.mouseEventClickState, value: Int64(message["clickCount"] as? Int ?? 1))
-            }
-            event.flags = flags(from: message)
-            postEvent(event)
-
-        case "magnify":
-            guard let point = point(from: message),
-                  let amount = message["amount"] as? Double, amount.isFinite else { return }
-            switch message["phase"] as? String {
-            case "begin":
-                pinchLocation = point
-                postMagnify(at: point, phase: 1, amount: 0)
-            case "change" where pinchLocation != nil:
-                pinchLocation = point
-                postMagnify(at: point, phase: 2, amount: amount)
-            case "end" where pinchLocation != nil:
-                postMagnify(at: point, phase: 4, amount: 0)
-                pinchLocation = nil
-            default:
-                return
-            }
-
-        case "wheel":
-            guard let point = point(from: message),
-                  let dx = message["dx"] as? Double, let dy = message["dy"] as? Double,
-                  let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
-                                      wheel1: wheelDelta(dy), wheel2: wheelDelta(dx), wheel3: 0) else { return }
-            event.location = point
-            event.flags = flags(from: message)
-            postEvent(event)
-
-        case "key":
-            guard let code = message["code"] as? String,
-                  let action = message["action"] as? String, action == "down" || action == "up" else { return }
-            postKey(
-                code: code,
-                down: action == "down",
-                modifiers: message["modifiers"] as? Int ?? 0,
-                isRepeat: message["repeat"] as? Bool == true
-            )
-
-        case "text":
-            guard let text = message["text"] as? String else { return }
-            postText(text)
-        default:
-            return
-        }
+        guard let frame = BinaryInputFrame.decode(data) else { return }
+        handleBinary(frame)
     }
 
     private func handleBinary(_ frame: BinaryInputFrame) {
@@ -387,6 +290,34 @@ final class PlatformInputSession: NSObject {
 
         case .key(let down, let mods, let isRepeat, let code):
             postKey(code: code, down: down, modifiers: Int(mods), isRepeat: isRepeat)
+
+        case .text(let text):
+            postText(text)
+
+        case .magnify(let phase, let hasPos, let xRaw, let yRaw, let amount):
+            let location: CGPoint
+            if hasPos {
+                let nx = Double(xRaw) / 65535.0
+                let ny = Double(yRaw) / 65535.0
+                guard let pt = point(normalizedX: nx, normalizedY: ny) else { return }
+                location = pt
+            } else {
+                guard let pt = pinchLocation ?? lastPointerLocation ?? CGEvent(source: nil)?.location else { return }
+                location = pt
+            }
+            switch phase {
+            case 0:
+                pinchLocation = location
+                postMagnify(at: location, phase: 1, amount: 0)
+            case 1 where pinchLocation != nil:
+                pinchLocation = location
+                postMagnify(at: location, phase: 2, amount: Double(amount))
+            case 2 where pinchLocation != nil:
+                postMagnify(at: location, phase: 4, amount: 0)
+                pinchLocation = nil
+            default:
+                return
+            }
         }
     }
 
@@ -638,23 +569,16 @@ final class PlatformInputSession: NSObject {
         event.setIntegerValueField(CGEventField(rawValue: 110)!, value: 8)
         event.setIntegerValueField(CGEventField(rawValue: 132)!, value: phase)
         event.setDoubleValueField(CGEventField(rawValue: 113)!, value: amount)
-        event.post(tap: .cghidEventTap)
+        postEvent(event)
     }
 
     private func point(normalizedX x: Double, normalizedY y: Double) -> CGPoint? {
-        // Quartz takes global points with a top-left origin, even on a Retina screen.
         guard !bounds.isEmpty else { return nil }
         return CGPoint(x: bounds.minX + min(max(x, 0), 1) * (bounds.width - 1),
                        y: bounds.minY + min(max(y, 0), 1) * (bounds.height - 1))
     }
 
-    private func point(from message: [String: Any]) -> CGPoint? {
-        guard let x = message["x"] as? Double, let y = message["y"] as? Double else { return nil }
-        return point(normalizedX: x, normalizedY: y)
-    }
-
     private func wheelDelta(_ webDelta: Double) -> Int32 {
-        // DOM deltas increase down/right. Quartz wheel deltas increase up/left.
         Int32(min(max(-webDelta.rounded(), Double(Int32.min)), Double(Int32.max)))
     }
 
@@ -666,10 +590,6 @@ final class PlatformInputSession: NSObject {
         if bits & 8 != 0 { flags.insert(.maskCommand) }
         if bits & 16 != 0 { flags.insert(.maskAlphaShift) }
         return flags
-    }
-
-    private func flags(from message: [String: Any]) -> CGEventFlags {
-        flags(fromBits: message["modifiers"] as? Int ?? 0)
     }
 
     private static let fnKeyCode: CGKeyCode = 0x3F

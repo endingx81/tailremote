@@ -341,6 +341,12 @@ final class MediaEngine {
         }
     }
 
+    func broadcastBinary(_ data: Data) {
+        for session in sessions.values {
+            session.sendBinary(data)
+        }
+    }
+
     func enableAudio(sessionID: String, sdp: String) async throws -> String? {
         guard let session = sessions[sessionID] else { return nil }
         guard let answer = try await session.transport.renegotiateAudio(offerSDP: sdp) else { return nil }
@@ -588,14 +594,12 @@ private final class ActiveSession {
         }
         transport.onDataChannelMessage = { [weak self] data in
             guard let self, !self.closed else { return }
-            if let first = data.first, first >= 0x01 && first <= 0x06 {
+            if let first = data.first, first >= 0x01 && first <= 0x08 {
                 self.controls.handle(data)
             } else if data == Self.pictureReady {
                 self.capture.viewerHasPicture()
             } else if data == Self.requestKeyframe {
                 self.capture.requestKeyframe()
-            } else {
-                self.controls.handle(data)
             }
         }
     }
@@ -606,6 +610,10 @@ private final class ActiveSession {
 
     func sendMessage(_ text: String) {
         transport.sendDataChannelText(text)
+    }
+
+    func sendBinary(_ data: Data) {
+        transport.sendDataChannelBinary(data)
     }
 
     func shutdown() {
@@ -640,7 +648,7 @@ private final class ActiveSession {
                 let shape = MediaEngine.currentCursorShape()
                 if shape != self.lastCursorShape {
                     self.lastCursorShape = shape
-                    self.sendMessage("{\"type\":\"cursor-shape\",\"cursor\":\"\(shape)\"}")
+                    self.sendBinary(BinaryControlFrame.encodeCursorShape(shape))
                 }
                 try? await Task.sleep(for: .milliseconds(25))
             }

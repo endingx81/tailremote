@@ -16,14 +16,22 @@ final class PlatformTextInputTests: XCTestCase {
         return String(utf16CodeUnits: buffer, count: actualLength)
     }
 
-    func testASCIITextInjectsHardwareKeyEvents() throws {
+    private static func makeTextFrame(_ text: String) -> Data {
+        let utf8 = Array(text.utf8)
+        var data = Data([0x07])
+        var lenLE = UInt16(utf8.count).littleEndian
+        withUnsafeBytes(of: &lenLE) { data.append(contentsOf: $0) }
+        data.append(contentsOf: utf8)
+        return data
+    }
+
+    func testASCIITextInjectsHardwareKeyEvents() {
         var events: [CGEvent] = []
         let session = PlatformInputSession(
             bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080),
             postEvent: { events.append($0) }
         )
-        let payload = try JSONSerialization.data(withJSONObject: ["type": "text", "text": "bB1! \t\n"])
-        session.handleDirect(payload)
+        session.handleDirect(Self.makeTextFrame("bB1! \t\n"))
 
         XCTAssertEqual(events.count, 14)
         for index in stride(from: 0, to: events.count, by: 2) {
@@ -46,14 +54,13 @@ final class PlatformTextInputTests: XCTestCase {
         XCTAssertEqual(events[12].getIntegerValueField(.keyboardEventKeycode), 0x24)
     }
 
-    func testNonASCIIUnicodeUsesUnicodeStringEvent() throws {
+    func testNonASCIIUnicodeUsesUnicodeStringEvent() {
         var events: [CGEvent] = []
         let session = PlatformInputSession(
             bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080),
             postEvent: { events.append($0) }
         )
-        let payload = try JSONSerialization.data(withJSONObject: ["type": "text", "text": "中😀"])
-        session.handleDirect(payload)
+        session.handleDirect(Self.makeTextFrame("中😀"))
 
         XCTAssertEqual(events.count, 4)
         XCTAssertEqual(events[0].type, .keyDown)

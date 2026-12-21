@@ -46,13 +46,12 @@ final class HostController {
             if count > 0 { self?.cancelDisplayRestore() }
             self?.transfer.setWatching(count > 0)
         }
-        transfer.onClipboardEvent = { [weak engine] json in
-            engine?.broadcast(json)
+        transfer.onClipboardEvent = { [weak engine] frame in
+            engine?.broadcastBinary(frame)
         }
         AppUpdater.shared.onStateChanged = { [weak engine] update in
-            if let data = try? JSONSerialization.data(withJSONObject: ["type": "host-update-state", "update": update]),
-               let json = String(data: data, encoding: .utf8) {
-                engine?.broadcast(json)
+            if let frame = BinaryControlFrame.encodeHostUpdate(from: update) {
+                engine?.broadcastBinary(frame)
             }
         }
         return engine
