@@ -469,7 +469,7 @@ int tailrtc_sctp_is_dc_open(const tailrtc_sctp_t *sctp);
 #define TAILRTC_HISTORY_MASK  (TAILRTC_HISTORY_SLOTS - 1u)
 #define TAILRTC_AUDIO_RING_SLOTS 64u
 #define TAILRTC_AUDIO_RING_MASK  (TAILRTC_AUDIO_RING_SLOTS - 1u)
-#define TAILRTC_AUDIO_SLOT_MAX   512u
+#define TAILRTC_AUDIO_SLOT_MAX   TAILRTC_AUDIO_MAX_PAYLOAD
 
 typedef struct tailrtc_pending_peer_s {
     struct sockaddr_storage addr;

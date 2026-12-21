@@ -7,7 +7,7 @@ int tailrtc_send_audio_packet(tailrtc_t *rtc,
                               size_t len,
                               uint32_t rtp_ts_48khz)
 {
-    if (!rtc || !opus_data || len == 0 || len > TAILRTC_AUDIO_SLOT_MAX - 32u) {
+    if (!rtc || !opus_data || len == 0 || len > TAILRTC_AUDIO_MAX_PAYLOAD) {
         return -1;
     }
     if (!atomic_load_explicit(&rtc->connected, memory_order_acquire) ||

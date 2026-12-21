@@ -426,7 +426,7 @@ void tailrtc_drain_audio_ring(tailrtc_t *rtc)
         const tailrtc_audio_slot_t *slot = &rtc->audio_ring[tail & TAILRTC_AUDIO_RING_MASK];
         uint16_t pay_len = slot->len;
         uint32_t rtp_ts = slot->rtp_ts;
-        if (pay_len > 0 && pay_len <= TAILRTC_AUDIO_SLOT_MAX - 32u) {
+        if (pay_len > 0 && pay_len <= TAILRTC_AUDIO_MAX_PAYLOAD) {
             int marker = (rtc->audio_rtp_sender.packets_sent == 0u) ? 1 : 0;
             uint16_t seq = rtc->audio_rtp_sender.seq++;
             pkt[0] = 0x80u; /* V=2, P=0, X=0, CC=0 */
