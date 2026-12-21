@@ -478,17 +478,14 @@ def run_direct_touch_thumb_zoom_and_bounce_check(
             timeout=0.8,
         )
         # 2e-ii: stage focused + held paste -> tap + dockKeyboard click (blur) -> resolve sync -> click survives
-        cdp.evaluate("document.getElementById('softKeyboard')?.blur(); document.getElementById('stage')?.focus()", sid)
         cdp.evaluate("window.__directInputEvents = []", sid)
-        cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Control", "code": "ControlLeft", "windowsVirtualKeyCode": 17, "modifiers": 2}, session_id=sid)
-        cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "v", "code": "KeyV", "windowsVirtualKeyCode": 86, "modifiers": 2}, session_id=sid)
-        cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "v", "code": "KeyV", "windowsVirtualKeyCode": 86, "modifiers": 2}, session_id=sid)
-        cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Control", "code": "ControlLeft", "windowsVirtualKeyCode": 17, "modifiers": 0}, session_id=sid)
+        cdp.evaluate("window.__clickPasteCombo()", sid)
         wait_until(
             lambda: bool(cdp.evaluate("(window.__syncResolvers || []).length > 0", sid)),
-            "Timed out waiting for held clipboard sync on stage Ctrl+V",
+            "Timed out waiting for held clipboard sync before stage blur",
             timeout=0.8,
         )
+        cdp.evaluate("document.getElementById('stage')?.focus()", sid)
         touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
         time.sleep(0.02)
         touch("touchEnd", [])
