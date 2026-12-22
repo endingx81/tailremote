@@ -150,11 +150,12 @@ int main() {
             break;
         }
 
-        // 2. Tailscale-authenticated remote request -> 200
+        // 2. Tailnet request without the remote password -> refused.
+        // (CokacRemote port: only discovery routes are open without a grant.)
         auto rTailnet = rawRequest(mainPort, "GET", "/api/peers", "win.ts.net:7443",
                                    {{"X-Forwarded-For", "100.64.0.99"}});
-        auto tailnetJson = JsonDoc::parse(rTailnet.body);
-        if (rTailnet.status != 200 || !tailnetJson || !tailnetJson.root().isArray() || rTailnet.body != rLocal.body) {
+        if ((rTailnet.status != 401 && rTailnet.status != 403) ||
+            rTailnet.body.find("password-") == std::string::npos) {
             std::fprintf(stderr, "FAIL: tailnet /api/peers status=%d body=%s\n", rTailnet.status, rTailnet.body.c_str());
             rc = 1;
             break;
