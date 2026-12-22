@@ -8,6 +8,15 @@
 
 **The fastest remote desktop. 0.5 MB native host (macOS · Windows · Linux) over Tailscale & LAN.**
 
+> **This fork (endingx81/tailremote):** upstream TailRemote v2.4.0 plus the
+> CokacRemote improvements ported to the Windows host — a required remote
+> password, an access log (`tailremote log`), Direct Network mode disabled,
+> no auto-update, locale packs served by the host, and the media socket
+> tied to the Tailscale interface. See [NOTICE.md](NOTICE.md). Set the
+> password in the panel footer or with `tailremote password`; remote access
+> is refused until one is set.
+
+
 **[Native Apps: iPad, Android, Desktop & Steam Deck (via Steam) · Join TestFlight →](https://tailremote.com/apps)**
 
 **[Website](https://tailremote.com)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/docs)** &nbsp;·&nbsp; **[#1 Benchmark](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac Benchmark](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[Support](https://buymeacoffee.com/lewisorton)**

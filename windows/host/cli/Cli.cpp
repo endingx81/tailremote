@@ -1,4 +1,5 @@
 #include "Cli.h"
+#include "../AccessLog.h"
 #include "PasswordAuth.h"
 #include "CliInternal.h"
 #include "DirectNetwork.h"
@@ -90,6 +91,7 @@ void printHelp() {
         "  tailremote url                     Print this device's HTTPS remote desktop URL\n"
         "  tailremote update                  Check for updates and install if available\n"
         "  tailremote password                Set or change the remote password\n"
+        "  tailremote log [N]                 Show recent sign-ins and remote sessions\n"
         "  tailremote direct off              Disable Direct Network listener\n"
         "  tailremote direct rotate-token     Generate a new Direct Network passcode\n"
         "  tailremote display add [--width W] [--height H] [--hidpi]\n"
@@ -435,7 +437,7 @@ bool isCliCommand(const std::vector<std::string>& args) {
     if (args.size() < 2) return false;
     const auto& cmd = args[1];
     return cmd == "start" || cmd == "stop" || cmd == "url" || cmd == "status" ||
-           cmd == "update" || cmd == "password" || cmd == "direct" || cmd == "display" || cmd == "wake" ||
+           cmd == "update" || cmd == "password" || cmd == "log" || cmd == "direct" || cmd == "display" || cmd == "wake" ||
            cmd == "help" || cmd == "--help" || cmd == "-h";
 }
 
@@ -462,6 +464,22 @@ int runCli(const std::vector<std::string>& args, bool attachConsole) {
         if (localApi(L"POST", L"/api/password", record).status != 200)
             return fail("Cannot set password. Check that the local host is running.");
         std::puts("Password saved. Existing remote sessions closed.");
+        return 0;
+    }
+    if (cmd == "log") {
+        size_t count = 50;
+        if (args.size() == 3) {
+            int n = 0;
+            auto [ptr, ec] = std::from_chars(args[2].data(), args[2].data() + args[2].size(), n);
+            if (ec != std::errc() || ptr != args[2].data() + args[2].size() || n <= 0)
+                return fail("Usage: tailremote log [N]");
+            count = static_cast<size_t>(n);
+        } else if (args.size() != 2) {
+            return fail("Usage: tailremote log [N]");
+        }
+        auto lines = accesslog::tail(count);
+        if (lines.empty()) std::puts("No access log entries yet.");
+        for (const auto& l : lines) std::puts(l.c_str());
         return 0;
     }
     if (cmd == "direct") return runDirect(args);

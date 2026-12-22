@@ -111,6 +111,18 @@ void tailrtc_set_prefer_h265_main10(tailrtc_t *rtc, int enabled);
 void tailrtc_set_tailscale_only(tailrtc_t *rtc, int enabled);
 
 /*
+ * Ties the media socket to the interface that has the host's tailnet
+ * addresses, so the OS delivers nothing from other interfaces (the source
+ * address check stays). Refuses non-Tailscale addresses. Returns 0 on
+ * success; the host refuses the session on failure. Windows and macOS
+ * implement the binding; other platforms return -4 (unsupported).
+ * Mirrors CokacRemote's tailrtc_bind_to_tailscale_interface.
+ */
+int tailrtc_bind_to_tailscale_interface(tailrtc_t *rtc,
+                                        const char *const *host_ips,
+                                        size_t host_ip_count);
+
+/*
  * Updates BWE bitrate bounds (thread-safe). Pass 0 for min_bps to keep default (300 kbps).
  */
 void tailrtc_set_bitrate_limits(tailrtc_t *rtc, uint32_t min_bps, uint32_t max_bps);
