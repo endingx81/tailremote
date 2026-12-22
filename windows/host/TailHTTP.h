@@ -36,6 +36,7 @@ struct Request {
     std::string method, path, segment, body, remote_addr;
     int remote_port{};
     uint64_t contentLength{};
+    uint64_t authId{};
     Fields headers, params;
     bool has_header(std::string_view key) const;
     std::string get_header_value(std::string_view key) const;
@@ -62,7 +63,7 @@ public:
     enum class HandlerResponse { Handled, Unhandled };
     using Handler = std::function<void(const Request&, Response&)>;
     using StreamHandler = std::function<void(const Request&, Response&, const ContentReader&)>;
-    using PreRoute = std::function<HandlerResponse(const Request&, Response&)>;
+    using PreRoute = std::function<HandlerResponse(Request&, Response&)>;
     Server();
     ~Server();
     bool wsaOk() const { return wsaOk_; }

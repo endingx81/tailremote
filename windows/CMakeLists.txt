@@ -153,6 +153,8 @@ add_library(host STATIC
   host/VirtualDisplay.cpp
   host/VirtualDisplayPackage.cpp
 )
+add_subdirectory(../shared/auth password_auth)
+target_link_libraries(host PUBLIC password_auth)
 target_link_libraries(host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi cfgmgr32 newdev windowscodecs powrprof)
 
 add_executable(TailRemote WIN32
@@ -210,6 +212,10 @@ endif()
 option(TAILREMOTE_BUILD_TESTS "Build Windows unit tests" OFF)
 if(TAILREMOTE_BUILD_TESTS)
   enable_testing()
+
+  add_executable(test_password_auth ../tests/password_auth.c)
+  target_link_libraries(test_password_auth PRIVATE password_auth)
+  add_test(NAME test_password_auth COMMAND test_password_auth)
 
   add_executable(test_json tests/test_json.cpp host/json/Json.cpp)
   target_include_directories(test_json PRIVATE host host/json)

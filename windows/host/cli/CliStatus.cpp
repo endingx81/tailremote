@@ -307,7 +307,7 @@ int emitStatus(const JsonDoc& statusDoc, bool includePeers) {
         }
     }
     if (!actions.empty() || !hints.empty()) {
-        std::fputs("\nHelp:     https://tailremote.com/SKILL.md\n", stdout);
+        std::fputs("\nHelp:     https://github.com/endingx81/tailremote/blob/main/SKILL.md\n", stdout);
     }
     std::fflush(stdout);
     return 0;

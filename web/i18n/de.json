@@ -96,7 +96,7 @@
   "panel.automaticCodec": "Automatisch ({codec})",
   "panel.relayFixAction": "KI-Diagnose-Prompt kopieren",
   "panel.relayFixCopied": "Kopiert",
-  "panel.relayFixPrompt": "Lies https://tailremote.com/SKILL.md und finde heraus, warum TailRemote auf {host} über {path}{detail} per Relay verbunden ist, und hilf mir beim Wechsel zu einer direkten P2P-Verbindung.",
+  "panel.relayFixPrompt": "Lies https://github.com/endingx81/tailremote/blob/main/SKILL.md und finde heraus, warum TailRemote auf {host} über {path}{detail} per Relay verbunden ist, und hilf mir beim Wechsel zu einer direkten P2P-Verbindung.",
   "wol.section": "Offline-Geräte im selben LAN",
   "wol.offline": "Offline",
   "wol.wake": "Aufwecken",

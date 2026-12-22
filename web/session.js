@@ -1,6 +1,6 @@
 import { codecName, createHevcFallbackTracker, createJitterBufferController, hasMain10HEVC, isHevcDecodeFailure, setViewerOffer, sortVideoCodecs, supportsEfficientHEVC } from './codec.js';
 export { codecName, createHevcFallbackTracker, isHevcDecodeFailure };
-import { api, getClientId } from './api.js';
+import { api, getClientId, sessionHeaders } from './api.js';
 import { resolveOfferMaxSize } from './display-mode.js';
 import { t } from './i18n.js';
 import { inputSender } from './input.js';
@@ -238,7 +238,7 @@ export function initSession({
     session.pc.close();
     if (deleteRemote && session.id) {
       const path = '/api/sessions/' + encodeURIComponent(session.id);
-      fetch(path, { method: 'DELETE', keepalive: pageExit }).catch(() => {});
+      fetch(path, { method: 'DELETE', keepalive: pageExit, headers: sessionHeaders(), redirect: 'error' }).catch(() => {});
     }
   }
 
@@ -641,7 +641,7 @@ export function initSession({
       if (error.status === 401 || error.authRequired) {
         suppressAutoReconnect = true;
         clearAutoReconnect(true);
-        ov()?.showAuth();
+        ov()?.showAuth(error.code);
       } else if (error.code === 'reverse-control') {
         suppressAutoReconnect = true;
         clearAutoReconnect(true);

@@ -60,7 +60,8 @@ std::wstring getText(HWND h) {
 }
 
 ShareTab loadShareTab() {
-    if (panel::isIsolated())
+    // Direct Network (LAN / VPN) is disabled in this fork; its tab is hidden.
+    if (!kShowShareTabs || panel::isIsolated())
         return ShareTab::Tailscale;
     wchar_t buf[32]{};
     DWORD sz = sizeof buf;
@@ -198,6 +199,7 @@ void layout() {
     put(StatusLabel, statusX, 12, statePillW, 25);
     put(TabTailscale, segX + 2, 13, 86, kSegH - 4);
     put(TabDirect, segX + 90, 13, 86, kSegH - 4);
+    controls[TabTailscale].visible = controls[TabDirect].visible = kShowShareTabs;
     put(WinMinBtn, width - 82, 8, 36, 32);
     put(WinCloseBtn, width - 44, 8, 36, 32);
 
@@ -261,6 +263,12 @@ void layout() {
         : std::clamp(int(std::ceil(measureTextWidth(controls[FooterVersion].text, fmtMono ? fmtMono.Get() : fmtSmall.Get()) / scaleF)) + 16,
                      48, std::max(48, unlockX - 32));
     put(FooterVersion, 20, height - 35, verW, 24);
+    // Remote password link sits between the version and the checkboxes; clip it if space is tight.
+    const int pwX = 20 + verW + 6;
+    const int pwWant = int(std::ceil(measureTextWidth(controls[FooterPassword].text, fmtSmall.Get()) / scaleF)) + 16;
+    const int pwW = std::min(pwWant, unlockX - 8 - pwX);
+    showIfChanged(FooterPassword, pwW >= 36);
+    put(FooterPassword, pwX, height - 35, std::max(pwW, 1), 24);
     put(RemoteUnlock, unlockX, height - 35, unlockW, 24);
     put(Login, loginX, height - 35, loginW, 24);
 
@@ -298,6 +306,7 @@ struct RenderCache {
     bool httpsReq = false;
     bool tsUnexpected = false;
     bool footerIcon = false;
+    bool passwordSet = false;
     std::string updateState;
     double updateProgress = 0.0;
     std::wstring footerTooltip;
@@ -520,6 +529,16 @@ void render(bool forceLayout) {
     }
 
     set(FooterVersion, L"v" + tv::i18n::toWide(tv::updater::currentVersion()));
+    const std::wstring passwordLabel = model.passwordSet ? passwordText(L"Password", L"비밀번호")
+                                                         : passwordText(L"Set password", L"비밀번호 설정");
+    if (controls[FooterPassword].text != passwordLabel) {
+        set(FooterPassword, passwordLabel);
+        needLayout = true;
+    }
+    if (c.passwordSet != model.passwordSet) {
+        c.passwordSet = model.passwordSet;
+        invalidateControl(FooterPassword);
+    }
     const bool nextFooterIcon = dialogs.updateApplyBusy || model.updateState != "idle";
     if (!c.initialized || nextFooterIcon != c.footerIcon) {
         c.footerIcon = nextFooterIcon;

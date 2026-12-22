@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, login, logout, sessionHeaders } from './api.js';
 import { copyTextToClipboard } from './clipboard-data.js';
 import { getLanguage, localizeError, t } from './i18n.js';
 import { formatNetworkPath } from './panels.js';
@@ -293,8 +293,9 @@ export function initOverlay({
         return;
       }
       try {
-        const response = await fetch('/api/status', { cache: 'no-store', signal: AbortSignal.timeout(Math.min(remaining, 2000)) });
+        const response = await fetch('/api/status', { headers: sessionHeaders(), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(Math.min(remaining, 2000)) });
         if (!hostUpdating || pollGeneration !== updatePollGeneration) return;
+        if (response.status === 401) { location.reload(); return; }
         if (response.ok) {
           const status = await response.json();
           if (!hostUpdating || pollGeneration !== updatePollGeneration) return;
@@ -515,9 +516,9 @@ export function initOverlay({
     if (rtcStats) statusParts.push(rtcStats);
     const status = redactToken(statusParts.join(', '));
     if (isZh) {
-      return `参考 https://tailremote.com/SKILL.md 排查以下问题：\n平台: ${platform}\n版本: ${version}\n场景: ${ctx}\n错误: ${err}\n状态: ${status}`;
+      return `参考 https://github.com/endingx81/tailremote/blob/main/SKILL.md 排查以下问题：\n平台: ${platform}\n版本: ${version}\n场景: ${ctx}\n错误: ${err}\n状态: ${status}`;
     }
-    return `Troubleshoot this issue using https://tailremote.com/SKILL.md:\nPlatform: ${platform}\nVersion: ${version}\nContext: ${ctx}\nError: ${err}\nStatus: ${status}`;
+    return `Troubleshoot this issue using https://github.com/endingx81/tailremote/blob/main/SKILL.md:\nPlatform: ${platform}\nVersion: ${version}\nContext: ${ctx}\nError: ${err}\nStatus: ${status}`;
   }
 
   const showConnection = (title, failed = false, aiDiag = null) => {
@@ -630,29 +631,61 @@ export function initOverlay({
     }, 4000);
   };
 
-  const showAuth = (message = '') => {
-    showConnection(t('conn.authPrompt'), true);
+  // Password strings are bundled here because locale packs are fetched by hash.
+  let ko = false;
+  let passwordMode = false;
+  const showAuth = (code = '', message = '') => {
+    code = code || '';
+    ko = getLanguage() === 'ko';
+    passwordMode = code.startsWith('password-') || Boolean(Object.keys(sessionHeaders()).length);
+    if (passwordMode) logout();
+    const prompt = ko ? '원격 접속 비밀번호를 입력하세요' : 'Enter the remote password';
+    const label = passwordMode ? (ko ? '비밀번호' : 'Password') : t('conn.authPlaceholder');
+    showConnection(passwordMode ? prompt : t('conn.authPrompt'), true);
     $('reconnect').hidden = true;
     $('authForm').hidden = false;
+    $('authToken').placeholder = label;
+    $('authToken').setAttribute('aria-label', label);
+    $('authToken').value = '';
+    $('authToken').autocomplete = passwordMode ? 'off' : 'current-password';
+    if (code === 'password-unset') {
+      message = ko ? '호스트에 원격 접속 비밀번호가 없습니다. 호스트의 TailRemote 창에서 먼저 설정하세요.'
+                   : 'This host has no remote password yet. Set one in the TailRemote window on the host first.';
+    }
     $('authError').textContent = message;
     $('authError').hidden = !message;
     $('authSubmit').disabled = false;
+    if (passwordMode) {
+      $('logout').hidden = true;
+      $('logout').title = ko ? '로그아웃' : 'Log out';
+      $('logout').setAttribute('aria-label', $('logout').title);
+      $('authSubmit').textContent = ko ? '접속' : 'Connect';
+    }
     setTimeout(() => $('authToken').focus(), 0);
   };
 
   $('authForm').onsubmit = async (event) => {
     event.preventDefault();
-    const token = $('authToken').value.trim();
-    if (!token) return;
+    const token = passwordMode ? $('authToken').value : $('authToken').value.trim();
+    if (!token || $('authSubmit').disabled) return;
+    $('authToken').value = '';
     $('authSubmit').disabled = true;
     $('authError').hidden = true;
     try {
-      await api('/api/auth', 'POST', { token });
-      $('authToken').value = '';
+      if (passwordMode) {
+        if (!await login(token)) return;
+      } else {
+        await api('/api/auth', 'POST', { token });
+      }
       showConnection(t('conn.connecting'));
       await load();
     } catch (error) {
-      showAuth(error.message || t('conn.badToken'));
+      if (!passwordMode) return showAuth('', error.message || t('conn.badToken'));
+      let message = ko ? '연결하지 못했습니다. HTTPS 연결을 확인하세요.' : 'Login failed. Check the HTTPS connection.';
+      if (error.code === 'password-invalid') message = ko ? '비밀번호가 올바르지 않습니다.' : 'Incorrect password.';
+      if (error.code === 'password-busy') message = ko ? '호스트가 바쁩니다. 잠시 후 다시 시도하세요.' : 'The host is busy. Try again shortly.';
+      if (error.code === 'password-wait') message = ko ? `${error.wait}초 후 다시 시도하세요.` : `Try again in ${error.wait} seconds.`;
+      showAuth(error.code || 'password-required', message);
     }
   };
 

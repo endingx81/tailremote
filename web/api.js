@@ -40,6 +40,53 @@ export function getClientId(storage) {
   return id;
 }
 
+// An authenticated connection belongs to this page only. Reloading or opening
+// another tab must never restore it from a shared browser profile.
+let session = '';
+let heartbeat;
+let generation = 0;
+export function sessionHeaders() {
+  return session ? { 'X-TailRemote-Session': session } : {};
+}
+
+export function logout() {
+  generation++;
+  clearInterval(heartbeat);
+  const headers = sessionHeaders();
+  if (!session) return;
+  session = '';
+  fetch('/api/auth/logout', { method: 'POST', headers, keepalive: true, redirect: 'error' }).catch(() => {});
+}
+
+export async function login(password) {
+  if (location.protocol !== 'https:') throw new Error('HTTPS required');
+  logout();
+  const attempt = generation;
+  const response = await fetch('/api/auth/password', {
+    method: 'POST', body: new TextEncoder().encode(password), redirect: 'error', cache: 'no-store',
+  });
+  const data = await response.json();
+  if (!response.ok || !/^[0-9a-f]{64}$/.test(data.session || '')) {
+    throw Object.assign(new Error('Login failed'), {
+      code: data.code, wait: Number(response.headers.get('Retry-After')) || 1,
+    });
+  }
+  if (generation !== attempt) return false;
+  session = data.session;
+  heartbeat = setInterval(async () => {
+    try {
+      const response = await fetch('/api/auth/ping', {
+        method: 'POST', headers: sessionHeaders(), cache: 'no-store', redirect: 'error',
+      });
+      if (response.status === 401 && attempt === generation) {
+        logout();
+        location.reload();
+      }
+    } catch { /* Network interruption. Reuse the current grant while it is valid. */ }
+  }, 30000);
+  return true;
+}
+
 export async function api(path, method = 'GET', body, { signal } = {}) {
   if (method === 'GET' && path === '/api/status' && body === undefined && window.__trInitialStatus) {
     const initial = window.__trInitialStatus;
@@ -57,7 +104,8 @@ export async function api(path, method = 'GET', body, { signal } = {}) {
       response = await fetch(path, {
         method,
         cache: 'no-store',
-        headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+        redirect: 'error',
+        headers: body === undefined ? sessionHeaders() : { ...sessionHeaders(), 'Content-Type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal,
       });

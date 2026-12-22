@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, logout, sessionHeaders } from './api.js';
 import { setAudioOffer } from './codec.js';
 import { resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
 import { installDisplaySwitcher } from './display-switcher.js';
@@ -320,6 +320,7 @@ function startViewer() {
     try {
       const status = await api('/api/status');
       if (!isSelectionCurrent(generation)) return;
+      $('logout').hidden = !Object.keys(sessionHeaders()).length;
       host = status;
       if (overlay.completedUpdateVersion && status.update?.current !== overlay.completedUpdateVersion) {
         overlay.clearCompletedUpdateVersion();
@@ -353,7 +354,7 @@ function startViewer() {
     } catch (error) {
       if (!isSelectionCurrent(generation)) return;
       if (error.status === 401 || error.authRequired) {
-        overlay.showAuth();
+        overlay.showAuth(error.code);
         return;
       }
       const isPrereq = error.message === t('conn.needScreenPerm') || error.message === t('conn.displayGone');
@@ -468,6 +469,7 @@ function startViewer() {
       try {
         const status = await api('/api/status');
         if (getCurrent() !== activeSession || !isSelectionCurrent(gen)) return;
+        $('logout').hidden = !Object.keys(sessionHeaders()).length;
         host = status;
         const next = display ? status.displays.find((d) => d.id === display.id) : null;
         if (next) {
@@ -669,10 +671,18 @@ function startViewer() {
     restoreStageFocus,
   });
 
+  $('logout').onclick = () => {
+    session.stopSession();
+    logout();
+    location.reload();
+  };
   window.addEventListener('popstate', load);
   window.addEventListener('pagehide', () => {
     beginSelection();
     session.retireOnPageHide();
+    logout();
+    $('authToken').value = '';
+    video.srcObject = null;
   });
   window.addEventListener('pageshow', (event) => {
     if (event.persisted) load();

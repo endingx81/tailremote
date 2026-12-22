@@ -304,6 +304,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                .set("networkError", netError)
                .set("launchAtLogin", loginLaunch)
                .set("remoteUnlock", hasService)
+               .set("passwordSet", tr_auth_has_password(state.auth.get()))
                .set("displayModes", physicalModes)
                .set("virtualDisplays", physicalModes)
                .set("virtualDisplayDriverInstalled", vddState != vdd::DriverState::NotInstalled)
@@ -709,7 +710,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         res.set_header("Cache-Control", "public, max-age=86400");
     });
     auto serveIndexHtml = [&, web, isDirect, buildStatusDoc](const Req& r, Res& res) {
-        bool allowInline = !isDirect;
+        bool allowInline = !isDirect && local(r);
         if (isDirect) {
             std::string tok;
             { std::lock_guard lock(mutex); tok = directCfg.token; }

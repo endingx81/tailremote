@@ -32,6 +32,7 @@ struct Snapshot {
     std::wstring name, networkError, url;
     int displays = 0, connections = 0;
     bool reachable = false, login = false, remoteUnlock = false, writeFailed = false;
+    bool passwordSet = false;
     bool directEnabled = false;
     int directPort = 7444;
     std::wstring directError;
@@ -147,6 +148,7 @@ inline Snapshot fetch(std::optional<bool> setting) {
     });
     s.login = status.boolean("launchAtLogin", false);
     s.remoteUnlock = status.boolean("remoteUnlock", s.remoteUnlock);
+    s.passwordSet = status.boolean("passwordSet", false);
     if (auto d = status["direct"]; d.isObject()) {
         s.directEnabled = d.boolean("enabled", false);
         s.directPort = d.i32("port", 7444);
@@ -174,6 +176,11 @@ inline Snapshot fetch(std::optional<bool> setting) {
 inline bool postSettings(const std::string &payload) {
     auto conn = tv::http::connectDirect(L"127.0.0.1", apiPort(), 2000, 2000, 2000, 4000);
     return conn && static_cast<bool>(request(conn, L"/api/settings", payload));
+}
+// Sends an Argon2id verifier (never the password itself) to the local host.
+inline bool postPassword(const std::string &record) {
+    auto conn = tv::http::connectDirect(L"127.0.0.1", apiPort(), 2000, 2000, 2000, 4000);
+    return conn && !record.empty() && static_cast<bool>(request(conn, L"/api/password", record));
 }
 inline std::optional<std::wstring> updateDirect(const std::string &payload) {
     auto conn = tv::http::connectDirect(L"127.0.0.1", apiPort(), 2000, 2000, 2000, 4000);

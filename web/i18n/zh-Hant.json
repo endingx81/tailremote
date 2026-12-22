@@ -96,7 +96,7 @@
   "panel.automaticCodec": "自動 ({codec})",
   "panel.relayFixAction": "複製 AI 診斷提示",
   "panel.relayFixCopied": "已複製",
-  "panel.relayFixPrompt": "請閱讀 https://tailremote.com/SKILL.md，診斷為何 {host} 上的 TailRemote 透過 {path}{detail} 中繼連線，並協助我切換為直接 P2P 連線。",
+  "panel.relayFixPrompt": "請閱讀 https://github.com/endingx81/tailremote/blob/main/SKILL.md，診斷為何 {host} 上的 TailRemote 透過 {path}{detail} 中繼連線，並協助我切換為直接 P2P 連線。",
   "wol.section": "同區域網路離線裝置",
   "wol.offline": "離線",
   "wol.wake": "喚醒",
