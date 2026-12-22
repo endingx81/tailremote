@@ -143,7 +143,7 @@ if(UNIX AND NOT APPLE)
 elseif(APPLE)
     target_link_libraries(tailrtc PUBLIC pthread "-framework Security" "-framework CoreFoundation")
 elseif(WIN32)
-    target_link_libraries(tailrtc PUBLIC ws2_32 bcrypt)
+    target_link_libraries(tailrtc PUBLIC ws2_32 bcrypt iphlpapi)
 endif()
 
 if(TAILRTC_BUILD_TESTS)

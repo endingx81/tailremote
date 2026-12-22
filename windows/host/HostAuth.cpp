@@ -1,5 +1,6 @@
 #include <winsock2.h>
 #include "HostInternal.h"
+#include "AccessLog.h"
 #include "WinFs.h"
 #include <iphlpapi.h>
 #include <tlhelp32.h>
@@ -264,6 +265,14 @@ void registerTailnetAuth(http::Server& server, HostState& state) {
             std::snprintf(out.json, sizeof(out.json),
                           "{\"authRequired\":true,\"code\":\"password-required\",\"error\":\"Password required.\"}");
         }
+        if (r.method == "POST" && r.path == "/api/auth/password") {
+            auto peer = peerIP(r);
+            if (status == 200) accesslog::record("login-ok", {{"peer", peer}});
+            else if (status == 429) accesslog::recordRepeating("login-blocked", {{"peer", peer}});
+            else if (std::string(out.json).find("password-unset") != std::string::npos)
+                accesslog::recordRepeating("login-refused", {{"peer", peer}, {"detail", "password-unset"}});
+            else accesslog::recordRepeating("login-failed", {{"peer", peer}});
+        }
         if (!status) return false;
         if (out.retry_after) res.set_header("Retry-After", std::to_string(out.retry_after));
         if (out.cookie[0]) res.set_header("Set-Cookie", out.cookie);
@@ -271,6 +280,7 @@ void registerTailnetAuth(http::Server& server, HostState& state) {
         res.status = status;
         res.set_content(out.json, "application/json");
         if (status == 200 && r.path == "/api/auth/logout") {
+            accesslog::record("logout", {{"peer", peerIP(r)}});
             std::vector<std::shared_ptr<Session>> closed;
             std::lock_guard lock(state.mutex);
             for (auto i = state.sessions.begin(); i != state.sessions.end();) {

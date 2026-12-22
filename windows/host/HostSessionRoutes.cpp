@@ -1,5 +1,6 @@
 #include "transfer/DropTargetProbe.h"
 #include "HostInternal.h"
+#include "AccessLog.h"
 #include "I18n.h"
 #include "Service.h"
 #include "WinFs.h"
@@ -114,6 +115,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             active = std::any_of(sessions.begin(),sessions.end(),[&](auto& i){return i.second.owner == owner;});
         }
         if (!kicked.empty()) {
+            accesslog::record("session-end", {{"peer", owner}, {"detail", "direction-switched"}});
             const std::string msg = "direction-switched";
             for (const auto& s : kicked) s->sendMessage(msg);
             Sleep(40);
@@ -212,7 +214,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             session.reset();
             return replyError(res, rejectMsg, rejectStatus);
         }
-        auto failOffer = [&](const std::string& msg) {
+        auto failOffer = [&, owner, dns](const std::string& msg) {
+            accesslog::recordRepeating("session-failed", {{"peer", owner}, {"name", dns}, {"detail", msg}});
             {
                 std::lock_guard lock(mutex);
                 sessions.erase(key);
@@ -279,10 +282,12 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             }
         }
         if (!displaced.empty()) {
+            accesslog::record("session-end", {{"peer", owner}, {"detail", "session-replaced"}});
             const std::string msg = "session-replaced";
             for (const auto& s : displaced) s->sendMessage(msg);
             displaced.clear();
         }
+        accesslog::record("session-start", {{"peer", owner}, {"name", dns}});
         auto doc = MutJsonDoc::object();
         doc.root().set("sessionID", key)
                   .set("sdp", sdp);

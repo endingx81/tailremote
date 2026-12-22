@@ -3,6 +3,14 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## Unreleased (endingx81 fork)
+
+- **CokacRemote improvements ported to the Windows host**: required remote
+  password (Argon2id, tailnet-bound sessions), access log with
+  `tailremote log`, Direct Network mode disabled, no auto-update, locale
+  packs served by the host, media socket tied to the Tailscale interface.
+  Based on kstost/cokactail (AGPL-3.0); see NOTICE.md.
+
 ## v2.4.0 (2026-12-21)
 
 > Native apps for iPad, Android, Desktop & Steam Deck: [tailremote.com/apps](https://tailremote.com/apps/) (feedback: [#179](https://github.com/LewisOrton/tailremote/issues/179)).

@@ -307,6 +307,11 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
         tailrtc_set_prefer_h265_main10(transport_, wantMain10 ? 1 : 0);
         const bool tailscaleOnly = !direct && ip != "127.0.0.1" && ip != "::1";
         tailrtc_set_tailscale_only(transport_, tailscaleOnly ? 1 : 0);
+        if (tailscaleOnly &&
+            tailrtc_bind_to_tailscale_interface(transport_, hostIps, 1) != 0) {
+            errOut = "Could not bind media socket to the Tailscale interface";
+            return false;
+        }
         tailrtc_set_bitrate_limits(transport_, 300000u, static_cast<uint32_t>(std::max(300000, maxBitrate_)));
 
         int rc = tailrtc_handle_offer(transport_, offer.c_str(), hostIps, 1,

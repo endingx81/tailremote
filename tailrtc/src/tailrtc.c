@@ -6,6 +6,7 @@
 #include <time.h>
 #if defined(_WIN32)
 #include <mswsock.h>
+#include <iphlpapi.h>
 #ifndef SIO_UDP_CONNRESET
 #define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
 #endif
@@ -441,6 +442,78 @@ void tailrtc_set_tailscale_only(tailrtc_t *rtc, int enabled)
     int v = enabled ? 1 : 0;
     rtc->config.tailscale_only = v;
     atomic_store_explicit(&rtc->tailscale_only, v, memory_order_release);
+}
+
+
+int tailrtc_bind_to_tailscale_interface(tailrtc_t *rtc,
+                                        const char *const *host_ips,
+                                        size_t host_ip_count)
+{
+    if (!rtc || !host_ips || host_ip_count == 0 || !tailrtc_sock_is_valid(rtc->sock)) {
+        return -1;
+    }
+    /* Only ever tie the socket to Tailscale: refuse any other kind of address. */
+    for (size_t i = 0; i < host_ip_count; i++) {
+        struct sockaddr_storage ss;
+        memset(&ss, 0, sizeof(ss));
+        if (!host_ips[i]) return -1;
+        if (inet_pton(AF_INET, host_ips[i], &((struct sockaddr_in *)&ss)->sin_addr) == 1) {
+            ss.ss_family = AF_INET;
+        } else if (inet_pton(AF_INET6, host_ips[i], &((struct sockaddr_in6 *)&ss)->sin6_addr) == 1) {
+            ss.ss_family = AF_INET6;
+        } else {
+            return -3;
+        }
+        if (!tailrtc_is_tailscale_sockaddr(&ss)) return -3;
+    }
+#if defined(_WIN32)
+    ULONG size = 0;
+    if (GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
+                             GAA_FLAG_SKIP_DNS_SERVER, NULL, NULL, &size) != ERROR_BUFFER_OVERFLOW ||
+        size == 0) {
+        return -5;
+    }
+    IP_ADAPTER_ADDRESSES *adapters = (IP_ADAPTER_ADDRESSES *)malloc(size);
+    if (!adapters) return -5;
+    int rc = -5;
+    if (GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
+                             GAA_FLAG_SKIP_DNS_SERVER, NULL, adapters, &size) == NO_ERROR) {
+        for (size_t i = 0; i < host_ip_count && rc != 0; i++) {
+            struct in_addr want4;
+            struct in6_addr want6;
+            int family = inet_pton(AF_INET, host_ips[i], &want4) == 1 ? AF_INET : AF_INET6;
+            if (family == AF_INET6 && inet_pton(AF_INET6, host_ips[i], &want6) != 1) continue;
+            for (IP_ADAPTER_ADDRESSES *a = adapters; a; a = a->Next) {
+                for (IP_ADAPTER_UNICAST_ADDRESS *u = a->FirstUnicastAddress; u; u = u->Next) {
+                    struct sockaddr *sa = u->Address.lpSockaddr;
+                    if (!sa || sa->sa_family != family) continue;
+                    int match = family == AF_INET
+                        ? memcmp(&((struct sockaddr_in *)sa)->sin_addr, &want4, sizeof(want4)) == 0
+                        : memcmp(&((struct sockaddr_in6 *)sa)->sin6_addr, &want6, sizeof(want6)) == 0;
+                    if (!match) continue;
+                    /* IP_UNICAST_IF takes the index in network byte order;
+                       IPV6_UNICAST_IF takes it in host byte order. */
+                    if (family == AF_INET) {
+                        DWORD idx = htonl(a->IfIndex);
+                        if (setsockopt(rtc->sock, IPPROTO_IP, IP_UNICAST_IF,
+                                       (const char *)&idx, sizeof(idx)) == 0) rc = 0;
+                    } else {
+                        DWORD idx = a->Ipv6IfIndex;
+                        if (setsockopt(rtc->sock, IPPROTO_IPV6, IPV6_UNICAST_IF,
+                                       (const char *)&idx, sizeof(idx)) == 0) rc = 0;
+                    }
+                    break;
+                }
+                if (rc == 0) break;
+            }
+        }
+    }
+    free(adapters);
+    return rc;
+#else
+    (void)host_ips;
+    return -4;
+#endif
 }
 
 void tailrtc_set_bitrate_limits(tailrtc_t *rtc, uint32_t min_bps, uint32_t max_bps)

@@ -1,6 +1,7 @@
 #include <winsock2.h>
 #include "Host.h"
 #include "HostInternal.h"
+#include "AccessLog.h"
 #include "mdns/DirectMdns.h"
 #include "DisplayModes.h"
 #include "Firewall.h"
@@ -292,6 +293,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                !state.localKey.empty() &&
                constantTimeEqual(r.get_header_value(settings::kLocalKeyHeader), state.localKey);
     };
+    if (!test) accesslog::record("host-start");
     registerTailnetAuth(server, state);
     updaterMgr.setOnStateChanged([&](const updater::RemoteSnapshot& snap) {
         if (quitting) return;
@@ -496,6 +498,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             for (auto& [id, active] : sessions) closed.push_back(std::move(active.session));
             sessions.clear();
         }
+        accesslog::record("password-changed");
         replyEmpty(res);
     });
     server.Post("/api/direct", [&](const Req& r, Res& res){
