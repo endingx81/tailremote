@@ -13,7 +13,8 @@ export const SUPPORTED_LOCALES = [
 ];
 
 const SUPPORTED_SET = new Set(SUPPORTED_LOCALES);
-const DEFAULT_CDN_BASE = 'https://dl.tailremote.com/i18n';
+// Locale packs ship with the host and are served from the same origin.
+const DEFAULT_CDN_BASE = '/i18n';
 const DEFAULT_FETCH_TIMEOUT_MS = 4000;
 const STORAGE_PREFIX = 'tailremote.i18n.';
 
@@ -120,7 +121,16 @@ const EN_DICT = {
   "panel.swapCtrlCmd": "Swap Ctrl / Cmd",
   "panel.relayFixAction": "Copy AI fix prompt",
   "panel.relayFixCopied": "Copied",
-  "panel.relayFixPrompt": "Read https://tailremote.com/SKILL.md and diagnose why TailRemote on {host} is relayed via {path}{detail}, then help me switch to a direct P2P connection.",
+  "wol.section": "Offline devices on this LAN",
+  "wol.offline": "Offline",
+  "wol.wake": "Wake",
+  "time.justNow": "just now",
+  "time.minAgo": "{n}m ago",
+  "time.hourAgo": "{n}h ago",
+  "time.dayAgo": "{n}d ago",
+  "wol.sentVia": "Wake packet sent via {host}",
+  "wol.failed": "Could not wake device",
+  "panel.relayFixPrompt": "Read https://github.com/endingx81/tailremote/blob/main/SKILL.md and diagnose why TailRemote on {host} is relayed via {path}{detail}, then help me switch to a direct P2P connection.",
   "mode.retina": "Retina",
   "mode.retinaAria": "Retina scaling",
   "mode.retinaNote": "macOS uses 1× or 2× scaling.",

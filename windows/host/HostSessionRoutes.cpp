@@ -210,11 +210,14 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             if (survivingSessions() >= 8) {
                 rejectStatus = 429;
                 rejectMsg = "Host session limit reached";
+            } else if (!test && !isDirect && !tr_auth_live(state.auth.get(), r.authId)) {
+                rejectStatus = 401;
+                rejectMsg = "Authentication expired.";
             } else if (isDirect && (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token))) {
                 rejectStatus = 401;
                 rejectMsg = "Authentication required.";
             } else {
-                sessions.emplace(key, Active{owner, clientId, hostIPs, isDirect, session});
+                sessions.emplace(key, Active{owner, clientId, hostIPs, isDirect, session, r.authId});
                 idleSince.reset();
             }
         }

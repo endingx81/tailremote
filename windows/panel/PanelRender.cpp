@@ -292,18 +292,21 @@ ComPtr<ID2D1StrokeStyle> roundStroke() {
 }
 
 void drawBrandIcon(float x, float y, float w, float h) {
-    fillGradientButton(x, y, w, h, pxf(7.0f), RGB(44, 114, 238), RGB(60, 132, 246), 0.16f);
-    float cx = x + w * 0.5f, cy = y + h * 0.5f;
+    fillGradientButton(x, y, w, h, pxf(7.0f), RGB(13, 66, 68), RGB(24, 154, 104), 0.10f);
+    // The app icon's symbol on its 1024-unit grid: two overlapping screens and a link.
+    const float u = w / 1024.0f;
     auto br = makeBrush(theme.accentText);
     auto st = roundStroke();
-    float sw = std::max(1.4f, pxf(1.55f));
-    theme.drawingTarget()->DrawRoundedRectangle(
-        D2D1::RoundedRect(D2D1::RectF(cx - pxf(6.2f), cy - pxf(5.0f), cx + pxf(6.2f), cy + pxf(3.2f)),
-                          pxf(1.6f), pxf(1.6f)),
-        br.Get(), sw, st.Get());
-    theme.drawingTarget()->DrawLine(D2D1::Point2F(cx, cy + pxf(3.4f)), D2D1::Point2F(cx, cy + pxf(5.7f)), br.Get(), sw, st.Get());
-    theme.drawingTarget()->DrawLine(D2D1::Point2F(cx - pxf(3.4f), cy + pxf(5.7f)),
-                          D2D1::Point2F(cx + pxf(3.4f), cy + pxf(5.7f)), br.Get(), sw, st.Get());
+    float sw = std::max(1.3f, 56.0f * u);
+    auto screen = [&](float l, float t, float r, float b) {
+        theme.drawingTarget()->DrawRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(x + l * u, y + t * u, x + r * u, y + b * u), 60.0f * u, 60.0f * u),
+            br.Get(), sw, st.Get());
+    };
+    screen(179.0f, 231.0f, 634.0f, 586.0f);
+    screen(388.0f, 436.0f, 844.0f, 792.0f);
+    theme.drawingTarget()->DrawLine(D2D1::Point2F(x + 432.0f * u, y + 432.0f * u), D2D1::Point2F(x + 592.0f * u, y + 592.0f * u),
+                     br.Get(), sw, st.Get());
 }
 
 void drawLaptopTile(float x, float y, float w, float h, float radius, bool connectedTint, bool isDesktop) {

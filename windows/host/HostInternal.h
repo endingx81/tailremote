@@ -1,5 +1,6 @@
 #pragma once
 #include "DirectNetwork.h"
+#include "PasswordAuth.h"
 #include "rtc/Session.h"
 #include "Tailnet.h"
 #include "transfer/Transfer.h"
@@ -20,7 +21,7 @@
 namespace tv::host_detail {
 using Req = http::Request;
 using Res = http::Response;
-struct Active { std::string owner, clientId; std::vector<std::string> hostIPs; bool direct = false; std::shared_ptr<Session> session; };
+struct Active { std::string owner, clientId; std::vector<std::string> hostIPs; bool direct = false; std::shared_ptr<Session> session; uint64_t authId = 0; };
 using SessionMap = tv::FlatMap<std::string, Active>;
 struct AuthFailures {
     tv::FlatMap<std::string, std::vector<std::chrono::steady_clock::time_point>> byPeer;
@@ -46,6 +47,7 @@ struct HostState {
     uint64_t lastSessionErrorAtMs = 0;
     std::string lastVddInstallError;
     AuthFailures authFailures;
+    std::unique_ptr<tr_auth, decltype(&tr_auth_free)> auth{nullptr, tr_auth_free};
     Rtc rtc;
     Transfer transfer;
     updater::RemoteManager updaterMgr;

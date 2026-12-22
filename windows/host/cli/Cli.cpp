@@ -1,4 +1,5 @@
 #include "Cli.h"
+#include "PasswordAuth.h"
 #include "CliInternal.h"
 #include "DirectNetwork.h"
 #include "HttpClient.h"
@@ -88,7 +89,7 @@ void printHelp() {
         "  tailremote status                  Show host status, URL, displays, and online peers\n"
         "  tailremote url                     Print this device's HTTPS remote desktop URL\n"
         "  tailremote update                  Check for updates and install if available\n"
-        "  tailremote direct on [--port N]    Enable Direct Network (LAN / VPN) listener\n"
+        "  tailremote password                Set or change the remote password\n"
         "  tailremote direct off              Disable Direct Network listener\n"
         "  tailremote direct rotate-token     Generate a new Direct Network passcode\n"
         "  tailremote display add [--width W] [--height H] [--hidpi]\n"
@@ -97,7 +98,7 @@ void printHelp() {
         "  tailremote wake <peer|mac>         Send Wake-on-LAN packet to an offline peer or MAC\n"
         "  tailremote --help                  Show this help message\n"
         "\n"
-        "Troubleshooting & agent guide: https://tailremote.com/SKILL.md\n",
+        "Troubleshooting & agent guide: https://github.com/endingx81/tailremote/blob/main/SKILL.md\n",
         stdout);
     std::fflush(stdout);
 }
@@ -434,7 +435,7 @@ bool isCliCommand(const std::vector<std::string>& args) {
     if (args.size() < 2) return false;
     const auto& cmd = args[1];
     return cmd == "start" || cmd == "stop" || cmd == "url" || cmd == "status" ||
-           cmd == "update" || cmd == "direct" || cmd == "display" || cmd == "wake" ||
+           cmd == "update" || cmd == "password" || cmd == "direct" || cmd == "display" || cmd == "wake" ||
            cmd == "help" || cmd == "--help" || cmd == "-h";
 }
 
@@ -455,6 +456,14 @@ int runCli(const std::vector<std::string>& args, bool attachConsole) {
     if (cmd == "url") return runUrl();
     if (cmd == "status") return cli::runStatus();
     if (cmd == "update") return runUpdate();
+    if (cmd == "password") {
+        char record[TR_AUTH_RECORD_CAP]{};
+        if (args.size() != 2 || !tr_password_prompt(record)) return 1;
+        if (localApi(L"POST", L"/api/password", record).status != 200)
+            return fail("Cannot set password. Check that the local host is running.");
+        std::puts("Password saved. Existing remote sessions closed.");
+        return 0;
+    }
     if (cmd == "direct") return runDirect(args);
     if (cmd == "display") return runDisplay(args);
     if (cmd == "wake") return runWake(args);

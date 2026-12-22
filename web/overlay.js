@@ -1,4 +1,4 @@
-import { api, readStorage, removeStorage, writeStorage } from './api.js';
+import { api, login, logout, readStorage, removeStorage, sessionHeaders, writeStorage } from './api.js';
 import { copyTextToClipboard } from './clipboard-data.js';
 import { getLanguage, localizeError, t } from './i18n.js';
 import { formatNetworkPath, initConnectionAuth } from './panels.js';
@@ -320,8 +320,9 @@ export function initOverlay({
         return;
       }
       try {
-        const response = await fetch('/api/status', { cache: 'no-store', signal: AbortSignal.timeout(Math.min(remaining, 2000)) });
+        const response = await fetch('/api/status', { headers: sessionHeaders(), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(Math.min(remaining, 2000)) });
         if ((!hostUpdating && !terminalUpdate) || pollGeneration !== updatePollGeneration) return;
+        if (response.status === 401) { location.reload(); return; }
         if (response.ok) {
           const status = await response.json();
           if ((!hostUpdating && !terminalUpdate) || pollGeneration !== updatePollGeneration) return;
@@ -555,9 +556,9 @@ export function initOverlay({
     if (rtcStats) statusParts.push(rtcStats);
     const status = redactToken(statusParts.join(', '));
     if (isZh) {
-      return `参考 https://tailremote.com/SKILL.md 排查以下问题：\n平台: ${platform}\n版本: ${version}\n场景: ${ctx}\n错误: ${err}\n状态: ${status}`;
+      return `参考 https://github.com/endingx81/tailremote/blob/main/SKILL.md 排查以下问题：\n平台: ${platform}\n版本: ${version}\n场景: ${ctx}\n错误: ${err}\n状态: ${status}`;
     }
-    return `Troubleshoot this issue using https://tailremote.com/SKILL.md:\nPlatform: ${platform}\nVersion: ${version}\nContext: ${ctx}\nError: ${err}\nStatus: ${status}`;
+    return `Troubleshoot this issue using https://github.com/endingx81/tailremote/blob/main/SKILL.md:\nPlatform: ${platform}\nVersion: ${version}\nContext: ${ctx}\nError: ${err}\nStatus: ${status}`;
   }
 
   const showConnection = (title, failed = false, aiDiag = null) => {
@@ -572,6 +573,8 @@ export function initOverlay({
     $('unlockForm').hidden = true;
     $('authForm').hidden = true;
     $('authError').hidden = true;
+    $('passwordForm').hidden = true;
+    $('passwordError').hidden = true;
     $('switchDirection').hidden = true;
     $('keepDirection').hidden = true;
     $('addVirtualButton').hidden = true;
@@ -678,7 +681,56 @@ export function initOverlay({
     }, 4000);
   };
 
-  const { showAuth, showLocked } = initConnectionAuth({ showConnection, getHost, load });
+  const { showAuth: showCodeAuth, showLocked } = initConnectionAuth({ showConnection, getHost, load });
+
+  // Remote-password gate (fork): shown when the host answers password-*.
+  // Strings are bundled here because locale packs are fetched by hash.
+  const showPassword = (code = '', message = '') => {
+    const ko = getLanguage() === 'ko';
+    if (Object.keys(sessionHeaders()).length) logout();
+    showConnection(ko ? '원격 접속 비밀번호를 입력하세요' : 'Enter the remote password', true);
+    $('reconnect').hidden = true;
+    $('passwordForm').hidden = false;
+    $('passwordInput').placeholder = ko ? '비밀번호' : 'Password';
+    $('passwordInput').setAttribute('aria-label', ko ? '비밀번호' : 'Password');
+    $('passwordInput').value = '';
+    if (code === 'password-unset' && !message) {
+      message = ko ? '호스트에 원격 비밀번호가 없습니다. 호스트의 TailRemote 창에서 먼저 설정하세요.'
+                   : 'This host has no remote password yet. Set one in the TailRemote window on the host first.';
+    }
+    $('passwordError').textContent = message;
+    $('passwordError').hidden = !message;
+    $('passwordSubmit').disabled = false;
+    $('passwordSubmit').textContent = ko ? '연결' : 'Connect';
+    setTimeout(() => $('passwordInput').focus(), 0);
+  };
+
+  $('passwordForm').onsubmit = async (event) => {
+    event.preventDefault();
+    const password = $('passwordInput').value;
+    if (!password || $('passwordSubmit').disabled) return;
+    $('passwordInput').value = '';
+    $('passwordSubmit').disabled = true;
+    $('passwordError').hidden = true;
+    const ko = getLanguage() === 'ko';
+    try {
+      if (!await login(password)) return;
+      showConnection(t('conn.connecting'));
+      await load();
+    } catch (error) {
+      let message = ko ? '로그인에 실패했습니다. HTTPS 연결을 확인하세요.' : 'Login failed. Check the HTTPS connection.';
+      if (error.code === 'password-invalid') message = ko ? '비밀번호가 올바르지 않습니다.' : 'Incorrect password.';
+      if (error.code === 'password-busy') message = ko ? '호스트가 바쁩니다. 잠시 후 다시 시도하세요.' : 'The host is busy. Try again shortly.';
+      if (error.code === 'password-wait') message = ko ? `${error.wait}초 후 다시 시도하세요.` : `Try again in ${error.wait} seconds.`;
+      if (error.code === 'password-unset') message = '';
+      showPassword(error.code || 'password-required', message);
+    }
+  };
+
+  const showAuth = (code = '') => {
+    if (typeof code === 'string' && code.startsWith('password-')) { showPassword(code); return; }
+    showCodeAuth(Boolean(code));
+  };
 
   $('copyForAI').onclick = async () => {
     const diag = lastAIDiag;

@@ -1,4 +1,5 @@
 #include "PanelState.h"
+#include "PasswordAuth.h"
 #include <cwchar>
 #include <thread>
 
@@ -220,6 +221,230 @@ void openPortPopover() {
         y = std::max<int>(mi.rcWork.top + 6, pr.top - h - px(6));
     dialogs.portWindow = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, portClass, L"", WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN,
                                          x, y, w, h, mainWindow, nullptr, GetModuleHandleW(nullptr), nullptr);
+}
+
+// --- Remote Password Popover ---
+
+// These strings are not in the locale blobs; Korean and English are bundled here.
+std::wstring passwordText(const wchar_t *english, const wchar_t *korean) {
+    return model.language == "ko" ? korean : english;
+}
+
+namespace {
+
+void wipeWide(std::wstring &s) {
+    if (!s.empty()) SecureZeroMemory(s.data(), s.size() * sizeof(wchar_t));
+    s.clear();
+}
+
+void setPasswordHint(std::wstring text, bool error) {
+    dialogs.passwordHintText = std::move(text);
+    dialogs.passwordHintError = error;
+    if (dialogs.passwordWindow) InvalidateRect(dialogs.passwordWindow, nullptr, FALSE);
+}
+
+void paintPasswordPopover(HWND w) {
+    ensureD2D();
+    PAINTSTRUCT ps{};
+    HDC dc = BeginPaint(w, &ps);
+    RECT cr{};
+    GetClientRect(w, &cr);
+    int cw = std::max(1L, cr.right), ch = std::max(1L, cr.bottom);
+    HDC mem = CreateCompatibleDC(dc);
+    HBITMAP bmp = CreateCompatibleBitmap(dc, cw, ch);
+    auto oldBmp = SelectObject(mem, bmp);
+
+    if (theme.d2dRT) {
+        RECT lr{0, 0, cw, ch};
+        theme.d2dRT->BindDC(mem, &lr);
+        theme.d2dRT->BeginDraw();
+        theme.d2dRT->SetTransform(D2D1::Matrix3x2F::Identity());
+        theme.d2dRT->Clear(d2dColor(theme.card));
+
+        float pad = pxf(14.0f);
+        drawText(passwordText(L"Remote password", L"원격 접속 비밀번호"), theme.fmtSemiBold.Get(), pad, pxf(12.0f),
+                 float(cw) - pad * 2.0f, pxf(18.0f), theme.ink);
+
+        // Rounded frames behind the two password fields
+        fillRoundRect(pad, pxf(36.0f), float(cw) - pad * 2.0f, pxf(28.0f), pxf(7.0f), theme.bg, theme.line, 1.0f, 1.0f);
+        fillRoundRect(pad, pxf(70.0f), float(cw) - pad * 2.0f, pxf(28.0f), pxf(7.0f), theme.bg, theme.line, 1.0f, 1.0f);
+
+        std::wstring hint = dialogs.passwordHintText.empty()
+            ? passwordText(L"At least 8 characters. Saving closes existing remote connections.",
+                           L"8자 이상. 저장하면 기존 원격 연결이 종료됩니다.")
+            : dialogs.passwordHintText;
+        if (theme.dwFactory && theme.fmtSmall) {
+            ComPtr<IDWriteTextLayout> layout;
+            if (SUCCEEDED(theme.dwFactory->CreateTextLayout(hint.c_str(), UINT32(hint.size()), theme.fmtSmall.Get(),
+                                                            float(cw) - pad * 2.0f, pxf(34.0f), &layout))) {
+                layout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+                auto br = makeBrush(dialogs.passwordHintError ? RGB(224, 68, 62) : theme.muted);
+                theme.d2dRT->DrawTextLayout(D2D1::Point2F(pad, pxf(104.0f)), layout.Get(), br.Get(),
+                                            D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            }
+        }
+        theme.d2dRT->EndDraw();
+    }
+
+    BitBlt(dc, 0, 0, cw, ch, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, oldBmp);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+    EndPaint(w, &ps);
+}
+
+void layoutPasswordControls(HWND w, int s) {
+    auto dpx = [s](int n) { return MulDiv(n, s * theme.textScale, 9600); };
+    HFONT next = CreateFontW(-dpx(13), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_NATURAL_QUALITY, DEFAULT_PITCH,
+                             L"Segoe UI");
+    if (next) {
+        for (HWND edit : {dialogs.passwordNew, dialogs.passwordConfirm})
+            if (edit) SendMessageW(edit, WM_SETFONT, (WPARAM)next, TRUE);
+        if (dialogs.passwordFont) DeleteObject(dialogs.passwordFont);
+        dialogs.passwordFont = next;
+    }
+    auto mv = [&](HWND h, int x, int y, int cw, int ch) {
+        if (h) MoveWindow(h, dpx(x), dpx(y), dpx(cw), dpx(ch), TRUE);
+    };
+    mv(dialogs.passwordNew, 21, 41, 226, 18);
+    mv(dialogs.passwordConfirm, 21, 75, 226, 18);
+    mv(dialogs.passwordApplyBtn, 164, 142, 90, 28);
+    InvalidateRect(w, nullptr, TRUE);
+}
+
+} // namespace
+
+void applyPasswordFromPopover() {
+    if (!dialogs.passwordWindow || dialogs.passwordApplying)
+        return;
+    auto first = getText(dialogs.passwordNew), second = getText(dialogs.passwordConfirm);
+    const bool same = first == second;
+    std::string utf8 = same ? tv::i18n::toUtf8(first) : std::string();
+    wipeWide(first);
+    wipeWide(second);
+    if (!same) {
+        setPasswordHint(passwordText(L"The two passwords do not match.", L"두 비밀번호가 일치하지 않습니다."), true);
+        return;
+    }
+    if (utf8.size() < TR_PASSWORD_MIN || utf8.size() > TR_PASSWORD_MAX) {
+        if (!utf8.empty()) SecureZeroMemory(utf8.data(), utf8.size());
+        setPasswordHint(passwordText(L"Use at least 8 characters.", L"8자 이상 입력하세요."), true);
+        return;
+    }
+    dialogs.passwordApplying = true;
+    EnableWindow(dialogs.passwordApplyBtn, FALSE);
+    setPasswordHint(passwordText(L"Saving…", L"저장 중…"), false);
+    HWND popup = dialogs.passwordWindow;
+    // Argon2 takes a moment, so hash off the UI thread. Only the verifier leaves this process.
+    std::thread([popup, secret = std::move(utf8)]() mutable {
+        char record[TR_AUTH_RECORD_CAP]{};
+        bool saved = tr_password_hash(secret.data(), secret.size(), record) && postPassword(record);
+        SecureZeroMemory(secret.data(), secret.size());
+        PostMessageW(popup, passwordDone, saved ? 1 : 0, 0);
+    }).detach();
+}
+
+LRESULT CALLBACK passwordProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
+    switch (msg) {
+    case WM_CREATE: {
+        applyPopoverDwmStyle(w);
+        const DWORD editStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL;
+        dialogs.passwordNew = CreateWindowExW(0, L"EDIT", L"", editStyle, 0, 0, 1, 1, w,
+                                              (HMENU)(INT_PTR)PasswordNew, GetModuleHandleW(nullptr), nullptr);
+        dialogs.passwordConfirm = CreateWindowExW(0, L"EDIT", L"", editStyle, 0, 0, 1, 1, w,
+                                                  (HMENU)(INT_PTR)PasswordConfirm, GetModuleHandleW(nullptr), nullptr);
+        dialogs.passwordApplyBtn = CreateWindowExW(0, L"BUTTON", passwordText(L"Save", L"저장").c_str(),
+                                                   WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 1, 1, w,
+                                                   (HMENU)(INT_PTR)PasswordApply, GetModuleHandleW(nullptr), nullptr);
+        for (HWND edit : {dialogs.passwordNew, dialogs.passwordConfirm})
+            SendMessageW(edit, EM_SETLIMITTEXT, TR_PASSWORD_MAX, 0);
+        const std::wstring cueNew = passwordText(L"New password", L"새 비밀번호");
+        const std::wstring cueConfirm = passwordText(L"Confirm password", L"비밀번호 확인");
+        SendMessageW(dialogs.passwordNew, EM_SETCUEBANNER, TRUE, (LPARAM)cueNew.c_str());
+        SendMessageW(dialogs.passwordConfirm, EM_SETCUEBANNER, TRUE, (LPARAM)cueConfirm.c_str());
+        SetWindowSubclass(dialogs.passwordApplyBtn, hoverProc, 1, 0);
+        layoutPasswordControls(w, GetDpiForWindow(w));
+        SetFocus(dialogs.passwordNew);
+        return 0;
+    }
+    case WM_DPICHANGED: {
+        auto r = reinterpret_cast<const RECT *>(b);
+        SetWindowPos(w, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER);
+        layoutPasswordControls(w, HIWORD(a));
+        return 0;
+    }
+    case WM_CTLCOLOREDIT: {
+        SetBkColor((HDC)a, theme.bg);
+        SetTextColor((HDC)a, theme.ink);
+        return (LRESULT)theme.surfaceBrush;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT:
+        paintPasswordPopover(w);
+        return 0;
+    case WM_DRAWITEM:
+        drawPrimaryPopoverButton(*(DRAWITEMSTRUCT *)b);
+        return TRUE;
+    case WM_ACTIVATE:
+        if (LOWORD(a) == WA_INACTIVE) {
+            DestroyWindow(w);
+            return 0;
+        }
+        break;
+    case WM_COMMAND:
+        if (LOWORD(a) == PasswordApply && HIWORD(a) == BN_CLICKED) {
+            applyPasswordFromPopover();
+            return 0;
+        }
+        break;
+    case passwordDone:
+        dialogs.passwordApplying = false;
+        if (a) {
+            DestroyWindow(w);
+            refresh();
+            return 0;
+        }
+        EnableWindow(dialogs.passwordApplyBtn, TRUE);
+        setPasswordHint(passwordText(L"Could not save. Check that the host is running.",
+                                     L"저장하지 못했습니다. 호스트가 실행 중인지 확인하세요."), true);
+        return 0;
+    case WM_DESTROY:
+        // Clear the typed text before the edit controls go away.
+        for (HWND edit : {dialogs.passwordNew, dialogs.passwordConfirm})
+            if (edit) SetWindowTextW(edit, L"");
+        if (dialogs.passwordFont) { DeleteObject(dialogs.passwordFont); dialogs.passwordFont = nullptr; }
+        dialogs.passwordNew = nullptr;
+        dialogs.passwordConfirm = nullptr;
+        dialogs.passwordApplyBtn = nullptr;
+        dialogs.passwordWindow = nullptr;
+        dialogs.passwordApplying = false;
+        return 0;
+    }
+    return DefWindowProcW(w, msg, a, b);
+}
+
+void openPasswordPopover() {
+    if (dialogs.passwordWindow) {
+        DestroyWindow(dialogs.passwordWindow);
+        return;
+    }
+    dialogs.passwordApplying = false;
+    dialogs.passwordHintText.clear();
+    dialogs.passwordHintError = false;
+    RECT pr = controlScreenRect(FooterPassword);
+    MONITORINFO mi{sizeof mi};
+    GetMonitorInfoW(MonitorFromWindow(mainWindow, MONITOR_DEFAULTTONEAREST), &mi);
+    int w = px(268), h = px(182);
+    int x = std::clamp<int>(pr.left, mi.rcWork.left + 6, mi.rcWork.right - w - 6);
+    // The control sits in the footer, so open upward.
+    int y = pr.top - h - px(6);
+    if (y < mi.rcWork.top + 6)
+        y = std::min<int>(pr.bottom + px(6), mi.rcWork.bottom - h - 6);
+    dialogs.passwordWindow = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, passwordClass, L"",
+                                             WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN, x, y, w, h, mainWindow, nullptr,
+                                             GetModuleHandleW(nullptr), nullptr);
 }
 
 // --- Virtual Display Driver Install Dialog ---

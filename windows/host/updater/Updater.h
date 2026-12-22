@@ -7,7 +7,8 @@
 
 namespace tv::updater {
 
-inline constexpr const wchar_t* kManifestUrl = L"https://updates.tailremote.com/latest.json";
+// This fork publishes no update feed; the value is deliberately not fetchable.
+inline constexpr const wchar_t* kManifestUrl = L"disabled:self-built-no-updates";
 
 struct UpdateInfo {
     std::string version;

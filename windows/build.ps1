@@ -26,7 +26,7 @@ if($LASTEXITCODE -ne 0){throw 'CMake configure failed'}
 & cmake --build $build --config Release --parallel | Out-Host
 if($LASTEXITCODE -ne 0){throw 'Windows build failed'}
 $out="$build/Release"
-foreach($doc in @('LICENSE','THIRD_PARTY_LICENSES.md')){
+foreach($doc in @('LICENSE','NOTICE.md','THIRD_PARTY_LICENSES.md')){
     $docPath=Join-Path $root $doc
     if(Test-Path -LiteralPath $docPath){Copy-Item -LiteralPath $docPath -Destination $out -Force}
 }

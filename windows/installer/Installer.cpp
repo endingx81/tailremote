@@ -271,18 +271,21 @@ void drawBrandIcon(float x, float y, float w, float h) {
         gRT->DrawBitmap(gBrandBmp.Get(), D2D1::RectF(x, y, x + w, y + h), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         return;
     }
-    fillGradientButton(x, y, w, h, pxf(10.0f), RGB(60, 132, 246), RGB(44, 114, 238));
-    float cx = x + w * 0.5f, cy = y + h * 0.5f;
+    fillGradientButton(x, y, w, h, pxf(10.0f), RGB(13, 66, 68), RGB(24, 154, 104));
+    // The app icon's symbol on its 1024-unit grid: two overlapping screens and a link.
+    const float u = w / 1024.0f;
     auto br = makeBrush(cAccentText);
     auto st = roundStroke();
-    float sw = std::max(1.6f, pxf(1.9f));
-    gRT->DrawRoundedRectangle(
-        D2D1::RoundedRect(D2D1::RectF(cx - pxf(9.0f), cy - pxf(7.2f), cx + pxf(9.0f), cy + pxf(4.5f)),
-                          pxf(2.0f), pxf(2.0f)),
-        br.Get(), sw, st.Get());
-    gRT->DrawLine(D2D1::Point2F(cx, cy + pxf(4.8f)), D2D1::Point2F(cx, cy + pxf(8.2f)), br.Get(), sw, st.Get());
-    gRT->DrawLine(D2D1::Point2F(cx - pxf(5.0f), cy + pxf(8.2f)), D2D1::Point2F(cx + pxf(5.0f), cy + pxf(8.2f)),
-                  br.Get(), sw, st.Get());
+    float sw = std::max(1.3f, 56.0f * u);
+    auto screen = [&](float l, float t, float r, float b) {
+        gRT->DrawRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(x + l * u, y + t * u, x + r * u, y + b * u), 60.0f * u, 60.0f * u),
+            br.Get(), sw, st.Get());
+    };
+    screen(179.0f, 231.0f, 634.0f, 586.0f);
+    screen(388.0f, 436.0f, 844.0f, 792.0f);
+    gRT->DrawLine(D2D1::Point2F(x + 432.0f * u, y + 432.0f * u), D2D1::Point2F(x + 592.0f * u, y + 592.0f * u),
+                     br.Get(), sw, st.Get());
 }
 
 void drawCheckbox(float x, float y, float size, bool checked, bool hot) {
@@ -655,7 +658,7 @@ LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM a, LPARAM b) {
             return 0;
         }
         if (id == IdPrivacy) {
-            ShellExecuteW(w, L"open", L"https://tailremote.com/privacy", nullptr, nullptr, SW_SHOWNORMAL);
+            ShellExecuteW(w, L"open", L"https://github.com/endingx81/tailremote/blob/main/SECURITY.md", nullptr, nullptr, SW_SHOWNORMAL);
             return 0;
         }
         if (id == IdAction) {

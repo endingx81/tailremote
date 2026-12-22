@@ -184,6 +184,14 @@ static void drawControl(int id) {
             auto *tf = fmtMono ? fmtMono.Get() : fmtSmall.Get();
             drawText(controls[FooterVersion].text, tf, pxf(6.0f), 0.0f, float(bw) - pxf(12.0f), float(bh), hot ? ink : muted);
         }
+    } else if (id == FooterPassword) {
+        if (hot || pressed) {
+            fillRoundRect(0.0f, pxf(1.0f), float(bw), float(bh) - pxf(2.0f), pxf(6.0f), pressed ? tint : btnHover,
+                          line, 0.0f, 0.0f);
+        }
+        // Orange until a password exists: remote access is refused without one.
+        drawText(controls[id].text, fmtSmall.Get(), pxf(6.0f), 0.0f, float(bw) - pxf(12.0f), float(bh),
+                 !model.passwordSet ? warnOrange : hot ? ink : muted);
     } else if (id == Login || id == RemoteUnlock) {
         bool checked = id == Login ? model.login : model.remoteUnlock;
         float cbSize = pxf(15.0f);
@@ -645,7 +653,7 @@ void paint() {
         rt->PopAxisAlignedClip();
 
         // Fixed header centered segmented tab track
-        {
+        if (kShowShareTabs) {
             constexpr float kSegW = 178.0f, kSegH = 26.0f;
             float segX = float((width - int(kSegW)) / 2);
             fillRoundRect(pxf(segX), pxf(11.0f), pxf(kSegW), pxf(kSegH), pxf(8.0f), segTrack, line,
@@ -659,9 +667,10 @@ void paint() {
             rt->DrawLine(D2D1::Point2F(0.0f, fy), D2D1::Point2F(pxf(float(width)), fy), dbr.Get(), 1.0f);
         }
 
-        fillRoundRect(pxf(float((width - 178) / 2 + 2) + 88 * tabAnim), pxf(13), pxf(86), pxf(22), pxf(6),
-                      segSelected, line, highContrast ? 1.f : darkMode ? .85f : .45f);
-        for (int id : {StatusLabel, TabTailscale, TabDirect, WinMinBtn, WinCloseBtn, FooterVersion, RemoteUnlock, Login})
+        if (kShowShareTabs)
+            fillRoundRect(pxf(float((width - 178) / 2 + 2) + 88 * tabAnim), pxf(13), pxf(86), pxf(22), pxf(6),
+                          segSelected, line, highContrast ? 1.f : darkMode ? .85f : .45f);
+        for (int id : {StatusLabel, TabTailscale, TabDirect, WinMinBtn, WinCloseBtn, FooterVersion, FooterPassword, RemoteUnlock, Login})
             drawControl(id);
         const HRESULT endHr = rt->EndDraw();
         if (SUCCEEDED(endHr)) {
