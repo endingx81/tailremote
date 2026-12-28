@@ -1,5 +1,8 @@
 #include "rtc/Session.h"
 #include <winsock2.h>
+#include <iphlpapi.h>
+#include <ws2tcpip.h>
+#include <string>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -177,22 +180,60 @@ int main() {
             "a=recvonly\r\n"
             "a=rtcp-mux\r\n"
             "a=rtpmap:111 opus/48000/2\r\n";
-        const std::vector<std::string> dualIps = {"100.64.0.10", "fd7a:115c:a1e0::10"};
-        std::string sdp1, err1;
-        CHECK(s.answer(offerVideo, dualIps, false, sdp1, err1));
-        const size_t pos4a = sdp1.find("a=candidate:");
-        const size_t ip4a = sdp1.find("100.64.0.10 ", pos4a);
-        const size_t ip6a = sdp1.find("fd7a:115c:a1e0::10 ", pos4a);
-        CHECK(sdp1.find("c=IN IP4 100.64.0.10") != std::string::npos);
-        CHECK(ip4a != std::string::npos && ip6a != std::string::npos && ip4a < ip6a);
+        // Fork: the media socket is tied to the Tailscale interface, so the
+        // answer only succeeds with this machine's real tailnet addresses.
+        // Use them when present; skip the dual-stack check otherwise.
+        std::string ts4, ts6;
+        {
+            ULONG size = 0;
+            GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
+                                 GAA_FLAG_SKIP_DNS_SERVER, nullptr, nullptr, &size);
+            std::vector<char> buf(size);
+            auto* adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data());
+            if (size && GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
+                                             GAA_FLAG_SKIP_DNS_SERVER, nullptr, adapters, &size) == NO_ERROR) {
+                for (auto* a = adapters; a; a = a->Next) {
+                    for (auto* u = a->FirstUnicastAddress; u; u = u->Next) {
+                        char text[64] = {};
+                        auto* sa = u->Address.lpSockaddr;
+                        if (!sa) continue;
+                        if (sa->sa_family == AF_INET) {
+                            auto* sin = reinterpret_cast<sockaddr_in*>(sa);
+                            const uint32_t ip = ntohl(sin->sin_addr.s_addr);
+                            if ((ip >> 22) == (0x64400000u >> 22) && ts4.empty() &&
+                                inet_ntop(AF_INET, &sin->sin_addr, text, sizeof(text)))
+                                ts4 = text;
+                        } else if (sa->sa_family == AF_INET6) {
+                            auto* sin6 = reinterpret_cast<sockaddr_in6*>(sa);
+                            static const unsigned char kTs6[6] = {0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0};
+                            if (std::memcmp(sin6->sin6_addr.s6_addr, kTs6, sizeof(kTs6)) == 0 && ts6.empty() &&
+                                inet_ntop(AF_INET6, &sin6->sin6_addr, text, sizeof(text)))
+                                ts6 = text;
+                        }
+                    }
+                }
+            }
+        }
+        if (!ts4.empty() && !ts6.empty()) {
+            const std::vector<std::string> dualIps = {ts4, ts6};
+            std::string sdp1, err1;
+            CHECK(s.answer(offerVideo, dualIps, false, sdp1, err1));
+            const size_t pos4a = sdp1.find("a=candidate:");
+            const size_t ip4a = sdp1.find(ts4 + " ", pos4a);
+            const size_t ip6a = sdp1.find(ts6 + " ", pos4a);
+            CHECK(sdp1.find("c=IN IP4 " + ts4) != std::string::npos);
+            CHECK(ip4a != std::string::npos && ip6a != std::string::npos && ip4a < ip6a);
 
-        std::string sdp2, err2;
-        CHECK(s.answer(offerWithAudio, dualIps, true, sdp2, err2));
-        const size_t pos4b = sdp2.find("a=candidate:");
-        const size_t ip4b = sdp2.find("100.64.0.10 ", pos4b);
-        const size_t ip6b = sdp2.find("fd7a:115c:a1e0::10 ", pos4b);
-        CHECK(sdp2.find("c=IN IP4 100.64.0.10") != std::string::npos);
-        CHECK(ip4b != std::string::npos && ip6b != std::string::npos && ip4b < ip6b);
+            std::string sdp2, err2;
+            CHECK(s.answer(offerWithAudio, dualIps, true, sdp2, err2));
+            const size_t pos4b = sdp2.find("a=candidate:");
+            const size_t ip4b = sdp2.find(ts4 + " ", pos4b);
+            const size_t ip6b = sdp2.find(ts6 + " ", pos4b);
+            CHECK(sdp2.find("c=IN IP4 " + ts4) != std::string::npos);
+            CHECK(ip4b != std::string::npos && ip6b != std::string::npos && ip4b < ip6b);
+        } else {
+            std::printf("test_session_bitrate: no tailnet addresses, dual-stack check skipped\n");
+        }
     }
 
     WSACleanup();

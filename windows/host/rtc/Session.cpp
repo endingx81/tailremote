@@ -332,7 +332,7 @@ bool Session::answer(const std::string& offer, const std::vector<std::string>& h
         const bool tailscaleOnly = !direct && !allLoopback;
         tailrtc_set_tailscale_only(transport_, tailscaleOnly ? 1 : 0);
         if (tailscaleOnly &&
-            tailrtc_bind_to_tailscale_interface(transport_, hostIps, 1) != 0) {
+            tailrtc_bind_to_tailscale_interface(transport_, ipPtrs, ipCount) != 0) {
             errOut = "Could not bind media socket to the Tailscale interface";
             return false;
         }
