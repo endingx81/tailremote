@@ -3,6 +3,14 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.1-fork (endingx81 fork, 2026-12-28)
+
+- Merged upstream v2.5.0/v2.5.1 (HDR10 auto-negotiation, Intel QSV fix,
+  Windows timer precision, WASAPI jitter, virtual display recovery,
+  Wake-on-LAN, viewer security, Android Korean IME) while keeping the
+  fork changes below. The remote-password form now sits in front of the
+  upstream access-code and session-unlock forms.
+
 ## Unreleased (endingx81 fork)
 
 - **CokacRemote improvements ported to the Windows host**: required remote
