@@ -159,16 +159,21 @@
             </div>
             <p id="authError" class="authError" role="alert" hidden></p>
           </form>
-          <form id="unlockForm" class="authForm" hidden>
-            <input id="unlockInput" type="password" data-i18n-placeholder="unlock.password" data-i18n-aria="unlock.password" placeholder="Password" aria-label="Password" aria-describedby="unlockError" autocomplete="current-password" required />
+          <form id="unlockForm" class="authForm" autocomplete="off" hidden>
+            <input id="unlockInput" name="tr-unlock-code" type="password" data-i18n-placeholder="unlock.password" data-i18n-aria="unlock.password" placeholder="Password" aria-label="Password" aria-describedby="unlockError" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-form-type="other" required />
             <button id="unlockSubmit" type="submit" data-i18n="unlock.submit">Unlock</button>
             <p id="unlockError" class="authError" role="alert" hidden></p>
           </form>
-          <form id="passwordForm" class="authForm" method="post" hidden>
+          <form id="passwordForm" class="authForm" method="post" autocomplete="off" hidden>
             <input
               id="passwordInput"
+              name="tr-access-code"
               type="password"
-              autocomplete="current-password"
+              autocomplete="off"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              data-form-type="other"
               placeholder="Password"
               aria-label="Password"
               aria-describedby="passwordError"

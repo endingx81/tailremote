@@ -3,6 +3,14 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.2-fork (endingx81 fork, 2026-12-28)
+
+- Remote-password and session-unlock fields no longer ask the browser to
+  save or autofill them (`autocomplete="off"`, non-credential field names).
+  The password itself was never stored by the page and the session token
+  lives only in page memory; a password already saved in the browser must
+  still be deleted there by hand.
+
 ## v2.5.1-fork (endingx81 fork, 2026-12-28)
 
 - Merged upstream v2.5.0/v2.5.1 (HDR10 auto-negotiation, Intel QSV fix,
