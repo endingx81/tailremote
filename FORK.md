@@ -65,7 +65,14 @@ client, never on the host, and are not shared between clients:
   `ES_MULTILINE` with Enter kept as the wake action and CR/LF stripped
   on save. The WoL window follows the panel design language (themed
   background/cards, rounded corners, Segoe UI, blue primary button),
-  not the stock gray Win32 dialog style.
+  not the stock gray Win32 dialog style. WoL buttons are nearly square
+  (corner radius 3, v2.5.17: section header Settings/Add, per-entry
+  Wake/edit/delete, editor window buttons) and editor fields radius 4.
+  Editor fields/buttons/cards are drawn antialiased with GDI+
+  (`gdiplus` on the TailRemote link line) with the border stroke fully
+  inside the field rect and controls inset 2px, so the 2px accent
+  focus border has its own ring; plain GDI RoundRect centered on the
+  edge looked broken at the corners when a field was selected.
 - WoL setup fallback: when the driver does not register
   WakeOnMagicPacket under `Ndi\params` (Microsoft inbox driver), the
   CIM property query fails outright; `WolSetup` then writes the

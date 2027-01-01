@@ -203,7 +203,7 @@ static void drawControl(int id) {
                  !model.passwordSet ? warnOrange : hot ? ink : muted);
     } else if (id == FooterWol || id == WolManage) { // fork module: WoL section header buttons, see FORK.md
         COLORREF fill = pressed ? tint : hot ? btnHover : tint;
-        fillRoundRect(0.0f, 0.0f, float(bw), float(bh), float(bh) * 0.5f, fill,
+        fillRoundRect(0.0f, 0.0f, float(bw), float(bh), pxf(3.0f), fill,
                       hot ? accent : line, 1.0f, 1.0f);
         drawText(controls[id].text, fmtSemiBold.Get(), 0.0f, 0.0f, float(bw), float(bh),
                  hot ? theme.accentHover : accent, DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -672,7 +672,7 @@ static void drawWolSection() {
             const bool pressed = pressedWol == int(i) * 4 + b.action && hot;
             float x = float(bw) - pxf(float(b.rightDip + 40));
             if (hot || pressed)
-                fillRoundRect(x, btnY, pxf(40.0f), btnH, pxf(8.0f),
+                fillRoundRect(x, btnY, pxf(40.0f), btnH, pxf(3.0f),
                               pressed ? tint : btnHover, line, 0.0f, 0.0f);
             drawText(ko ? b.ko : b.en, fmtSmall.Get(), x, btnY, pxf(40.0f), btnH,
                      b.action == 2 && hot ? warnOrange : hot ? ink : muted,
@@ -684,7 +684,7 @@ static void drawWolSection() {
         COLORREF pillBg = wakePressed ? (darkMode ? RGB(54, 58, 66) : RGB(230, 232, 238))
                         : wakeHot     ? btnHover
                                       : (darkMode ? RGB(42, 46, 54) : RGB(244, 245, 248));
-        fillRoundRect(btnX, btnY, btnW, btnH, pxf(8.0f), pillBg, wakeHot ? muted : line,
+        fillRoundRect(btnX, btnY, btnW, btnH, pxf(3.0f), pillBg, wakeHot ? muted : line,
                       1.0f, 1.0f);
         drawText(waking ? L"···" : (ko ? L"깨우기" : L"Wake"), fmtSemiBold.Get(), btnX, btnY,
                  btnW, btnH, ink, DWRITE_TEXT_ALIGNMENT_CENTER);

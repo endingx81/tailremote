@@ -3,6 +3,21 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.17-fork (endingx81 fork, 2027-01-01)
+
+- WoL panel buttons are nearly square now: the Settings/help and
+  Add-device header buttons lost their pill shape (corner radius 3),
+  and the per-entry Wake/edit/delete buttons match. The WoL editor
+  window's buttons use the same radius.
+- Fixed the WoL editor text fields' corners looking broken when a
+  field was selected. The focus border was drawn with plain GDI
+  RoundRect (no antialiasing) centered on the field edge, so half the
+  2px stroke fell outside the field and was clipped by the control
+  and the card. Fields, buttons and cards are now drawn antialiased
+  with GDI+ (stroke fully inside the field), the control inset grew
+  to 2px so the focus border has its own ring, and the field corner
+  radius is 4.
+
 ## v2.5.16-fork (endingx81 fork, 2027-01-01)
 
 - Fixed a faint crackle leaking from the host speakers when the

@@ -13,6 +13,11 @@
 
 #include <commctrl.h>
 #include <dwmapi.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <objbase.h> // IUnknown for gdiplus.h under WIN32_LEAN_AND_MEAN
+#include <gdiplus.h>
 
 #include <algorithm>
 #include <string>
@@ -77,7 +82,9 @@ struct Theme {
 Theme gTheme;
 
 // Field rectangles are the rounded borders the parent paints; the actual
-// control sits inset by spx(1) inside its field rectangle. All values are
+// control sits inset by spx(2) inside its field rectangle, leaving a 2px
+// ring the focus border fits in without being clipped by the control.
+// All values are
 // logical pixels at 96 DPI, scaled by computeLayout(). Client area is
 // 488x640: card1 y16..328, card2 y340..568, footer status/close y580..624.
 struct Layout {
@@ -153,7 +160,7 @@ Layout computeLayout(UINT dpi) {
     };
     Layout l;
     l.card1 = rect(16, 16, 456, 312);   // y16..328
-    l.list = rect(32, 54, 424, 102);    // header y28..48; inner 100 = 4 rows of 25
+    l.list = rect(32, 54, 424, 104);    // header y28..48; inner 100 = 4 rows of 25
     l.name = rect(124, 168, 328, 30);   // labels x32 w84, fields x124
     l.address = rect(124, 204, 328, 30);
     l.port = rect(124, 240, 120, 30);   // port list + MAC share one row
@@ -209,16 +216,61 @@ void clampToWorkArea(HWND owner, int &x, int &y, int w, int h) {
     y = std::clamp(y, int(info.rcWork.top), std::max(int(info.rcWork.top), int(info.rcWork.bottom) - h));
 }
 
+// Corner radii: buttons and fields are nearly square (user request),
+// cards keep the panel's rounder language.
+int buttonRadius() { return std::max(2, spx(3)); }
+int fieldRadius() { return std::max(2, spx(4)); }
+int fieldInset() { return std::max(2, spx(2)); }
+
+// Antialiased rounded rectangle via GDI+. Plain GDI RoundRect has no
+// antialiasing, so the accent focus border's corners looked broken /
+// stair-stepped when a field was selected. The border path is inset by
+// half the pen width so the whole stroke stays inside rc (a centered
+// stroke half outside the field was clipped by the child control and
+// the card behind it, which also broke the corners).
 void drawRounded(HDC dc, RECT rc, int radius, COLORREF fill, COLORREF border, int penWidth = 1) {
-    HBRUSH brush = CreateSolidBrush(fill);
-    HPEN pen = CreatePen(PS_SOLID, penWidth, border);
-    HGDIOBJ oldBrush = SelectObject(dc, brush);
-    HGDIOBJ oldPen = SelectObject(dc, pen);
-    RoundRect(dc, rc.left, rc.top, rc.right, rc.bottom, radius * 2, radius * 2);
-    SelectObject(dc, oldBrush);
-    SelectObject(dc, oldPen);
-    DeleteObject(brush);
-    DeleteObject(pen);
+    static const ULONG_PTR gdiplusToken = [] {
+        Gdiplus::GdiplusStartupInput input;
+        ULONG_PTR token = 0;
+        Gdiplus::GdiplusStartup(&token, &input, nullptr);
+        return token;
+    }();
+    (void)gdiplusToken;
+    Gdiplus::Graphics graphics(dc);
+    graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    auto pathFor = [&](float inset, float r) {
+        auto *path = new Gdiplus::GraphicsPath();
+        const float x = float(rc.left) + inset, y = float(rc.top) + inset;
+        const float w = float(rc.right - rc.left) - inset * 2;
+        const float h = float(rc.bottom - rc.top) - inset * 2;
+        const float d = std::max(0.0f, std::min(r, std::min(w, h) * 0.5f)) * 2;
+        if (d <= 0.0f) {
+            path->AddRectangle(Gdiplus::RectF(x, y, w, h));
+            return path;
+        }
+        path->AddArc(x, y, d, d, 180, 90);
+        path->AddArc(x + w - d, y, d, d, 270, 90);
+        path->AddArc(x + w - d, y + h - d, d, d, 0, 90);
+        path->AddArc(x, y + h - d, d, d, 90, 90);
+        path->CloseFigure();
+        return path;
+    };
+    {
+        Gdiplus::GraphicsPath *fillPath = pathFor(0.0f, float(radius));
+        Gdiplus::SolidBrush brush(Gdiplus::Color(255, GetRValue(fill), GetGValue(fill),
+                                                 GetBValue(fill)));
+        graphics.FillPath(&brush, fillPath);
+        delete fillPath;
+    }
+    const float half = float(penWidth) * 0.5f;
+    Gdiplus::GraphicsPath *borderPath =
+        pathFor(half, std::max(0.0f, float(radius) - half));
+    Gdiplus::Pen pen(Gdiplus::Color(255, GetRValue(border), GetGValue(border),
+                                    GetBValue(border)),
+                     float(penWidth));
+    graphics.DrawPath(&pen, borderPath);
+    delete borderPath;
 }
 
 void drawCard(HDC dc, RECT rc) {
@@ -234,20 +286,22 @@ void drawCard(HDC dc, RECT rc) {
 // accent while the control has keyboard focus.
 void drawField(HDC dc, RECT rc, HWND control) {
     const bool focused = control && GetFocus() == control;
-    drawRounded(dc, rc, spx(8), gTheme.input, focused ? gTheme.accent : gTheme.line,
+    drawRounded(dc, rc, fieldRadius(), gTheme.input, focused ? gTheme.accent : gTheme.line,
                 focused ? std::max(2, spx(1)) : std::max(1, spx(1)));
 }
 
 // Clip a field control to the rounded shape its parent paints. Without
 // this the control's square corners paint the input fill over the
 // rounded border arc, so the field corners look cut off. The control
-// sits inset by spx(1), so its radius is the field radius minus that.
+// sits inset by fieldInset(), so its radius is the field radius minus
+// that. The 2px inset ring is where the parent paints the border, so
+// the 2px focus border is never covered by the control itself.
 void clipFieldCorners(HWND control, const RECT& field) {
     if (!control) return;
-    const int inset = std::max(1, spx(1));
+    const int inset = fieldInset();
     const int w = int(field.right - field.left) - inset * 2;
     const int h = int(field.bottom - field.top) - inset * 2;
-    const int radius = std::max(1, spx(8) - inset);
+    const int radius = std::max(1, fieldRadius() - inset);
     // CreateRoundRectRgn's right/bottom are exclusive; +1 keeps the
     // last row/column inside the region.
     HRGN region = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius * 2, radius * 2);
@@ -341,19 +395,12 @@ bool drawItem(LPARAM lParam) {
         FillRect(di->hDC, &di->rcItem,
                  (di->CtlID == IdClose || di->CtlID == IdHelpClose) ? gTheme.bgBrush
                                                                      : gTheme.cardBrush);
-        drawRounded(di->hDC, di->rcItem, spx(8), fill, border,
+        drawRounded(di->hDC, di->rcItem, buttonRadius(), fill, border,
                     focused && !primary ? std::max(2, spx(1)) : std::max(1, spx(1)));
         if (focused && primary && !disabled) {
             RECT ring = di->rcItem;
             InflateRect(&ring, -spx(3), -spx(3));
-            HPEN pen = CreatePen(PS_SOLID, 1, text);
-            HGDIOBJ oldPen = SelectObject(di->hDC, pen);
-            HGDIOBJ oldBrush = SelectObject(di->hDC, GetStockObject(NULL_BRUSH));
-            RoundRect(di->hDC, ring.left, ring.top, ring.right, ring.bottom,
-                      spx(6) * 2, spx(6) * 2);
-            SelectObject(di->hDC, oldPen);
-            SelectObject(di->hDC, oldBrush);
-            DeleteObject(pen);
+            drawRounded(di->hDC, ring, std::max(1, buttonRadius() - spx(3)), fill, text);
         }
         HFONT font = HFONT(SendMessageW(di->hwndItem, WM_GETFONT, 0, 0));
         HGDIOBJ oldFont = font ? SelectObject(di->hDC, font) : nullptr;
@@ -503,9 +550,9 @@ void notifyEntriesChanged() {
 // by that 2px so the text itself is centered:
 //   desired text top = (boxHeight - tmHeight) / 2
 //   requested top    = desired text top - 2
-// At 96 DPI the edit is 28px tall (30px field minus the 1px insets) and
-// Segoe UI 13 has tmHeight 17: desired top (28-17)/2 = 5, request 3,
-// text drawn at 5..22, center 13.5 against the box center 14.
+// At 96 DPI the edit is 26px tall (30px field minus the 2px insets) and
+// Segoe UI 13 has tmHeight 17: desired top (26-17)/2 = 4, request 2,
+// text drawn at 4..21, center 12.5 against the box center 13.
 // Call after WM_SETFONT.
 void centerEditText(HWND edit) {
     RECT rc{};
@@ -924,7 +971,7 @@ void openHelp(HWND owner) {
                                   owner, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!gHelpWindow) return;
     applyTitleBarTheme(gHelpWindow);
-    const int inset = std::max(1, spx(1));
+    const int inset = fieldInset();
     const RECT &field = gHelpLayout.text;
     gHelpText = CreateWindowExW(
         0, L"EDIT", helpText(),
@@ -1110,7 +1157,7 @@ void openWolTargetsPanel(HWND owner, bool korean, int selectIndex, bool newEntry
     if (!gWindow) return;
     applyTitleBarTheme(gWindow);
 
-    const int inset = std::max(1, spx(1));
+    const int inset = fieldInset();
     auto setFont = [](HWND c, HFONT font) { SendMessageW(c, WM_SETFONT, WPARAM(font), TRUE); };
     // Section header / field label on a card. Label height equals the
     // field height and SS_CENTERIMAGE centers the text on the same
