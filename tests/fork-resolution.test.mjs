@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 
 import {
   clearSavedResolution,
+  currentDisplayResolution,
   loadSavedResolution,
+  resolutionAliases,
   resolutionMatches,
   saveResolution,
   validResolution,
@@ -70,4 +72,56 @@ test('resolutionMatches compares windows pixels and mac scale', () => {
     false,
   );
   assert.equal(resolutionMatches(null, { width: 1, height: 1 }, 'windows'), false);
+});
+
+test('saved resolution survives a display id change via aliases', () => {
+  const prev = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: createMemoryStorage(),
+  });
+  try {
+    // Set on a virtual display that later comes back with a new id.
+    saveResolution('mypc:7443', 'DISPLAY2', { width: 1920, height: 1080 }, ['virtual']);
+    assert.deepEqual(
+      loadSavedResolution('mypc:7443', 'DISPLAY3', ['virtual']),
+      { width: 1920, height: 1080, hiDPI: false },
+    );
+    // Exact id still wins over the alias.
+    saveResolution('mypc:7443', 'DISPLAY3', { width: 2560, height: 1440 }, ['virtual']);
+    assert.deepEqual(
+      loadSavedResolution('mypc:7443', 'DISPLAY3', ['virtual']),
+      { width: 2560, height: 1440, hiDPI: false },
+    );
+    // 'last' fallback covers a renumbered primary display.
+    assert.deepEqual(
+      loadSavedResolution('mypc:7443', 'DISPLAY1', ['last']),
+      { width: 2560, height: 1440, hiDPI: false },
+    );
+    // Restore clears exact, alias and last entries.
+    clearSavedResolution('mypc:7443', 'DISPLAY3', ['virtual']);
+    assert.equal(loadSavedResolution('mypc:7443', 'DISPLAY3', ['virtual', 'last']), null);
+    // A different resolution saved under an old id is a separate entry.
+    assert.deepEqual(loadSavedResolution('mypc:7443', 'DISPLAY2'),
+      { width: 1920, height: 1080, hiDPI: false });
+  } finally {
+    if (prev) Object.defineProperty(globalThis, 'localStorage', prev);
+    else delete globalThis.localStorage;
+  }
+});
+
+test('resolutionAliases and currentDisplayResolution', () => {
+  assert.deepEqual(resolutionAliases({ isVirtual: true }), ['virtual']);
+  assert.deepEqual(resolutionAliases({ isVirtual: false }), []);
+  assert.deepEqual(resolutionAliases(null), []);
+  assert.deepEqual(
+    currentDisplayResolution({ pixelWidth: 2560, pixelHeight: 1440 }, 'windows'),
+    { width: 2560, height: 1440, hiDPI: false },
+  );
+  assert.deepEqual(
+    currentDisplayResolution(
+      { width: 1512, height: 982, pixelWidth: 3024, pixelHeight: 1964 }, 'macos'),
+    { width: 1512, height: 982, hiDPI: true },
+  );
+  assert.equal(currentDisplayResolution(null, 'windows'), null);
 });

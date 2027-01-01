@@ -1,6 +1,6 @@
 import { api } from './api.js';
 import { applyDomI18n, t } from './i18n.js';
-import { clearSavedResolution, saveResolution } from './fork-resolution.js';
+import { clearSavedResolution, resolutionAliases, saveResolution } from './fork-resolution.js';
 
 const size = (width, height) => width + ' × ' + height;
 let displayModeVersion = 0;
@@ -241,7 +241,11 @@ export function displayModeControls(content, id, onChange, initialHost) {
     try {
       if (action === 'virtual') {
         const route = hasVirtual ? '/api/displays/virtual/mode' : '/api/displays';
-        const next = await api(route, 'POST', target(matchScale() === '2', true));
+        const virtualTarget = target(matchScale() === '2', true);
+        const next = await api(route, 'POST', virtualTarget);
+        // Fork: creating/matching a virtual display is also a resolution
+        // choice; remember it so the next connection re-applies it.
+        saveResolution(location.host, next.id, virtualTarget, ['virtual']);
         if (!active()) return;
         location.assign('/display/' + encodeURIComponent(next.id));
         return;
@@ -255,8 +259,8 @@ export function displayModeControls(content, id, onChange, initialHost) {
       display = await api(path, 'POST', body);
       // Fork: remember this target's resolution for the next connection;
       // restoring the original mode forgets it again.
-      if (action === 'restore') clearSavedResolution(location.host, id);
-      else saveResolution(location.host, id, body);
+      if (action === 'restore') clearSavedResolution(location.host, id, resolutionAliases(display));
+      else saveResolution(location.host, id, body, resolutionAliases(display));
       bumpDisplayModeVersion();
       if (active()) {
         if (action === 'scale') customScale = nextScale;
@@ -351,8 +355,8 @@ export function windowsDisplayModes(content, display, onChange, sessionID) {
       display = await api(displayBase() + '/mode','POST',{...body,sessionID:sessionID()});
       // Fork: remember this target's resolution for the next connection;
       // restoring the original mode forgets it again.
-      if (body.restore) clearSavedResolution(location.host, display.id);
-      else saveResolution(location.host, display.id, body);
+      if (body.restore) clearSavedResolution(location.host, display.id, resolutionAliases(display));
+      else saveResolution(location.host, display.id, body, resolutionAliases(display));
       bumpDisplayModeVersion();
       if (display.isVirtual) {
         winModesCache.delete(prevId);

@@ -30,26 +30,77 @@ function loadAll() {
   }
 }
 
-export function loadSavedResolution(hostKey, displayId) {
-  return validResolution(loadAll()[resolutionKey(hostKey, displayId)]);
+// Display ids are not guaranteed stable across connections (a recreated
+// virtual display can come back as a different DISPLAYn, and the primary
+// display can change numbering), so every save also records alias entries:
+// 'virtual' for virtual displays and 'last' for the most recent resolution
+// set on this target. Loading falls back to the aliases the caller allows.
+export function resolutionAliases(display) {
+  return display?.isVirtual ? ['virtual'] : [];
 }
 
-export function saveResolution(hostKey, displayId, resolution) {
+export function loadSavedResolution(hostKey, displayId, aliases = []) {
+  const all = loadAll();
+  for (const id of [displayId, ...aliases]) {
+    const saved = validResolution(all[resolutionKey(hostKey, id)]);
+    if (saved) return saved;
+  }
+  return null;
+}
+
+export function saveResolution(hostKey, displayId, resolution, aliases = []) {
   const valid = validResolution(resolution);
   if (!valid || !displayId) return false;
   const all = loadAll();
-  all[resolutionKey(hostKey, displayId)] = valid;
+  for (const id of [displayId, ...aliases, 'last']) {
+    all[resolutionKey(hostKey, id)] = valid;
+  }
   writeStorage('localStorage', STORAGE_KEY, JSON.stringify(all));
   return true;
 }
 
-export function clearSavedResolution(hostKey, displayId) {
+export function clearSavedResolution(hostKey, displayId, aliases = []) {
   const all = loadAll();
-  const key = resolutionKey(hostKey, displayId);
-  if (!(key in all)) return;
-  delete all[key];
+  const cleared = loadSavedResolution(hostKey, displayId, aliases);
+  let changed = false;
+  for (const id of [displayId, ...aliases, 'last']) {
+    const key = resolutionKey(hostKey, id);
+    if (key in all) {
+      delete all[key];
+      changed = true;
+    }
+  }
+  // Drop stale entries under old display ids for the same resolution, so
+  // restoring cannot resurrect it if an old id comes back.
+  if (cleared) {
+    const prefix = String(hostKey || '') + '|';
+    for (const key of Object.keys(all)) {
+      if (!key.startsWith(prefix)) continue;
+      const value = validResolution(all[key]);
+      if (value && value.width === cleared.width && value.height === cleared.height &&
+          value.hiDPI === cleared.hiDPI) {
+        delete all[key];
+        changed = true;
+      }
+    }
+  }
+  if (!changed) return;
   if (Object.keys(all).length) writeStorage('localStorage', STORAGE_KEY, JSON.stringify(all));
   else removeStorage('localStorage', STORAGE_KEY);
+}
+
+// The resolution a display object is currently running at, in the shape
+// saveResolution stores (Windows pixel size; macOS logical size + HiDPI).
+export function currentDisplayResolution(display, platform) {
+  if (!display) return null;
+  if (platform === 'windows') {
+    return validResolution({ width: display.pixelWidth, height: display.pixelHeight });
+  }
+  return validResolution({
+    width: display.width,
+    height: display.height,
+    hiDPI: display.pixelWidth > display.width,
+  });
 }
 
 // True when the display already runs at the saved resolution. Windows

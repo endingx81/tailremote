@@ -3,6 +3,7 @@ import { displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, viewer
 import { localizeError, onLanguageChange, t } from './i18n.js';
 import { el, formatNetworkPath, renderStreamPanel, segmentedField } from './panel-stream.js';
 import { renderWolTargets } from './fork-wol.js';
+import { currentDisplayResolution, saveResolution } from './fork-resolution.js';
 
 export { formatNetworkPath };
 
@@ -302,6 +303,9 @@ export function installPanels({
               : null;
           try {
             const created = await api('/api/displays', 'POST', viewerMatchTarget(hostData.platform, { virtual: true }));
+            // Fork: remember the virtual display resolution for reconnects.
+            saveResolution(location.host, created.id,
+                           currentDisplayResolution(created, hostData.platform), ['virtual']);
             if (!isSelectionCurrent(creationGeneration)) return;
             await selectDisplay(created, true, creationGeneration);
           } catch (error) {

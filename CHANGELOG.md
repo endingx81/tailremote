@@ -3,6 +3,19 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.11-fork (endingx81 fork, 2027-01-01)
+
+- Per-target resolution memory now actually carries over reconnects.
+  Saves also record alias entries (`virtual` for virtual displays,
+  `last` for the most recent resolution on the target), so a display
+  that comes back with a different id (recreated virtual display,
+  renumbered primary) still finds its saved resolution. Creating a
+  virtual display (panel, toolbar button, match fallback) now saves
+  its resolution too, not only explicit mode changes. After
+  connecting, the viewer verifies the saved mode stuck and re-applies
+  it if the host's idle mode-restore reverted it during a slow
+  reconnect.
+
 ## v2.5.10-fork (endingx81 fork, 2027-01-01)
 
 - Manual WoL entry ports field now accepts several ports separated by

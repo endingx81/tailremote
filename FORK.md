@@ -142,11 +142,16 @@ The viewer remembers the host resolution last set for each target
 computer + display on this client only and re-applies it on the next
 connection (`web/fork-resolution.js`, localStorage key
 `tailremote.fork.resolutions`, entries keyed by `location.host` +
-display id). Connection points: `web/display-mode.js` saves on a
-successful mode change and clears on restore; `web/app.js`
+display id, plus `virtual`/`last` alias entries so a display whose id
+changed between connections still matches). Connection points:
+`web/display-mode.js` saves on a successful mode change and on
+virtual-display creation, and clears on restore; `web/panels.js` and
+`web/app.js` save on virtual-display creation; `web/app.js`
 `selectDisplay` applies the saved mode before connecting (saved wins
 over virtual-display viewer matching; host rejection keeps the
-current mode). Tests: `tests/fork-resolution.test.mjs`.
+current mode) and verifies a few seconds after connecting that the
+host idle mode-restore did not revert it during a slow reconnect,
+re-applying if it did. Tests: `tests/fork-resolution.test.mjs`.
 
 ## Module: fork update feed
 

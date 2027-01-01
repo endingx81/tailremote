@@ -8,7 +8,7 @@ import { installInput } from './input.js';
 import { installTransfer } from './transfer.js';
 import { installMobileUI } from './mobile-ui.js';
 import { installPanels } from './panels.js';
-import { loadSavedResolution, resolutionMatches } from './fork-resolution.js';
+import { currentDisplayResolution, loadSavedResolution, resolutionAliases, resolutionMatches, saveResolution } from './fork-resolution.js';
 import { $, initOverlay } from './overlay.js';
 import { initSession } from './session.js';
 
@@ -371,7 +371,13 @@ function startViewer() {
     // display (stored on this client only) before connecting. A saved
     // resolution wins over virtual-display viewer matching; if the host
     // rejects it (mode no longer supported), keep the current mode.
-    const savedResolution = loadSavedResolution(location.host, next.id);
+    // Fall back to alias entries when the display id changed since the
+    // resolution was saved (recreated virtual display, renumbered primary).
+    const savedAliases = [
+      ...resolutionAliases(next),
+      ...((host.displays?.length === 1 || next.primary) ? ['last'] : []),
+    ];
+    const savedResolution = loadSavedResolution(location.host, next.id, savedAliases);
     if (savedResolution && host.displayModes !== false &&
         !resolutionMatches(next, savedResolution, host.platform)) {
       try {
@@ -379,10 +385,44 @@ function startViewer() {
                          host.platform === 'windows'
                            ? { width: savedResolution.width, height: savedResolution.height }
                            : savedResolution);
+        // Migrate the saved entry onto the current display id.
+        saveResolution(location.host, next.id, savedResolution, resolutionAliases(next));
       } catch {
         // Keep current mode; the user can pick another resolution.
       }
       if (!isSelectionCurrent(generation)) return;
+    }
+    if (savedResolution && host.displayModes !== false) {
+      // The host restores the original mode a few seconds after the last
+      // session ends, which can race a slow reconnect: the mode applied
+      // above can be reverted before the new session registers. Verify
+      // once the session is up and re-apply if it was reverted.
+      const verifySavedResolution = (attempt) => {
+        setTimeout(async () => {
+          if (!isSelectionCurrent(generation) || display?.id !== next.id) return;
+          const stillSaved = loadSavedResolution(location.host, next.id, savedAliases);
+          if (!stillSaved || stillSaved.width !== savedResolution.width ||
+              stillSaved.height !== savedResolution.height) return;
+          try {
+            const status = await api('/api/status');
+            if (!isSelectionCurrent(generation) || display?.id !== next.id) return;
+            host = status;
+            const current = status.displays.find((d) => d.id === next.id);
+            if (!current || resolutionMatches(current, savedResolution, host.platform)) return;
+            const updated = await api(
+              '/api/displays/' + encodeURIComponent(next.id) + '/mode', 'POST',
+              host.platform === 'windows'
+                ? { width: savedResolution.width, height: savedResolution.height, sessionID: getCurrent()?.id }
+                : { ...savedResolution, sessionID: getCurrent()?.id });
+            if (!isSelectionCurrent(generation) || display?.id !== next.id) return;
+            display = updated;
+            refreshBadges();
+          } catch {
+            if (attempt < 2) verifySavedResolution(attempt + 1);
+          }
+        }, attempt === 0 ? 4000 : 6000);
+      };
+      verifySavedResolution(0);
     }
     if (next.isVirtual && matchViewer && !phoneViewer && !savedResolution) {
       const isWin = host.platform === 'windows';
@@ -580,6 +620,9 @@ function startViewer() {
     const generation = beginSelection();
     try {
       const created = await api('/api/displays', 'POST', viewerMatchTarget(host?.platform, { virtual: true }));
+      // Fork: remember the virtual display resolution for reconnects.
+      saveResolution(location.host, created.id,
+                     currentDisplayResolution(created, host?.platform), ['virtual']);
       await selectDisplay(created, true, generation);
     } catch (error) {
       if (!isSelectionCurrent(generation)) return;
