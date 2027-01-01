@@ -118,3 +118,20 @@ export function resolutionMatches(display, saved, platform) {
     display.pixelHeight === saved.height * scale
   );
 }
+
+// Reconnect verification policy. The host restores the original mode
+// about 3s after it sees no sessions, and applying a mode before the
+// new session registers only resets that idle timer: a single check a
+// few seconds after connecting can run before the restore fires (mode
+// still matches, check ends, restore then reverts it) or re-apply
+// before the session exists (restore fires again afterwards). So keep
+// checking until the mode matches while a session is connected --
+// only then can the idle restore no longer revert it -- or give up
+// after maxMs so a host that keeps rejecting the mode is not spammed.
+export const RESOLUTION_VERIFY = { intervalMs: 2000, maxMs: 30000 };
+
+export function resolutionVerifyDecision({ elapsedMs, connected, matches }) {
+  if (matches && connected) return 'done';
+  if (elapsedMs >= RESOLUTION_VERIFY.maxMs) return 'give-up';
+  return matches ? 'wait' : 'reapply';
+}

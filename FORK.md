@@ -151,7 +151,25 @@ virtual-display creation, and clears on restore; `web/panels.js` and
 over virtual-display viewer matching; host rejection keeps the
 current mode) and verifies a few seconds after connecting that the
 host idle mode-restore did not revert it during a slow reconnect,
-re-applying if it did. Tests: `tests/fork-resolution.test.mjs`.
+re-applying if it did. The verification repeats every 2s (up to 30s)
+until the saved mode matches while a session is connected: one check
+is not enough because the host idle restore (~3s with no sessions)
+can fire after an early matching check, or again after a re-apply
+that happened before the new session registered
+(`resolutionVerifyDecision` in `web/fork-resolution.js`).
+Tests: `tests/fork-resolution.test.mjs`.
+
+## Module: per-target display size mode memory
+
+The viewer display size mode (fit / actual pixels) is remembered per
+target computer + display on this client only (`web/fork-view.js`,
+localStorage key `tailremote.fork.views`, same host + display id +
+`virtual`/`last` alias shape as resolution memory). Upstream already
+saved the mode per display id in the display prefs; the fork entry
+wins on restore and the upstream value is migrated into it, so the
+mode survives a changed display id. Connection points:
+`web/panels.js` saves on mode change, `web/app.js` `selectDisplay`
+restores. Tests: `tests/fork-view.test.mjs`.
 
 ## Module: fork update feed
 

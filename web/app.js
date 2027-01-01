@@ -8,7 +8,8 @@ import { installInput } from './input.js';
 import { installTransfer } from './transfer.js';
 import { installMobileUI } from './mobile-ui.js';
 import { installPanels } from './panels.js';
-import { currentDisplayResolution, loadSavedResolution, resolutionAliases, resolutionMatches, saveResolution } from './fork-resolution.js';
+import { currentDisplayResolution, loadSavedResolution, resolutionAliases, resolutionMatches, resolutionVerifyDecision, RESOLUTION_VERIFY, saveResolution } from './fork-resolution.js';
+import { loadSavedView, saveView, validViewMode, viewAliases } from './fork-view.js';
 import { $, initOverlay } from './overlay.js';
 import { initSession } from './session.js';
 
@@ -403,24 +404,34 @@ function startViewer() {
           const stillSaved = loadSavedResolution(location.host, next.id, savedAliases);
           if (!stillSaved || stillSaved.width !== savedResolution.width ||
               stillSaved.height !== savedResolution.height) return;
+          const elapsedMs = (attempt + 1) * RESOLUTION_VERIFY.intervalMs;
           try {
             const status = await api('/api/status');
             if (!isSelectionCurrent(generation) || display?.id !== next.id) return;
             host = status;
             const current = status.displays.find((d) => d.id === next.id);
-            if (!current || resolutionMatches(current, savedResolution, host.platform)) return;
-            const updated = await api(
-              '/api/displays/' + encodeURIComponent(next.id) + '/mode', 'POST',
-              host.platform === 'windows'
-                ? { width: savedResolution.width, height: savedResolution.height, sessionID: getCurrent()?.id }
-                : { ...savedResolution, sessionID: getCurrent()?.id });
-            if (!isSelectionCurrent(generation) || display?.id !== next.id) return;
-            display = updated;
-            refreshBadges();
+            if (!current) return;
+            const decision = resolutionVerifyDecision({
+              elapsedMs,
+              connected: getCurrent()?.pc?.connectionState === 'connected',
+              matches: resolutionMatches(current, savedResolution, host.platform),
+            });
+            if (decision === 'done' || decision === 'give-up') return;
+            if (decision === 'reapply') {
+              const updated = await api(
+                '/api/displays/' + encodeURIComponent(next.id) + '/mode', 'POST',
+                host.platform === 'windows'
+                  ? { width: savedResolution.width, height: savedResolution.height, sessionID: getCurrent()?.id }
+                  : { ...savedResolution, sessionID: getCurrent()?.id });
+              if (!isSelectionCurrent(generation) || display?.id !== next.id) return;
+              display = updated;
+              refreshBadges();
+            }
+            verifySavedResolution(attempt + 1);
           } catch {
-            if (attempt < 2) verifySavedResolution(attempt + 1);
+            if (elapsedMs < RESOLUTION_VERIFY.maxMs) verifySavedResolution(attempt + 1);
           }
-        }, attempt === 0 ? 4000 : 6000);
+        }, RESOLUTION_VERIFY.intervalMs);
       };
       verifySavedResolution(0);
     }
@@ -456,6 +467,17 @@ function startViewer() {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
     prefs.codec = debugCodec;
+    // Fork: restore the display size mode (fit / actual) last used for
+    // this target + display; alias entries cover a changed display id.
+    // With no fork entry yet, migrate the upstream per-display value.
+    const viewAliasList = [
+      ...viewAliases(next),
+      ...((host.displays?.length === 1 || next.primary) ? ['last'] : []),
+    ];
+    const savedView = loadSavedView(location.host, next.id, viewAliasList);
+    if (savedView) prefs.view = savedView.mode;
+    else if (validViewMode(prefs.view)) saveView(location.host, next.id, prefs.view, viewAliasList);
+    else prefs.view = 'fit';
     prefs.fps = streamMode(prefs).fps;
     const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
     if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';

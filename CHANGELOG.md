@@ -3,6 +3,22 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.12-fork (endingx81 fork, 2027-01-01)
+
+- Resolution memory verification no longer ends after one check. The
+  host restores the original mode about 3s after it sees no sessions,
+  so a single check a few seconds after connecting could run before
+  the restore fired (mode still matched, check ended, restore then
+  reverted it) or re-apply before the new session registered (restore
+  fired again afterwards). The viewer now re-checks every 2s and
+  re-applies as needed until the saved mode matches while a session is
+  connected, for up to 30s; changing or restoring the resolution in
+  the meantime still stops it.
+- The viewer display size mode (fit / actual pixels) is remembered per
+  target computer + display with the same alias entries as resolution
+  memory (`web/fork-view.js`), so it survives a recreated virtual
+  display or renumbered primary instead of resetting to fit.
+
 ## v2.5.11-fork (endingx81 fork, 2027-01-01)
 
 - Per-target resolution memory now actually carries over reconnects.

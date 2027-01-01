@@ -7,6 +7,8 @@ import {
   loadSavedResolution,
   resolutionAliases,
   resolutionMatches,
+  resolutionVerifyDecision,
+  RESOLUTION_VERIFY,
   saveResolution,
   validResolution,
 } from '../web/fork-resolution.js';
@@ -124,4 +126,47 @@ test('resolutionAliases and currentDisplayResolution', () => {
     { width: 1512, height: 982, hiDPI: true },
   );
   assert.equal(currentDisplayResolution(null, 'windows'), null);
+});
+
+test('verify loop survives host idle restore racing a slow reconnect', () => {
+  // Timeline (ms): saved mode applied at t=0 before any session exists.
+  // Host idle restore fires at t=3500 (3s after it first saw no
+  // sessions). The new session only registers/connects at t=8000.
+  // The old single check at t=4000 either saw a match before the
+  // restore or re-applied before the session existed; both ended with
+  // the mode reverted. The loop must keep going until match+connected.
+  let hostMatches = true;   // applied at t=0
+  let restored = false;
+  const decisions = [];
+  for (let attempt = 0; ; attempt++) {
+    const elapsedMs = (attempt + 1) * RESOLUTION_VERIFY.intervalMs;
+    if (elapsedMs >= 3500 && !restored) { hostMatches = false; restored = true; }
+    const connected = elapsedMs >= 8000;
+    const decision = resolutionVerifyDecision({ elapsedMs, connected, matches: hostMatches });
+    decisions.push([elapsedMs, decision]);
+    if (decision === 'done' || decision === 'give-up') break;
+    if (decision === 'reapply') hostMatches = true;  // POST /mode succeeded
+    assert.ok(attempt < 20, 'loop must terminate');
+  }
+  // t=2000 match but no session yet: keep waiting, do not finish.
+  assert.deepEqual(decisions[0], [2000, 'wait']);
+  // After the restore reverted it, re-apply; finish only once the
+  // session is connected and the mode matches.
+  assert.ok(decisions.some(([, d]) => d === 'reapply'));
+  assert.deepEqual(decisions.at(-1), [8000, 'done']);
+});
+
+test('verify loop gives up instead of spamming a rejecting host', () => {
+  assert.equal(
+    resolutionVerifyDecision({ elapsedMs: RESOLUTION_VERIFY.maxMs, connected: true, matches: false }),
+    'give-up',
+  );
+  assert.equal(
+    resolutionVerifyDecision({ elapsedMs: 2000, connected: true, matches: true }),
+    'done',
+  );
+  assert.equal(
+    resolutionVerifyDecision({ elapsedMs: 2000, connected: false, matches: false }),
+    'reapply',
+  );
 });

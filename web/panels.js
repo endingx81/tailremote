@@ -4,6 +4,7 @@ import { localizeError, onLanguageChange, t } from './i18n.js';
 import { el, formatNetworkPath, renderStreamPanel, segmentedField } from './panel-stream.js';
 import { renderWolTargets } from './fork-wol.js';
 import { currentDisplayResolution, saveResolution } from './fork-resolution.js';
+import { saveView, viewAliases } from './fork-view.js';
 
 export { formatNetworkPath };
 
@@ -393,6 +394,7 @@ export function installPanels({
             if (!prefs || (prefs.view === mode && zoom.viewMode === mode)) return;
             prefs.view = mode;
             save();
+            saveView(location.host, getDisplay()?.id, mode, viewAliases(getDisplay()));
             zoom.setViewMode(mode);
           },
         );
