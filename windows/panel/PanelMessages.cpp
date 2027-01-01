@@ -1,4 +1,5 @@
 #include "PanelState.h"
+#include "fork/WolTargetsPanel.h" // fork module, see FORK.md
 #include "WinFs.h"
 
 namespace panel_ui {
@@ -75,6 +76,10 @@ LRESULT handlePanelTimer(HWND w, UINT_PTR timer) {
             invalidateControl(id);
         if (triggerRefresh)
             beginDiscovery();
+    }
+    if (timer == 15) { // fork module: WoL card feedback expiry
+        KillTimer(w, 15);
+        InvalidateRect(w, nullptr, FALSE);
     }
     if (timer == 8) {
         if (model.updateState == "verifying" || model.updateState == "installing") {
@@ -182,6 +187,15 @@ LRESULT handlePanelAppMessage(HWND w, UINT msg, WPARAM a, LPARAM b) {
         }
         return 0;
     }
+    case tv::fork::kWolWakeDoneMessage: // fork module: card wake finished
+        InvalidateRect(w, nullptr, FALSE);
+        SetTimer(w, 15, 5100, nullptr); // clear the feedback subtitle
+        return 0;
+    case tv::fork::kWolEntriesChangedMessage: // fork module: editor saved
+        refreshWolEntries();
+        fitWindowHeight();
+        layout();
+        return 0;
     case triggerManualUpdateCheck:
         startUpdateCheck(true);
         return 0;

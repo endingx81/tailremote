@@ -74,7 +74,8 @@ enum ID {
     DirCopyAiBtn = 33,
     TsGetTailscale = 34,
     FooterPassword = 35,
-    FooterWol = 36, // fork module entry point, see FORK.md
+    FooterWol = 36, // fork module: WoL section add button, see FORK.md
+    WolManage = 37, // fork module: WoL settings/help button
     StatusLabel, SectionLabel, HostLabel, HintLabel, DirectTitle, DirectSubtitle, NoInterface,
     PeersTitle, EmptyLabel, FirstPeer
 };

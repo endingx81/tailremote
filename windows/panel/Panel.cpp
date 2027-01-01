@@ -49,7 +49,7 @@ static std::vector<int> focusOrder() {
     std::vector<int> order{TabTailscale, TabDirect, WinMinBtn, WinCloseBtn, Copy, TsOpenConsole, TsGetTailscale,
                            TsCopyAiBtn, DirPortPill, DirToggle, DirCopyAiBtn, DirAddrCombo, DirCopyBtn, DirResetBtn};
     for (int id = FirstPeer; id < int(controls.size()); ++id) order.push_back(id);
-    order.insert(order.end(), {FooterVersion, FooterPassword, FooterWol, RemoteUnlock, Login});
+    order.insert(order.end(), {FooterWol, WolManage, FooterVersion, FooterPassword, RemoteUnlock, Login});
     if (!kShowShareTabs) std::erase_if(order, [](int id) { return id == TabTailscale || id == TabDirect; });
     return order;
 }
@@ -112,7 +112,16 @@ static int hitControl(POINT pt) {
         const auto &c = controls[id];
         if (!c.visible || !PtInRect(&c.rect, pt)) continue;
         if (c.scrollable && (pt.y < px(kHeaderH) || pt.y >= px(height - kFooterH))) continue;
-        if (c.scrollable && id < FirstPeer && pt.y >= pxf(82 + currentCardH) - scrollY) continue;
+        // Only the share-card controls are clipped to the card area.
+        // Scrollable controls below it (fork WoL section header buttons)
+        // must remain clickable where they are drawn.
+        static constexpr int kShareCardIds[] = {
+            SectionLabel, HostLabel, HintLabel, Copy, QR, TsOpenConsole, TsGetTailscale,
+            TsCopyAiBtn, DirectTitle, DirToggle, DirPortPill, DirAddrCombo, NoInterface,
+            DirCopyBtn, DirResetBtn, DirQrBtn};
+        bool shareCard = false;
+        for (int sid : kShareCardIds) shareCard = shareCard || sid == id;
+        if (c.scrollable && shareCard && pt.y >= pxf(82 + currentCardH) - scrollY) continue;
         return id;
     }
     return 0;
@@ -155,6 +164,30 @@ static LRESULT onCreate(HWND w) {
     return 0;
 }
 
+// Fork module: WoL card button action (0 wake, 1 edit, 2 delete).
+static void activateWolEntry(int index, int action) {
+    const bool ko = model.language == "ko";
+    if (index < 0 || index >= int(wolEntries.size())) return;
+    if (action == 0) {
+        tv::fork::wakeWolPanelEntry(window, ko, index);
+        InvalidateRect(window, nullptr, FALSE);
+    } else if (action == 1) {
+        tv::fork::openWolTargetsPanel(window, ko, index, false);
+    } else if (action == 2) {
+        std::wstring body = wolEntries[size_t(index)].name +
+            (ko ? L" 항목을 삭제할까요?" : L": delete this entry?");
+        if (MessageBoxW(window, body.c_str(), ko ? L"WoL 장비 삭제" : L"Delete WoL device",
+                        MB_ICONQUESTION | MB_YESNO) == IDYES) {
+            std::wstring err;
+            if (!tv::fork::deleteWolPanelEntry(index, &err) && !err.empty())
+                MessageBoxW(window, err.c_str(), L"TailRemote", MB_ICONWARNING);
+            refreshWolEntries();
+            fitWindowHeight();
+            layout();
+        }
+    }
+}
+
 static LRESULT onLeftButtonDown(HWND w, LPARAM b) {
     POINT pt{GET_X_LPARAM(b), GET_Y_LPARAM(b)};
     if (int relayIdx = hitPeerRelay(pt); relayIdx >= 0) {
@@ -173,6 +206,19 @@ static LRESULT onLeftButtonDown(HWND w, LPARAM b) {
         pressedControl = 0;
         keyboardFocus = false;
         SetCapture(w);
+        return 0;
+    }
+    int wolAction = -1;
+    if (int wolIdx = hitWolEntry(pt, wolAction); wolIdx >= 0) {
+        SetFocus(w);
+        pressedWol = wolIdx * 4 + wolAction;
+        hoveredWol = pressedWol;
+        pressedControl = 0;
+        pressedPeerRelay = -1;
+        pressedPeerName = -1;
+        keyboardFocus = false;
+        SetCapture(w);
+        InvalidateRect(w, nullptr, FALSE);
         return 0;
     }
     int id = hitControl(pt);
@@ -196,8 +242,21 @@ static LRESULT onLeftButtonUp(HWND w, LPARAM b) {
     pressedPeerName = -1;
     int id = pressedControl;
     pressedControl = 0;
+    int wolPressed = pressedWol;
+    pressedWol = -1;
     if (GetCapture() == w) ReleaseCapture();
     hovered = hitControl(pt);
+    {
+        int wolAction = -1;
+        int wolIdx = hitWolEntry(pt, wolAction);
+        hoveredWol = wolIdx >= 0 ? wolIdx * 4 + wolAction : -1;
+        if (wolPressed >= 0) {
+            InvalidateRect(w, nullptr, FALSE);
+            if (hoveredWol == wolPressed)
+                activateWolEntry(wolPressed / 4, wolPressed % 4);
+            return 0;
+        }
+    }
     InvalidateRect(w, nullptr, FALSE);
     if (relayIdx >= 0) {
         if (relayIdx == hitPeerRelay(pt)) openTroubleshootingDocs();
@@ -228,7 +287,8 @@ static LRESULT onHitTest(HWND w, WPARAM a, LPARAM b) {
     LRESULT hit = DefWindowProcW(w, WM_NCHITTEST, a, b);
     if (hit == HTCLIENT) {
         ScreenToClient(w, &pt);
-        return hitControl(pt) ? HTCLIENT : HTCAPTION;
+        int wolAction = -1;
+        return (hitControl(pt) || hitWolEntry(pt, wolAction) >= 0) ? HTCLIENT : HTCAPTION;
     }
     if (hit == HTLEFT || hit == HTRIGHT)
         return HTBORDER;
@@ -253,8 +313,12 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
     case WM_MOUSEMOVE: {
         POINT pt{GET_X_LPARAM(b), GET_Y_LPARAM(b)};
         int id = hitControl(pt);
-        if (hovered != id) {
+        int wolAction = -1;
+        int wolIdx = hitWolEntry(pt, wolAction);
+        int wolHover = wolIdx >= 0 ? wolIdx * 4 + wolAction : -1;
+        if (hovered != id || hoveredWol != wolHover) {
             hovered = id;
+            hoveredWol = wolHover;
             InvalidateRect(w, nullptr, FALSE);
         }
         syncPeerNameTooltip(hitPeerName(pt));
@@ -265,8 +329,10 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
     case WM_SETCURSOR: {
         if (LOWORD(b) == HTCLIENT) {
             POINT pt{};
+            int wolAction = -1;
             if (GetCursorPos(&pt) && ScreenToClient(w, &pt) &&
-                (hitPeerRelay(pt) >= 0 || hitPeerName(pt) >= 0 || hitControl(pt) == TsGetTailscale)) {
+                (hitPeerRelay(pt) >= 0 || hitPeerName(pt) >= 0 || hitControl(pt) == TsGetTailscale ||
+                 hitWolEntry(pt, wolAction) >= 0)) {
                 SetCursor(LoadCursorW(nullptr, IDC_HAND));
                 return TRUE;
             }
@@ -275,6 +341,7 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
     }
     case WM_MOUSELEAVE:
         hovered = 0;
+        hoveredWol = -1;
         syncPeerNameTooltip(-1);
         InvalidateRect(w, nullptr, FALSE);
         return 0;
@@ -284,6 +351,7 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         return onLeftButtonUp(w, b);
     case WM_CAPTURECHANGED:
         pressedControl = 0;
+        pressedWol = -1;
         pressedPeerRelay = -1;
         pressedPeerName = -1;
         InvalidateRect(w, nullptr, FALSE);

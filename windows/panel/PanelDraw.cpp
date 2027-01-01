@@ -201,7 +201,7 @@ static void drawControl(int id) {
         // Orange until a password exists: remote access is refused without one.
         drawText(controls[id].text, fmtSmall.Get(), pxf(6.0f), 0.0f, float(bw) - pxf(12.0f), float(bh),
                  !model.passwordSet ? warnOrange : hot ? ink : muted);
-    } else if (id == FooterWol) { // fork module: WoL button in the main area, see FORK.md
+    } else if (id == FooterWol || id == WolManage) { // fork module: WoL section header buttons, see FORK.md
         COLORREF fill = pressed ? tint : hot ? btnHover : tint;
         fillRoundRect(0.0f, 0.0f, float(bw), float(bh), float(bh) * 0.5f, fill,
                       hot ? accent : line, 1.0f, 1.0f);
@@ -596,6 +596,101 @@ static bool preparePanelBuffer(HDC dc, const RECT &client) {
     return true;
 }
 
+// Fork module: WoL section under My Devices. Entry rows use the same
+// design as peer rows (tile, name, subtitle, right-side action pill);
+// edit/delete are small text buttons left of the wake pill. See FORK.md.
+static void drawWolSection() {
+    auto *rt = theme.panelRT.Get();
+    const bool ko = model.language == "ko";
+    // Title row (scrollable coordinates, like PeersTitle).
+    {
+        RECT title = box(22, wolSectionTop(), width - 44, 20);
+        OffsetRect(&title, 0, -scrollY);
+        if (title.bottom > px(kHeaderH) && title.top < px(height - kFooterH)) {
+            rt->SetTransform(D2D1::Matrix3x2F::Translation(float(title.left), float(title.top)));
+            drawText(ko ? L"WoL 장비" : L"WoL devices", fmtMedium.Get(), 0.0f, 0.0f,
+                     float(title.right - title.left), float(title.bottom - title.top), muted);
+        }
+    }
+    drawControl(WolManage);
+    drawControl(FooterWol);
+    if (wolEntries.empty()) {
+        RECT r = box(36, wolCardTop() + 12, width - 72, 32);
+        OffsetRect(&r, 0, -scrollY);
+        if (r.bottom > px(kHeaderH) && r.top < px(height - kFooterH)) {
+            rt->SetTransform(D2D1::Matrix3x2F::Translation(float(r.left), float(r.top)));
+            drawText(ko ? L"추가된 WoL 장비가 없습니다" : L"No WoL devices yet",
+                     fmtRegular.Get(), 0.0f, 0.0f, float(r.right - r.left),
+                     float(r.bottom - r.top), muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+        return;
+    }
+    for (size_t i = 0; i < wolEntries.size(); ++i) {
+        RECT row = wolEntryRect(i);
+        if (row.bottom <= px(kHeaderH) || row.top >= px(height - kFooterH)) continue;
+        const auto &entry = wolEntries[i];
+        const int bw = row.right - row.left, bh = row.bottom - row.top;
+        const bool rowHot = hoveredWol >= 0 && hoveredWol / 4 == int(i);
+        rt->SetTransform(D2D1::Matrix3x2F::Translation(float(row.left), float(row.top)));
+        if (rowHot)
+            fillRoundRect(0, 0, float(bw), float(bh), pxf(12),
+                          pressedWol >= 0 && pressedWol / 4 == int(i) ? tint : rowHover, line, 0, 0);
+        if (i > 0) {
+            auto dbr = makeBrush(dividerLine);
+            rt->DrawLine(D2D1::Point2F(pxf(60.0f), 0.5f),
+                         D2D1::Point2F(float(bw) - pxf(14.0f), 0.5f), dbr.Get(), 1.0f);
+        }
+        float iconSize = pxf(34.0f);
+        drawLaptopTile(pxf(14.0f), (float(bh) - iconSize) * 0.5f, iconSize, iconSize,
+                       pxf(9.0f), true, true);
+        // Wake pill geometry mirrors wolWakeRect (right 15, width 88).
+        const float btnW = pxf(88.0f), btnH = pxf(28.0f);
+        const float btnX = float(bw) - pxf(15.0f) - btnW;
+        const float btnY = (float(bh) - btnH) * 0.5f;
+        const float textRight = btnX - pxf(86.0f); // edit/delete buttons
+        drawText(entry.name, fmtPeer.Get(), pxf(60.0f), pxf(8.0f),
+                 std::max(pxf(60.0f), textRight - pxf(72.0f)), pxf(22.0f), ink);
+        std::wstring feedback;
+        bool feedbackError = false;
+        const bool hasFeedback = tv::fork::wolPanelFeedback(int(i), feedback, feedbackError);
+        const bool waking = tv::fork::wolPanelWaking(int(i));
+        std::wstring subtitle = hasFeedback ? feedback
+            : waking ? (ko ? L"깨우기 신호 보내는 중..." : L"Sending wake packet...")
+                     : entry.address + L":" + std::to_wstring(entry.port) + L" · " + entry.mac;
+        COLORREF subColor = hasFeedback ? (feedbackError ? warnOrange : good) : muted;
+        float dotR = pxf(3.0f);
+        auto dotBr = makeBrush(hasFeedback ? subColor : muted);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(pxf(63.0f), pxf(38.0f)), dotR, dotR),
+                        dotBr.Get());
+        drawText(subtitle, fmtSmall.Get(), pxf(71.0f), pxf(29.0f),
+                 std::max(pxf(50.0f), textRight - pxf(83.0f)), pxf(18.0f), subColor);
+        // Edit / delete text buttons.
+        struct SmallBtn { int action; const wchar_t *ko; const wchar_t *en; float rightDip; };
+        for (auto b : {SmallBtn{1, L"수정", L"Edit", 15 + 88 + 4},
+                       SmallBtn{2, L"삭제", L"Delete", 15 + 88 + 4 + 40 + 2}}) {
+            const bool hot = hoveredWol == int(i) * 4 + b.action;
+            const bool pressed = pressedWol == int(i) * 4 + b.action && hot;
+            float x = float(bw) - pxf(float(b.rightDip + 40));
+            if (hot || pressed)
+                fillRoundRect(x, btnY, pxf(40.0f), btnH, pxf(8.0f),
+                              pressed ? tint : btnHover, line, 0.0f, 0.0f);
+            drawText(ko ? b.ko : b.en, fmtSmall.Get(), x, btnY, pxf(40.0f), btnH,
+                     b.action == 2 && hot ? warnOrange : hot ? ink : muted,
+                     DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+        // Wake pill, same secondary style as an offline peer's button.
+        const bool wakeHot = hoveredWol == int(i) * 4 + 0;
+        const bool wakePressed = pressedWol == int(i) * 4 + 0 && wakeHot;
+        COLORREF pillBg = wakePressed ? (darkMode ? RGB(54, 58, 66) : RGB(230, 232, 238))
+                        : wakeHot     ? btnHover
+                                      : (darkMode ? RGB(42, 46, 54) : RGB(244, 245, 248));
+        fillRoundRect(btnX, btnY, btnW, btnH, pxf(8.0f), pillBg, wakeHot ? muted : line,
+                      1.0f, 1.0f);
+        drawText(waking ? L"···" : (ko ? L"깨우기" : L"Wake"), fmtSemiBold.Get(), btnX, btnY,
+                 btnW, btnH, ink, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+}
+
 void paint() {
     PAINTSTRUCT ps{};
     HDC dc = BeginPaint(window, &ps);
@@ -636,6 +731,13 @@ void paint() {
         fillRoundRect(pxf(20.0f), pxf(float(deviceTop())), pxf(float(width - 40)),
                       pxf(float(devicesCardHeight())), pxf(14.0f), card, line, borderAlpha);
 
+        // Fork module: WoL card below My Devices, same card design.
+        drawNineSliceShadow(cardShadowBmp.Get(), pxf(20.0f), pxf(float(wolCardTop())),
+                            pxf(float(width - 40)), pxf(float(wolCardHeight())), px(14),
+                            std::max(4, px(7)), pxf(2.0f));
+        fillRoundRect(pxf(20.0f), pxf(float(wolCardTop())), pxf(float(width - 40)),
+                      pxf(float(wolCardHeight())), pxf(14.0f), card, line, borderAlpha);
+
         drawControl(SectionLabel);
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
         rt->PushAxisAlignedClip(D2D1::RectF(0, float(px(82)-scrollY), float(client.right),
@@ -646,9 +748,9 @@ void paint() {
             drawControl(id);
         rt->PopAxisAlignedClip();
         drawControl(PeersTitle);
-        drawControl(FooterWol); // fork module: WoL button in the main area
         drawControl(EmptyLabel);
         for (int id = FirstPeer; id < int(controls.size()); ++id) drawControl(id);
+        drawWolSection(); // fork module: WoL title, header buttons, entry cards
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
         // Thin Direct2D overlay pill scrollbar on right edge when middle content overflows
         int maxSc = maxContentScroll();

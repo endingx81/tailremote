@@ -33,6 +33,7 @@ HWND gHelpText = nullptr;
 HWND gHotButton = nullptr; // owner-drawn button under the mouse, if any
 WolSetupStatus gSetup;
 bool gKorean = false;
+HWND gOwner = nullptr; // panel window, notified on entry changes
 std::vector<WolTarget> gTargets;
 int gEditing = -1; // index being edited, -1 = new entry
 
@@ -468,6 +469,11 @@ std::wstring editText(HWND edit) {
 }
 void setStatus(const std::wstring &text) { SetWindowTextW(gStatus, text.c_str()); }
 
+void notifyEntriesChanged() {
+    if (gOwner && IsWindow(gOwner))
+        PostMessageW(gOwner, kWolEntriesChangedMessage, 0, 0);
+}
+
 // Vertically center the one line of text in a form edit.
 //
 // A single-line EDIT ignores the top of its EM_SETRECT formatting
@@ -578,6 +584,7 @@ void onSave() {
         index = int(gTargets.size()) - 1;
     }
     if (!persist()) return;
+    notifyEntriesChanged();
     refreshList(index);
     fillForm(index);
     setStatus(tr(L"Saved on this PC.", L"이 PC에 저장했습니다."));
@@ -588,6 +595,7 @@ void onDelete() {
     if (index < 0 || index >= int(gTargets.size())) return;
     gTargets.erase(gTargets.begin() + index);
     if (!persist()) return;
+    notifyEntriesChanged();
     refreshList(-1);
     fillForm(-1);
     setStatus(tr(L"Deleted.", L"삭제했습니다."));
@@ -989,9 +997,15 @@ HWND makeControl(HWND parent, const wchar_t *cls, const wchar_t *text, DWORD sty
 
 } // namespace
 
-void openWolTargetsPanel(HWND owner, bool korean) {
+void openWolTargetsPanel(HWND owner, bool korean, int selectIndex, bool newEntry) {
     gKorean = korean;
+    gOwner = owner;
     if (gWindow && IsWindow(gWindow)) {
+        gTargets = loadClientWolTargets();
+        int select = newEntry ? -1 : selectIndex;
+        refreshList(select);
+        fillForm(select);
+        if (newEntry && gName) SetFocus(gName);
         SetForegroundWindow(gWindow);
         return;
     }
@@ -1118,11 +1132,110 @@ void openWolTargetsPanel(HWND owner, bool korean) {
 
     SendMessageW(gWindow, DM_SETDEFID, IdWake, 0); // Enter = Wake
     gTargets = loadClientWolTargets();
-    refreshList(-1);
-    fillForm(-1);
+    {
+        int select = newEntry ? -1 : selectIndex;
+        refreshList(select);
+        fillForm(select);
+        if (newEntry) SetFocus(gName);
+    }
     refreshSetup();
     ShowWindow(gWindow, SW_SHOW);
     SetForegroundWindow(gWindow);
+}
+
+namespace {
+// Card feedback for wakes sent from the main panel (not the editor).
+struct CardFeedback {
+    std::wstring text;
+    bool error = false;
+    ULONGLONG expiresAt = 0;
+};
+std::vector<CardFeedback> gCardFeedback;
+std::vector<bool> gCardWaking;
+} // namespace
+
+std::vector<WolPanelEntry> wolPanelEntries() {
+    // Cache by file write time + size so the panel can call this on
+    // every layout without re-reading the file each time.
+    static std::vector<WolPanelEntry> cache;
+    static FILETIME cacheTime{};
+    static DWORD cacheSize = 0;
+    static bool cacheValid = false;
+    WIN32_FILE_ATTRIBUTE_DATA attr{};
+    bool haveAttr = GetFileAttributesExW(clientWolTargetsPath().c_str(),
+                                         GetFileExInfoStandard, &attr) != FALSE;
+    if (cacheValid && haveAttr &&
+        CompareFileTime(&attr.ftLastWriteTime, &cacheTime) == 0 &&
+        attr.nFileSizeLow == cacheSize)
+        return cache;
+    if (cacheValid && !haveAttr && cache.empty())
+        return cache;
+    cache.clear();
+    for (const auto &t : loadClientWolTargets())
+        cache.push_back({wide(t.name), wide(t.address), int(t.port), wide(t.mac)});
+    cacheTime = haveAttr ? attr.ftLastWriteTime : FILETIME{};
+    cacheSize = haveAttr ? attr.nFileSizeLow : 0;
+    cacheValid = true;
+    return cache;
+}
+
+void wakeWolPanelEntry(HWND owner, bool korean, int index) {
+    auto entries = loadClientWolTargets();
+    if (index < 0 || index >= int(entries.size())) return;
+    if (int(gCardWaking.size()) <= index) {
+        gCardWaking.resize(size_t(index) + 1, false);
+        gCardFeedback.resize(size_t(index) + 1);
+    }
+    if (gCardWaking[size_t(index)]) return;
+    gCardWaking[size_t(index)] = true;
+    gCardFeedback[size_t(index)] = {};
+    const WolTarget t = entries[size_t(index)];
+    std::thread([owner, korean, index, t] {
+        std::string err, resolved;
+        int status = 0;
+        bool ok = sendWolTarget(t.address, t.port, t.mac, &err, &status, &resolved);
+        std::wstring text = ok ? (korean ? L"깨우기 신호 전송 (" : L"Wake packet sent to ") +
+                                     wide(resolved) + L":" + std::to_wstring(t.port) +
+                                     (korean ? L")" : L"")
+                               : wide(err);
+        if (int(gCardFeedback.size()) <= index) {
+            gCardFeedback.resize(size_t(index) + 1);
+            gCardWaking.resize(size_t(index) + 1, false);
+        }
+        gCardWaking[size_t(index)] = false;
+        gCardFeedback[size_t(index)] = {text, !ok, GetTickCount64() + 5000};
+        if (owner && IsWindow(owner))
+            PostMessageW(owner, kWolWakeDoneMessage, WPARAM(index), 0);
+    }).detach();
+}
+
+bool wolPanelWaking(int index) {
+    return index >= 0 && index < int(gCardWaking.size()) && gCardWaking[size_t(index)];
+}
+
+bool wolPanelFeedback(int index, std::wstring &textOut, bool &errorOut) {
+    if (index < 0 || index >= int(gCardFeedback.size())) return false;
+    const auto &fb = gCardFeedback[size_t(index)];
+    if (fb.text.empty() || GetTickCount64() >= fb.expiresAt) return false;
+    textOut = fb.text;
+    errorOut = fb.error;
+    return true;
+}
+
+bool deleteWolPanelEntry(int index, std::wstring *errorOut) {
+    auto entries = loadClientWolTargets();
+    if (index < 0 || index >= int(entries.size())) return false;
+    entries.erase(entries.begin() + index);
+    std::string err;
+    if (!saveClientWolTargets(entries, &err)) {
+        if (errorOut) *errorOut = wide(err);
+        return false;
+    }
+    if (index < int(gCardFeedback.size())) {
+        gCardFeedback.erase(gCardFeedback.begin() + index);
+        gCardWaking.erase(gCardWaking.begin() + index);
+    }
+    return true;
 }
 
 bool handleWolTargetsMessage(MSG &msg) {

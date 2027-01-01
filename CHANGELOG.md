@@ -3,6 +3,18 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.7-fork (endingx81 fork, 2027-01-01)
+
+- WoL devices now live in the panel main window: a WoL section below
+  My Devices lists the added entries as cards in the same design as
+  device rows, each with its own Wake button plus edit/delete, and
+  add / settings+help buttons in the section header. The editor
+  window remains for adding/editing, this PC's WoL settings and help.
+- Fixed the v2.5.6 WoL pill button not responding to clicks: the
+  scrollable-control hit test clipped every control below the share
+  card, so the button was drawn but never hit. Only share-card
+  controls are clipped to the card now.
+
 ## v2.5.6-fork (endingx81 fork, 2027-01-01)
 
 - Panel footer now shows a text label next to the update icon

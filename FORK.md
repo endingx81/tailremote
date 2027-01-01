@@ -24,8 +24,14 @@ client, never on the host, and are not shared between clients:
   (`web/fork-wol.js`).
 - Windows panel: `%LOCALAPPDATA%\TailRemote\wol-targets.json` on the panel
   PC (`windows/host/fork/WolTargets.cpp`, load/save helpers). The panel
-  window itself is `windows/panel/fork/WolTargetsPanel.{h,cpp}` and sends
-  the magic packet directly from the panel PC.
+  main window lists the entries as cards in a WoL section below My
+  Devices (same row design as peers, per-card Wake plus edit/delete,
+  add and settings/help buttons in the section header); waking sends
+  the magic packet directly from the panel PC. The editor window
+  (`windows/panel/fork/WolTargetsPanel.{h,cpp}`) handles add/edit,
+  this PC's WoL settings and help, and posts
+  `kWolEntriesChangedMessage` / `kWolWakeDoneMessage` back to the panel
+  so the cards refresh.
 - Host API: `POST /api/wake-target` with `{address, port, mac}`. It only
   resolves the address (IPv4) and sends the magic packet 3 times; it
   stores nothing. There are deliberately no entry CRUD endpoints.
@@ -75,16 +81,27 @@ Connection points in upstream files:
   `fork::registerWolTargetRoute(srv, isDirect, local)` call.
 - `windows/host/cli/Cli.cpp`: include, help line, `--to`/`--port` parsing
   and the direct-send branch in `runWake`.
-- `windows/panel/PanelInternal.h`: `FooterWol = 36` control id.
-- `windows/panel/PanelLayout.cpp`: `WoL 깨우기` pill button placement in
-  the My Devices header (main area), plus the footer update text label
-  next to the update icon (icon alone was too easy to miss).
-- `windows/panel/PanelDraw.cpp`: WoL pill button drawing in the
-  scrollable draw list, update icon + text label drawing.
-- `windows/panel/PanelActions.cpp`: include + `FooterWol` case opening the
-  module window.
-- `windows/panel/Panel.cpp`: include, tab order entry, one
-  `tv::fork::handleWolTargetsMessage(msg)` call in the message loop.
+- `windows/panel/PanelInternal.h`: `FooterWol = 36` (section add button)
+  and `WolManage = 37` (settings/help) control ids.
+- `windows/panel/PanelState.h`: include + WoL section geometry/hit-test
+  declarations and entry/hover state.
+- `windows/panel/PanelLayout.cpp`: WoL section geometry below My
+  Devices (title row, card, entry rows, header buttons), section
+  height in `totalContentHeight`/`fitWindowHeight`, entry refresh in
+  `render`, plus the footer update text label next to the update icon
+  (icon alone was too easy to miss).
+- `windows/panel/PanelDraw.cpp`: WoL card background, `drawWolSection`
+  (title, header buttons, entry cards), update icon + text label.
+- `windows/panel/PanelActions.cpp`: include + `FooterWol`/`WolManage`
+  cases opening the module editor window.
+- `windows/panel/Panel.cpp`: include, tab order entries, WoL card
+  mouse handling, one `tv::fork::handleWolTargetsMessage(msg)` call in
+  the message loop. Hit-test note: only share-card controls are
+  clipped to the share card in `hitControl`; clipping every scrollable
+  control below the card (the v2.5.6 bug) draws the WoL button but
+  makes it unclickable.
+- `windows/panel/PanelMessages.cpp`: include + WoL wake-done /
+  entries-changed message handling.
 - `web/index.html`: toolbar WoL button (`#wolButton`).
 - `web/panels.js`: import + button wiring to `renderWolTargets`.
 - `web/i18n.js` / `web/i18n/ko.json`: `wolTarget.*` strings. After editing

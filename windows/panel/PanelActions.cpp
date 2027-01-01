@@ -547,7 +547,11 @@ void activate(int id) {
         openPasswordPopover();
         return;
     }
-    case FooterWol: { // fork module, see FORK.md
+    case FooterWol: { // fork module: add a WoL device, see FORK.md
+        tv::fork::openWolTargetsPanel(window, model.language == "ko", -1, true);
+        return;
+    }
+    case WolManage: { // fork module: WoL settings/help editor, see FORK.md
         tv::fork::openWolTargetsPanel(window, model.language == "ko");
         return;
     }

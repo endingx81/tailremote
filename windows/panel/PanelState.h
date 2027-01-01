@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PanelInternal.h"
+#include "fork/WolTargetsPanel.h" // fork module, see FORK.md
 #include "SmallContainers.h"
 #include <thread>
 
@@ -59,6 +60,11 @@ inline std::wstring peerFeedbackKey(const Peer &p) {
     return !p.dns.empty() ? p.dns : tv::i18n::toWide(p.id);
 }
 extern int scrollY;
+// Fork module: WoL section under My Devices (see FORK.md). Entries are
+// refreshed from the client-side store on layout; hovered/pressed encode
+// index * 4 + action (0 wake, 1 edit, 2 delete), -1 = none.
+extern std::vector<tv::fork::WolPanelEntry> wolEntries;
+extern int hoveredWol, pressedWol;
 extern bool busy, settingsBusy, serviceBusy;
 extern int width, height;
 extern std::optional<QrCode> qr;
@@ -103,6 +109,15 @@ void startCardAnimation();
 bool compact();
 int deviceTop();
 int devicesCardHeight();
+int wolSectionTop();  // fork module: WoL title row top (DIP, unscrolled)
+int wolCardTop();     // fork module: WoL card top (DIP, unscrolled)
+int wolCardHeight();  // fork module: WoL card height (DIP)
+RECT wolEntryRect(size_t index);   // client px, scroll applied
+RECT wolWakeRect(size_t index);
+RECT wolEditRect(size_t index);
+RECT wolDeleteRect(size_t index);
+int hitWolEntry(POINT pt, int &actionOut); // entry index or -1
+void refreshWolEntries();
 int totalContentHeight();
 int maxContentScroll();
 void putScrollable(int id, int x, int y, int w, int ht);

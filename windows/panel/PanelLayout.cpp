@@ -2,6 +2,12 @@
 
 namespace panel_ui {
 
+// Fork module: WoL section state (see FORK.md).
+std::vector<tv::fork::WolPanelEntry> wolEntries;
+int hoveredWol = -1, pressedWol = -1;
+
+void refreshWolEntries() { wolEntries = tv::fork::wolPanelEntries(); }
+
 void invalidateControl(int id) {
     if (!window || id < 0 || id >= int(controls.size()))
         return;
@@ -201,7 +207,10 @@ void fitWindowHeight() {
     int minClientPx = px(kMinH);
     int maxAutoPx = std::min(px(kMaxAutoH), std::max(minClientPx, workH - frameY - px(48)));
 
-    int desiredClientDip = 82 + int(std::round(desiredCardHeight())) + 44 + devicesCardHeight() + 18 + kFooterH;
+    // Fork module: the WoL section below My Devices adds its title row
+    // and card to the desired height (scrolls when it does not fit).
+    int desiredClientDip = 82 + int(std::round(desiredCardHeight())) + 44 + devicesCardHeight() +
+                           52 + wolCardHeight() + 18 + kFooterH;
     int targetClientPx = std::clamp(px(desiredClientDip), minClientPx, maxAutoPx);
     if (userResized && targetClientPx < curClientH)
         return;
@@ -244,9 +253,46 @@ int devicesCardHeight() {
         return 56;
     return int(peers.size()) * kRowH + 2;
 }
+// Fork module: WoL section geometry, same card/row metrics as My
+// Devices (card x 20..width-20, rows kRowH). See FORK.md.
+int wolSectionTop() { return deviceTop() + devicesCardHeight() + 22; }
+int wolCardTop() { return wolSectionTop() + 30; }
+int wolCardHeight() {
+    if (wolEntries.empty())
+        return 56;
+    return int(wolEntries.size()) * kRowH + 2;
+}
+RECT wolEntryRect(size_t index) {
+    RECT r = box(21, wolCardTop() + 1 + int(index) * kRowH, width - 42, kRowH);
+    OffsetRect(&r, 0, -scrollY);
+    return r;
+}
+static RECT wolRowButtonRect(size_t index, int rightDip, int wDip) {
+    RECT row = wolEntryRect(index);
+    int btnH = px(28);
+    int top = row.top + (row.bottom - row.top - btnH) / 2;
+    return {row.right - px(rightDip + wDip), top, row.right - px(rightDip), top + btnH};
+}
+RECT wolWakeRect(size_t index) { return wolRowButtonRect(index, 15, 88); }
+RECT wolEditRect(size_t index) { return wolRowButtonRect(index, 15 + 88 + 4, 40); }
+RECT wolDeleteRect(size_t index) { return wolRowButtonRect(index, 15 + 88 + 4 + 40 + 2, 40); }
+int hitWolEntry(POINT pt, int &actionOut) {
+    actionOut = -1;
+    if (pt.y < px(kHeaderH) || pt.y >= px(height - kFooterH))
+        return -1;
+    for (size_t i = 0; i < wolEntries.size(); ++i) {
+        RECT wake = wolWakeRect(i), edit = wolEditRect(i), del = wolDeleteRect(i);
+        if (PtInRect(&wake, pt)) { actionOut = 0; return int(i); }
+        if (PtInRect(&edit, pt)) { actionOut = 1; return int(i); }
+        if (PtInRect(&del, pt)) { actionOut = 2; return int(i); }
+    }
+    return -1;
+}
+
 int totalContentHeight() {
-    // Content spans from y = kHeaderH to bottom of My Devices card + 16dip bottom padding.
-    return (deviceTop() + devicesCardHeight() + 16) - kHeaderH;
+    // Content spans from y = kHeaderH to bottom of the WoL card
+    // (fork module, below My Devices) + 16dip bottom padding.
+    return (wolCardTop() + wolCardHeight() + 16) - kHeaderH;
 }
 int maxContentScroll() {
     int viewH = std::max(1, height - kHeaderH - kFooterH);
@@ -254,13 +300,16 @@ int maxContentScroll() {
 }
 
 void layoutDevices() {
-    putScrollable(PeersTitle, 22, deviceTop() - 26, width - 44 - 112, 20);
-    // Fork module: WoL entry point in the main area (devices header),
-    // not a footer link. See FORK.md.
-    putScrollable(FooterWol, width - 20 - 104, deviceTop() - 30, 104, 26);
+    refreshWolEntries(); // fork module: card list follows the stored entries
+    putScrollable(PeersTitle, 22, deviceTop() - 26, width - 44, 20);
     for (size_t i = 0; i < peers.size(); ++i)
         putScrollable(FirstPeer + int(i), 21, deviceTop() + 1 + int(i) * kRowH, width - 42, kRowH);
     putScrollable(EmptyLabel, 36, deviceTop() + 12, width - 72, 32);
+    // Fork module: WoL section header buttons (add / settings+help),
+    // right-aligned on the WoL title row. See FORK.md.
+    const int addW = 76, manageW = 96;
+    putScrollable(FooterWol, width - 20 - addW, wolSectionTop() - 4, addW, 26);
+    putScrollable(WolManage, width - 20 - addW - 8 - manageW, wolSectionTop() - 4, manageW, 26);
 }
 
 void layout() {
@@ -415,6 +464,7 @@ struct RenderCache {
     bool remoteUnlock = false;
     bool fastPoll = false;
     size_t peerCount = 0;
+    size_t wolCount = 0; // fork module
     bool tsAiCopied = false;
     bool dirAiCopied = false;
 };
@@ -454,7 +504,8 @@ void render(bool forceLayout) {
         set(PeersTitle, T(tv::i18n::Key::SectionMyDevices));
         set(RemoteUnlock, T(tv::i18n::Key::RemoteUnlockLabel));
         set(Login, T(tv::i18n::Key::LaunchAtLoginLabel));
-        set(FooterWol, model.language == "ko" ? L"WoL 깨우기" : L"WoL Wake"); // fork module, see FORK.md
+        set(FooterWol, model.language == "ko" ? L"+ 장비 추가" : L"+ Add"); // fork module, see FORK.md
+        set(WolManage, model.language == "ko" ? L"설정·도움말" : L"Settings"); // fork module
         set(NoInterface, T(tv::i18n::Key::DirectStatusNoInterface));
         updateTooltipText(RemoteUnlock, T(tv::i18n::Key::RemoteUnlockTooltip));
         updateTooltipText(DirPortPill, T(tv::i18n::Key::DirectPortTooltip));
@@ -633,6 +684,12 @@ void render(bool forceLayout) {
     set(EmptyLabel, emptyText);
     if (c.peerCount != peers.size()) {
         c.peerCount = peers.size();
+        fitWindowHeight();
+        needLayout = true;
+    }
+    refreshWolEntries(); // fork module: WoL cards follow the stored entries
+    if (c.wolCount != wolEntries.size()) {
+        c.wolCount = wolEntries.size();
         fitWindowHeight();
         needLayout = true;
     }
