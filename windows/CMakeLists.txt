@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-set(TAILREMOTE_VERSION "2.5.2" CACHE STRING "Release version (e.g. 1.0.2 or v1.0.2)")
+set(TAILREMOTE_VERSION "2.5.3" CACHE STRING "Release version (e.g. 1.0.2 or v1.0.2)")
 string(REGEX REPLACE "^[vV]" "" _tv_ver "${TAILREMOTE_VERSION}")
 if(_tv_ver MATCHES "^([0-9]+\\.[0-9]+\\.[0-9]+)")
   set(TV_NUMERIC_VERSION "${CMAKE_MATCH_1}")
@@ -150,6 +150,7 @@ add_library(host STATIC
   host/mdns/DirectMdns.cpp
   host/Firewall.cpp
   host/WakeOnLAN.cpp
+  host/fork/WolTargets.cpp
   host/I18n.cpp
   host/updater/Updater.cpp
   host/updater/UpdaterApply.cpp
@@ -173,6 +174,7 @@ add_executable(TailRemote WIN32
   panel/PanelDialogs.cpp
   panel/PanelPopupMenu.cpp
   panel/PanelUia.cpp
+  panel/fork/WolTargetsPanel.cpp
   ../shared/MiniQr.c
   panel/app.manifest
   installer/Installer.cpp

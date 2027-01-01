@@ -1,0 +1,196 @@
+// Fork module: manual Wake-on-LAN targets (see FORK.md).
+// Entries are stored on this client only (browser localStorage); the host
+// just sends the magic packet for the address/port/MAC it is given.
+import { api, readStorage, writeStorage } from './api.js';
+import { t } from './i18n.js';
+
+const STORAGE_KEY = 'tailremote.wolTargets';
+const MAC_RE = /^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$/;
+const ADDRESS_RE = /^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/;
+
+function loadTargets() {
+  try {
+    const parsed = JSON.parse(readStorage('localStorage', STORAGE_KEY) || '[]');
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x) => x && typeof x.name === 'string' && typeof x.address === 'string' &&
+      typeof x.mac === 'string' && Number.isInteger(x.port));
+  } catch {
+    return [];
+  }
+}
+
+function saveTargets(targets) {
+  writeStorage('localStorage', STORAGE_KEY, JSON.stringify(targets));
+}
+
+function validate(target) {
+  if (!target.name) return t('wolTarget.errName');
+  if (target.name.length > 64) return t('wolTarget.errNameLong');
+  if (!target.address || target.address.length > 253 || !ADDRESS_RE.test(target.address) ||
+      target.address.includes('..')) return t('wolTarget.errAddress');
+  if (!Number.isInteger(target.port) || target.port < 1 || target.port > 65535) {
+    return t('wolTarget.errPort');
+  }
+  if (!MAC_RE.test(target.mac) || /^00(:00){5}$/.test(target.mac) || /^ff(:ff){5}$/i.test(target.mac)) {
+    return t('wolTarget.errMac');
+  }
+  return '';
+}
+
+function injectStyle() {
+  if (document.getElementById('forkWolStyle')) return;
+  const style = document.createElement('style');
+  style.id = 'forkWolStyle';
+  style.textContent = `
+    .forkWol { display: flex; flex-direction: column; gap: 10px; min-width: min(320px, 86vw); }
+    .forkWolNote { color: var(--faint); font-size: 12px; line-height: 1.45; }
+    .forkWolRow { display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+      border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+    .forkWolMeta { flex: 1; min-width: 0; }
+    .forkWolName { color: var(--ink); font-size: 13px; font-weight: 600;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .forkWolSub { color: var(--faint); font-size: 11px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .forkWolBtn { border: 1px solid var(--line-strong); background: transparent; color: var(--ink);
+      border-radius: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
+    .forkWolBtn:hover { background: var(--accent-soft); }
+    .forkWolBtn:disabled { opacity: 0.5; cursor: default; }
+    .forkWolWake { border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+    .forkWolForm { display: grid; grid-template-columns: 1fr 74px; gap: 8px; }
+    .forkWolForm label { display: flex; flex-direction: column; gap: 4px;
+      color: var(--faint); font-size: 11px; }
+    .forkWolForm .wide { grid-column: 1 / -1; }
+    .forkWolForm input { background: var(--bg); color: var(--ink); border: 1px solid var(--line-strong);
+      border-radius: 8px; padding: 8px; font-size: 13px; min-width: 0; }
+    .forkWolError { color: #f87171; font-size: 12px; min-height: 14px; }
+    .forkWolActions { display: flex; gap: 8px; justify-content: flex-end; }
+  `;
+  document.head.append(style);
+}
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+// Renders the manual WoL target list + add/edit form into `content`.
+// `showToast(message)` is the viewer's toast helper.
+export function renderWolTargets(content, showToast) {
+  injectStyle();
+  let targets = loadTargets();
+  let editing = -1;
+
+  const root = el('div', null, 'forkWol');
+  root.append(el('div', t('wolTarget.note'), 'forkWolNote'));
+  const list = el('div', null, 'forkWol');
+  const formHost = el('div');
+  root.append(list, formHost);
+  content.append(root);
+
+  function renderList() {
+    list.replaceChildren();
+    if (!targets.length) list.append(el('div', t('wolTarget.empty'), 'forkWolNote'));
+    targets.forEach((target, index) => {
+      const row = el('div', null, 'forkWolRow');
+      const meta = el('div', null, 'forkWolMeta');
+      meta.append(el('div', target.name, 'forkWolName'),
+        el('div', `${target.address}:${target.port} · ${target.mac.toUpperCase()}`, 'forkWolSub'));
+      const wake = el('button', t('wol.wake'), 'forkWolBtn forkWolWake');
+      wake.type = 'button';
+      wake.onclick = async () => {
+        wake.disabled = true;
+        try {
+          const result = await api('/api/wake-target', 'POST', {
+            address: target.address, port: target.port, mac: target.mac,
+          });
+          showToast?.(t('wolTarget.sent', {
+            name: target.name,
+            address: `${result.resolvedIp || target.address}:${target.port}`,
+          }));
+        } catch (error) {
+          showToast?.(error.detail || error.message || t('wol.failed'));
+        } finally {
+          wake.disabled = false;
+        }
+      };
+      const edit = el('button', t('wolTarget.edit'), 'forkWolBtn');
+      edit.type = 'button';
+      edit.onclick = () => { editing = index; renderForm(); };
+      const remove = el('button', t('wolTarget.delete'), 'forkWolBtn');
+      remove.type = 'button';
+      remove.onclick = () => {
+        targets.splice(index, 1);
+        if (editing === index) editing = -1;
+        saveTargets(targets);
+        renderList();
+        renderForm();
+      };
+      row.append(meta, wake, edit, remove);
+      list.append(row);
+    });
+  }
+
+  function field(labelText, value, attrs = {}) {
+    const label = el('label', labelText, attrs.wide ? 'wide' : '');
+    const input = document.createElement('input');
+    input.value = value;
+    Object.assign(input, attrs.input || {});
+    label.append(input);
+    return { label, input };
+  }
+
+  function renderForm() {
+    formHost.replaceChildren();
+    const current = editing >= 0 ? targets[editing] : { name: '', address: '', port: 9, mac: '' };
+    const form = el('form', null, 'forkWolForm');
+    const name = field(t('wolTarget.name'), current.name, { wide: true, input: { autocomplete: 'off', maxLength: 64 } });
+    const address = field(t('wolTarget.address'), current.address, {
+      input: { autocomplete: 'off', autocapitalize: 'none', spellcheck: false, placeholder: 'example.iptime.org' },
+    });
+    const port = field(t('wolTarget.port'), String(current.port), {
+      input: { type: 'number', min: '1', max: '65535', inputMode: 'numeric' },
+    });
+    const mac = field(t('wolTarget.mac'), current.mac, {
+      wide: true,
+      input: { autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, placeholder: 'AA:BB:CC:11:22:33' },
+    });
+    const error = el('div', '', 'forkWolError wide');
+    const actions = el('div', null, 'forkWolActions wide');
+    if (editing >= 0) {
+      const cancel = el('button', t('wolTarget.cancel'), 'forkWolBtn');
+      cancel.type = 'button';
+      cancel.onclick = () => { editing = -1; renderForm(); };
+      actions.append(cancel);
+    }
+    const submit = el('button', editing >= 0 ? t('wolTarget.save') : t('wolTarget.add'), 'forkWolBtn forkWolWake');
+    submit.type = 'submit';
+    actions.append(submit);
+    form.append(name.label, address.label, port.label, mac.label, error, actions);
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const target = {
+        name: name.input.value.trim(),
+        address: address.input.value.trim(),
+        port: Number(port.input.value),
+        mac: mac.input.value.trim().toUpperCase(),
+      };
+      const problem = validate(target);
+      if (problem) {
+        error.textContent = problem;
+        return;
+      }
+      if (editing >= 0) targets[editing] = target;
+      else targets.push(target);
+      editing = -1;
+      saveTargets(targets);
+      renderList();
+      renderForm();
+    };
+    formHost.append(form);
+  }
+
+  renderList();
+  renderForm();
+}

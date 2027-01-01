@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { localizeError, onLanguageChange, t } from './i18n.js';
 import { el, formatNetworkPath, renderStreamPanel, segmentedField } from './panel-stream.js';
+import { renderWolTargets } from './fork-wol.js';
 
 export { formatNetworkPath };
 
@@ -132,6 +133,14 @@ export function installPanels({
   updateButton.onclick = () => {
     if (update && openPanel(t('update.panelTitle'), updateButton)) renderUpdate();
   };
+
+  // Fork module: manual Wake-on-LAN targets (client-stored, see FORK.md).
+  const wolButton = $('wolButton');
+  if (wolButton) {
+    wolButton.onclick = () => {
+      if (openPanel(t('wolTarget.title'), wolButton, 'wol')) renderWolTargets(content, showToast);
+    };
+  }
 
   function closePanel() {
     if (!panel.open) return;

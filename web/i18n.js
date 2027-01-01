@@ -1,4 +1,4 @@
-export const I18N_VERSION = '6f046e375764';
+export const I18N_VERSION = 'd860b531ea3a';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -130,6 +130,25 @@ const EN_DICT = {
   "time.dayAgo": "{n}d ago",
   "wol.sentVia": "Wake packet sent via {host}",
   "wol.failed": "Could not wake device",
+  "wolTarget.title": "Wake-on-LAN targets",
+  "wolTarget.buttonAria": "Wake-on-LAN targets",
+  "wolTarget.note": "Entries are saved in this browser only. The host sends the wake packet to the address and port you enter (router port forwarding to the sleeping PC is needed for external addresses).",
+  "wolTarget.empty": "No saved targets yet. Add one below.",
+  "wolTarget.name": "Name",
+  "wolTarget.address": "Address (host / DDNS / IP)",
+  "wolTarget.port": "Port",
+  "wolTarget.mac": "MAC address",
+  "wolTarget.add": "Add target",
+  "wolTarget.save": "Save",
+  "wolTarget.edit": "Edit",
+  "wolTarget.delete": "Delete",
+  "wolTarget.cancel": "Cancel",
+  "wolTarget.sent": "Wake packet sent for {name} to {address}",
+  "wolTarget.errName": "Enter a name.",
+  "wolTarget.errNameLong": "Name is too long (max 64 characters).",
+  "wolTarget.errAddress": "Enter a valid host name, DDNS name, or IPv4 address.",
+  "wolTarget.errPort": "Port must be between 1 and 65535.",
+  "wolTarget.errMac": "Enter a MAC address like AA:BB:CC:11:22:33.",
   "panel.relayFixPrompt": "Read https://github.com/endingx81/tailremote/blob/main/SKILL.md and diagnose why TailRemote on {host} is relayed via {path}{detail}, then help me switch to a direct P2P connection.",
   "mode.retina": "Retina",
   "mode.retinaAria": "Retina scaling",

@@ -349,9 +349,11 @@ void layout() {
     // Remote password link sits between the version and the checkboxes; clip it if space is tight.
     const int pwX = 20 + verW + 6;
     const int pwWant = int(std::ceil(measureTextWidth(controls[FooterPassword].text, fmtSmall.Get()) / scaleF)) + 16;
-    const int pwW = std::min(pwWant, unlockX - 8 - pwX);
+    const int wolW = 44; // fork module footer link, see FORK.md
+    const int pwW = std::min(pwWant, unlockX - 8 - wolW - pwX);
     showIfChanged(FooterPassword, pwW >= 36);
     put(FooterPassword, pwX, height - 35, std::max(pwW, 1), 24);
+    put(FooterWol, pwX + std::max(pwW, 0) + 2, height - 35, wolW, 24);
     put(RemoteUnlock, unlockX, height - 35, unlockW, 24);
     put(Login, loginX, height - 35, loginW, 24);
 
@@ -437,6 +439,7 @@ void render(bool forceLayout) {
         set(PeersTitle, T(tv::i18n::Key::SectionMyDevices));
         set(RemoteUnlock, T(tv::i18n::Key::RemoteUnlockLabel));
         set(Login, T(tv::i18n::Key::LaunchAtLoginLabel));
+        set(FooterWol, L"WoL"); // fork module, see FORK.md
         set(NoInterface, T(tv::i18n::Key::DirectStatusNoInterface));
         updateTooltipText(RemoteUnlock, T(tv::i18n::Key::RemoteUnlockTooltip));
         updateTooltipText(DirPortPill, T(tv::i18n::Key::DirectPortTooltip));

@@ -1,5 +1,6 @@
 #include "BrowserSelect.h"
 #include "PanelState.h"
+#include "fork/WolTargetsPanel.h" // fork module, see FORK.md
 #include "WinFs.h"
 
 namespace panel_ui {
@@ -544,6 +545,10 @@ void activate(int id) {
     }
     case FooterPassword: {
         openPasswordPopover();
+        return;
+    }
+    case FooterWol: { // fork module, see FORK.md
+        tv::fork::openWolTargetsPanel(window, model.language == "ko");
         return;
     }
     case FooterVersion: {

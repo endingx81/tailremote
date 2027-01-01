@@ -1,4 +1,5 @@
 #include "WakeOnLAN.h"
+#include "fork/WolTargets.h"
 #ifdef _WIN32
 #include "Tailnet.h"
 #endif
@@ -225,6 +226,32 @@ int main() {
         CHECK(!r7.ok && r7.httpStatus == 400 && cap.relayCalls == 0);
     }
 #endif
+
+    // Fork manual WoL targets: validation + direct send (client-stored entries)
+    {
+        fork::WolTarget good{"Home PC", "example.iptime.org", 9, "AA:BB:CC:11:22:33"};
+        CHECK(!fork::validateWolTarget(good, true));
+        fork::WolTarget noName{"", "192.168.0.255", 9, "AA:BB:CC:11:22:33"};
+        CHECK(fork::validateWolTarget(noName, true).has_value());
+        CHECK(!fork::validateWolTarget(noName, false));
+        fork::WolTarget badAddr{"x", "bad host!", 9, "AA:BB:CC:11:22:33"};
+        CHECK(fork::validateWolTarget(badAddr, true).has_value());
+        fork::WolTarget emptyAddr{"x", "  ", 9, "AA:BB:CC:11:22:33"};
+        CHECK(fork::validateWolTarget(emptyAddr, true).has_value());
+        fork::WolTarget badPort{"x", "192.168.0.255", 0, "AA:BB:CC:11:22:33"};
+        CHECK(fork::validateWolTarget(badPort, true).has_value());
+        fork::WolTarget badMac{"x", "192.168.0.255", 9, "AA-BB-CC-11-22-33"};
+        CHECK(fork::validateWolTarget(badMac, true).has_value());
+
+        std::string err, resolved;
+        int status = 0;
+        CHECK(fork::sendWolTarget("127.0.0.1", 9, "AA:BB:CC:11:22:33", &err, &status, &resolved));
+        CHECK(resolved == "127.0.0.1");
+        CHECK(!fork::sendWolTarget("no-such-host.invalid", 9, "AA:BB:CC:11:22:33", &err, &status));
+        CHECK(status == 400 && !err.empty());
+        CHECK(!fork::sendWolTarget("127.0.0.1", 0, "AA:BB:CC:11:22:33", &err, &status));
+        CHECK(status == 400);
+    }
 
     std::printf("test_wake_on_lan: ALL %d CHECKS PASSED\n", g_checks);
     return 0;

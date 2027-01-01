@@ -7,6 +7,7 @@
 #include "VirtualDisplay.h"
 #include "media/VirtualDisplayPolicy.h"
 #include "WakeOnLAN.h"
+#include "fork/WolTargets.h"
 #include "WinFs.h"
 #include <objbase.h>
 #include <wincodec.h>
@@ -718,6 +719,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
     });
     srv.Get("/api/displays/{id}/modes",displayModeRoute);
     srv.Post("/api/displays/{id}/mode",displayModeRoute);
+    fork::registerWolTargetRoute(srv, isDirect, local); // fork module, see FORK.md
     registerSessionRoutes(srv, isDirect, state);
     srv.Get("/icon-180.png", [web](const Req&, Res& res){
         if (res.file(fs::join(web, L"icon-180.png"), "image/png")) return;

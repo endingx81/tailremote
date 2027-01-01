@@ -1,4 +1,5 @@
 #include "PanelState.h"
+#include "fork/WolTargetsPanel.h" // fork module, see FORK.md
 
 namespace panel_ui {
 
@@ -48,7 +49,7 @@ static std::vector<int> focusOrder() {
     std::vector<int> order{TabTailscale, TabDirect, WinMinBtn, WinCloseBtn, Copy, TsOpenConsole, TsGetTailscale,
                            TsCopyAiBtn, DirPortPill, DirToggle, DirCopyAiBtn, DirAddrCombo, DirCopyBtn, DirResetBtn};
     for (int id = FirstPeer; id < int(controls.size()); ++id) order.push_back(id);
-    order.insert(order.end(), {FooterVersion, FooterPassword, RemoteUnlock, Login});
+    order.insert(order.end(), {FooterVersion, FooterPassword, FooterWol, RemoteUnlock, Login});
     if (!kShowShareTabs) std::erase_if(order, [](int id) { return id == TabTailscale || id == TabDirect; });
     return order;
 }
@@ -563,7 +564,8 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
             beginDiscovery();
             continue;
         }
-        if (!(portWindow && IsDialogMessageW(portWindow, &msg)) &&
+        if (!tv::fork::handleWolTargetsMessage(msg) &&
+            !(portWindow && IsDialogMessageW(portWindow, &msg)) &&
             !(dialogs.passwordWindow && IsDialogMessageW(dialogs.passwordWindow, &msg)) &&
             !(vddWindow && IsDialogMessageW(vddWindow, &msg))) {
             TranslateMessage(&msg);
