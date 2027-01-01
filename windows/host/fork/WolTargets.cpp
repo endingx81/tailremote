@@ -358,15 +358,25 @@ std::string iptimeWakeBody(std::string_view mac) {
 }
 
 std::optional<std::string> extractIptimeSession(std::string_view loginBody) {
-    // The login response is a script calling setCookie('<SESSION>');
-    // the session is not in a Set-Cookie header (verified).
-    const size_t at = loginBody.find("setCookie(");
+    // The login response defines the helper first and then calls it:
+    //   function setCookie(session_id) {
+    //       document.cookie = "efm_session_id=" + session_id; }
+    //   setCookie('<SESSION>');
+    // The session is not in a Set-Cookie header (verified). Search for
+    // the quoted call so the unquoted definition is skipped.
+    size_t at = std::string_view::npos;
+    char quote = 0;
+    for (const char q : {'\'', '"'}) {
+        const std::string needle = std::string("setCookie(") + q;
+        const size_t pos = loginBody.find(needle);
+        if (pos != std::string_view::npos &&
+            (at == std::string_view::npos || pos < at)) {
+            at = pos;
+            quote = q;
+        }
+    }
     if (at == std::string_view::npos) return std::nullopt;
-    size_t i = at + 10;
-    while (i < loginBody.size() && (loginBody[i] == ' ' || loginBody[i] == '\t')) ++i;
-    if (i >= loginBody.size() || (loginBody[i] != '\'' && loginBody[i] != '"'))
-        return std::nullopt;
-    const char quote = loginBody[i++];
+    const size_t i = at + 11;
     const size_t end = loginBody.find(quote, i);
     if (end == std::string_view::npos || end == i) return std::nullopt;
     return std::string(loginBody.substr(i, end - i));

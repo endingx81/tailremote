@@ -424,6 +424,18 @@ int main() {
         auto session = fork::extractIptimeSession(
             "<script>setCookie('ABC123session');location.href='/';</script>");
         CHECK(session && *session == "ABC123session");
+        // Real router response: the setCookie definition (unquoted
+        // parameter) comes before the quoted call (v2.5.19 regression).
+        auto realShape = fork::extractIptimeSession(
+            "<script>function setCookie(session_id) {"
+            "document.cookie=\"efm_session_id=\"+session_id; }"
+            "setCookie('REALSESSION7');</script>");
+        CHECK(realShape && *realShape == "REALSESSION7");
+        auto doubleQuoted = fork::extractIptimeSession(
+            "function setCookie(session_id) {} setCookie(\"DQSESSION8\");");
+        CHECK(doubleQuoted && *doubleQuoted == "DQSESSION8");
+        CHECK(!fork::extractIptimeSession(
+            "function setCookie(session_id) { return session_id; }"));
         CHECK(!fork::extractIptimeSession("<html>login failed</html>"));
         CHECK(!fork::extractIptimeSession("setCookie('')"));
         CHECK(fork::iptimeBodyMentionsCaptcha("captcha_on=1&captcha_file=abc.jpg"));
@@ -500,7 +512,10 @@ int main() {
                 requests.push_back(req);
                 std::string body;
                 if (req.find("login_handler.cgi") != std::string::npos)
-                    body = "<script>setCookie('MOCKSESSION42');</script>";
+                    body =
+                        "<script>function setCookie(session_id) {"
+                        "document.cookie=\"efm_session_id=\"+session_id; }"
+                        "setCookie('MOCKSESSION42');</script>";
                 else if (req.find("GET /sess-bin/timepro.cgi") != std::string::npos)
                     body = "<html>34-5A-60-05-92-C4 registered</html>";
                 else

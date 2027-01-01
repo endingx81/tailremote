@@ -107,7 +107,9 @@ client, never on the host, and are not shared between clients:
   `init_status=1&captcha_on=0&captcha_file=&username=..&passwd=..` and
   Referer `/sess-bin/login_session.cgi`; the session comes from the
   response body's `setCookie('<SESSION>')` script, not a Set-Cookie
-  header. Then GET the WOL list
+  header (the response defines `function setCookie(session_id)`
+  first; `extractIptimeSession` searches for the quoted call,
+  v2.5.19). Then GET the WOL list
   (`timepro.cgi?tmenu=iframe&smenu=expertconfwollist`, cookie
   `efm_session_id=<SESSION>`) to confirm the hyphen MAC is registered,
   and POST `tmenu=iframe&smenu=expertconfwollist&nomore=0&

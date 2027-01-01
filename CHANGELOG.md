@@ -3,6 +3,15 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.19-fork (endingx81 fork, 2027-01-01)
+
+- Fix ipTIME login session extraction: the router login response
+  defines `function setCookie(session_id) {...}` before calling
+  `setCookie('<SESSION>')`, and the parser matched the definition
+  first, so a successful login was reported as failed. The parser
+  now searches for the quoted call. The mock-router test uses the
+  real response shape.
+
 ## v2.5.18-fork (endingx81 fork, 2027-01-01)
 
 - Manual WoL entries now choose a wake method in the add/edit form:
