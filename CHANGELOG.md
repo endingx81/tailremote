@@ -3,6 +3,17 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.3-fork (endingx81 fork, 2027-01-01)
+
+- Manual Wake-on-LAN targets: save name/address/port/MAC entries on the
+  client (web viewer localStorage, Windows panel local file) and send a
+  magic packet to that address and port from the web viewer, the panel,
+  or `tailremote wake <mac> --to <host> [--port <n>]`. Entries are never
+  stored on or shared by the host.
+- Auto-update re-enabled against the fork feed at
+  https://ai-open.kr/programs/tailremote-latest.json with the upstream
+  flow unchanged: automatic checks, update notice, one-click install.
+
 ## v2.5.2-fork (endingx81 fork, 2026-12-28)
 
 - Remote-password and session-unlock fields no longer ask the browser to
@@ -23,7 +34,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 
 - **CokacRemote improvements ported to the Windows host**: required remote
   password (Argon2id, tailnet-bound sessions), access log with
-  `tailremote log`, Direct Network mode disabled, no auto-update, locale
+  `tailremote log`, Direct Network mode disabled, fork update feed, locale
   packs served by the host, media socket tied to the Tailscale interface.
   Based on kstost/cokactail (AGPL-3.0); see NOTICE.md.
 
