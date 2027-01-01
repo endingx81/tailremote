@@ -183,6 +183,48 @@ mode survives a changed display id. Connection points:
 `web/panels.js` saves on mode change, `web/app.js` `selectDisplay`
 restores. Tests: `tests/fork-view.test.mjs`.
 
+## Module: host speaker mute while audio streams
+
+While a session streams host audio to the viewer, the host PC's own
+speakers are silenced (`windows/host/fork/HostAudioMute.{h,cpp}`).
+WASAPI loopback taps the mix before the endpoint mute stage, so
+muting the endpoints does not affect the captured stream; the master
+volume level is a different stage and is never touched. The viewer
+toggle is "Host PC sound" in the stream panel (`prefs.hostMute`,
+default true = host muted), sent as `hostMute` in the offer, the
+audio renegotiation, and live `/stream` updates.
+
+- Refcounted across sessions: the first audio session snapshots every
+  active render endpoint's mute state, persists it to
+  `%LOCALAPPDATA%\TailRemote\host-mute-restore.txt` BEFORE muting,
+  then mutes all endpoints; the last session to end (disconnect,
+  audio off, or destruction) restores the snapshot and deletes the
+  file. A host crash while muted is undone on the next acquire from
+  the persisted records.
+- An endpoint that appears or becomes default mid-session is muted
+  too (`fork::refreshHostMute()` from the loopback default-device
+  watcher) and joins the restore set with its pre-mute state.
+- Tests: `windows/tests/test_host_mute.cpp` (fake backend: refcount,
+  restore mix, mid-session device, stale crash records, failure).
+
+Connection points in upstream files:
+
+- `windows/CMakeLists.txt`: `host/fork/HostAudioMute.cpp` in the
+  `host` library sources; `test_host_mute` test target.
+- `windows/host/rtc/Session.h`: include, `hostMute` parameter on
+  `answer`, `setHostMute`, lease/state members.
+- `windows/host/rtc/Session.cpp`: lease follows `syncAudioLocked`,
+  released in `closeSession` and the destructor.
+- `windows/host/rtc/Loopback.cpp`: include + one
+  `fork::refreshHostMute()` call on default-device change.
+- `windows/host/HostSessionRoutes.cpp`: parse `hostMute` in the
+  offer, audio renegotiation, and stream options.
+- `web/app.js`: `hostMute` pref default/normalization + audio
+  renegotiation payload. `web/session.js`: offer payload.
+  `web/panels.js`: `setHostMute` live update. `web/panel-stream.js`:
+  the toggle. `web/i18n.js` / `web/i18n/ko.json`: `panel.hostSound*`
+  strings (recompute `I18N_VERSION` after locale edits).
+
 ## Module: fork update feed
 
 Auto-update behaves exactly like upstream (automatic checks via

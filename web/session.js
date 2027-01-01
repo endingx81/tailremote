@@ -596,6 +596,7 @@ export function initSession({
         displayID: display.id,
         fps: requestFps,
         audio: prefs.audio,
+        hostMute: prefs.hostMute !== false,
         showCursor: false,
         clientId: getClientId(),
       };

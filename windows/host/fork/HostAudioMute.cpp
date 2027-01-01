@@ -1,0 +1,277 @@
+#include "HostAudioMute.h"
+
+#include <windows.h>
+#include <endpointvolume.h>
+#include <mmdeviceapi.h>
+#include <shlobj.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <cstdio>
+
+namespace tv::fork {
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+// COM may already be initialized on this thread in either apartment;
+// only uninitialize when this call took a reference.
+struct ComScope {
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    ~ComScope() {
+        if (SUCCEEDED(hr)) CoUninitialize();
+    }
+};
+
+std::wstring restoreFilePath() {
+    PWSTR local = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)) || !local) {
+        if (local) CoTaskMemFree(local);
+        return {};
+    }
+    std::wstring path(local);
+    CoTaskMemFree(local);
+    path += L"\\TailRemote";
+    CreateDirectoryW(path.c_str(), nullptr);
+    path += L"\\host-mute-restore.txt";
+    return path;
+}
+
+std::string toUtf8(const std::wstring& wide) {
+    if (wide.empty()) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, wide.data(),
+                                         static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
+    if (size <= 0) return {};
+    std::string out(static_cast<size_t>(size), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
+                        out.data(), size, nullptr, nullptr);
+    return out;
+}
+
+std::wstring fromUtf8(const std::string& utf8) {
+    if (utf8.empty()) return {};
+    const int size = MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
+                                         static_cast<int>(utf8.size()), nullptr, 0);
+    if (size <= 0) return {};
+    std::wstring out(static_cast<size_t>(size), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
+                        out.data(), size);
+    return out;
+}
+
+class WasapiMuteBackend final : public HostMuteBackend {
+public:
+    bool listRenderEndpoints(std::vector<HostMuteRecord>& out) override {
+        out.clear();
+        ComScope com;
+        ComPtr<IMMDeviceEnumerator> enumerator;
+        if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                    IID_PPV_ARGS(&enumerator)))) {
+            return false;
+        }
+        ComPtr<IMMDeviceCollection> devices;
+        if (FAILED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &devices))) {
+            return false;
+        }
+        UINT count = 0;
+        if (FAILED(devices->GetCount(&count))) return false;
+        for (UINT i = 0; i < count; ++i) {
+            ComPtr<IMMDevice> device;
+            if (FAILED(devices->Item(i, &device)) || !device) continue;
+            LPWSTR id = nullptr;
+            if (FAILED(device->GetId(&id)) || !id) continue;
+            std::wstring deviceId(id);
+            CoTaskMemFree(id);
+            ComPtr<IAudioEndpointVolume> volume;
+            if (FAILED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL,
+                                         nullptr, reinterpret_cast<void**>(volume.GetAddressOf()))) ||
+                !volume) {
+                continue;
+            }
+            BOOL muted = FALSE;
+            if (FAILED(volume->GetMute(&muted))) continue;
+            out.push_back(HostMuteRecord{deviceId, muted != FALSE});
+        }
+        return true;
+    }
+
+    bool setMute(const std::wstring& deviceId, bool muted) override {
+        ComScope com;
+        ComPtr<IMMDeviceEnumerator> enumerator;
+        if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                    IID_PPV_ARGS(&enumerator)))) {
+            return false;
+        }
+        ComPtr<IMMDevice> device;
+        if (FAILED(enumerator->GetDevice(deviceId.c_str(), &device)) || !device) return false;
+        ComPtr<IAudioEndpointVolume> volume;
+        if (FAILED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL,
+                                     nullptr, reinterpret_cast<void**>(volume.GetAddressOf()))) ||
+            !volume) {
+            return false;
+        }
+        return SUCCEEDED(volume->SetMute(muted ? TRUE : FALSE, nullptr));
+    }
+
+    bool saveRestore(const std::vector<HostMuteRecord>& records) override {
+        const std::wstring path = restoreFilePath();
+        if (path.empty()) return false;
+        std::string body;
+        for (const auto& record : records) {
+            body += record.muted ? '1' : '0';
+            body += '\t';
+            body += toUtf8(record.deviceId);
+            body += '\n';
+        }
+        const std::wstring tmp = path + L".tmp";
+        HANDLE file = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                  FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        DWORD written = 0;
+        const bool ok = WriteFile(file, body.data(), static_cast<DWORD>(body.size()),
+                                  &written, nullptr) &&
+                        written == body.size() && FlushFileBuffers(file);
+        CloseHandle(file);
+        if (!ok) {
+            DeleteFileW(tmp.c_str());
+            return false;
+        }
+        return MoveFileExW(tmp.c_str(), path.c_str(),
+                           MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+    }
+
+    bool loadRestore(std::vector<HostMuteRecord>& out) override {
+        out.clear();
+        const std::wstring path = restoreFilePath();
+        if (path.empty()) return false;
+        HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        std::string body;
+        char buffer[4096];
+        DWORD read = 0;
+        while (ReadFile(file, buffer, sizeof(buffer), &read, nullptr) && read > 0) {
+            body.append(buffer, read);
+        }
+        CloseHandle(file);
+        size_t pos = 0;
+        while (pos < body.size()) {
+            size_t end = body.find('\n', pos);
+            if (end == std::string::npos) end = body.size();
+            const std::string line = body.substr(pos, end - pos);
+            pos = end + 1;
+            if (line.size() < 3 || line[1] != '\t') continue;
+            HostMuteRecord record;
+            record.muted = line[0] == '1';
+            record.deviceId = fromUtf8(line.substr(2));
+            if (!record.deviceId.empty()) out.push_back(std::move(record));
+        }
+        return !out.empty();
+    }
+
+    void clearRestore() override {
+        const std::wstring path = restoreFilePath();
+        if (!path.empty()) DeleteFileW(path.c_str());
+    }
+};
+
+HostMuteController& globalController() {
+    static HostMuteController controller(std::make_unique<WasapiMuteBackend>());
+    return controller;
+}
+
+} // namespace
+
+bool HostMuteController::restoreLocked(const std::vector<HostMuteRecord>& records) {
+    bool allOk = true;
+    for (const auto& record : records) {
+        if (!backend_->setMute(record.deviceId, record.muted)) allOk = false;
+    }
+    return allOk;
+}
+
+bool HostMuteController::acquire() {
+    std::lock_guard lock(mutex_);
+    if (refs_ > 0) {
+        ++refs_;
+        refreshLocked();
+        return true;
+    }
+    // A previous host process may have died while muted; undo that
+    // before taking a fresh snapshot.
+    std::vector<HostMuteRecord> stale;
+    if (backend_->loadRestore(stale) && !stale.empty()) {
+        if (restoreLocked(stale)) backend_->clearRestore();
+    }
+    std::vector<HostMuteRecord> current;
+    if (!backend_->listRenderEndpoints(current) || current.empty()) {
+        std::fprintf(stderr, "HostMute: no active render endpoints to mute\n");
+        return false;
+    }
+    saved_ = current;
+    // Persist before muting: if we crash after this point, the next
+    // acquire restores from this file.
+    backend_->saveRestore(saved_);
+    bool anyMuted = false;
+    for (const auto& record : saved_) {
+        if (backend_->setMute(record.deviceId, true)) anyMuted = true;
+    }
+    if (!anyMuted) {
+        backend_->clearRestore();
+        saved_.clear();
+        std::fprintf(stderr, "HostMute: could not mute any render endpoint\n");
+        return false;
+    }
+    refs_ = 1;
+    return true;
+}
+
+void HostMuteController::refreshLocked() {
+    if (refs_ <= 0) return;
+    std::vector<HostMuteRecord> current;
+    if (!backend_->listRenderEndpoints(current)) return;
+    std::vector<HostMuteRecord> added;
+    for (const auto& record : current) {
+        const bool known = std::any_of(saved_.begin(), saved_.end(), [&](const HostMuteRecord& s) {
+            return s.deviceId == record.deviceId;
+        });
+        if (!known) added.push_back(record);
+    }
+    if (added.empty()) return;
+    saved_.insert(saved_.end(), added.begin(), added.end());
+    backend_->saveRestore(saved_);
+    for (const auto& record : added) backend_->setMute(record.deviceId, true);
+}
+
+void HostMuteController::refresh() {
+    std::lock_guard lock(mutex_);
+    refreshLocked();
+}
+
+void HostMuteController::release() {
+    std::lock_guard lock(mutex_);
+    if (refs_ <= 0) return;
+    if (--refs_ > 0) return;
+    if (restoreLocked(saved_)) {
+        backend_->clearRestore();
+    }
+    // On restore failure the file stays behind so the next acquire
+    // retries the restore instead of snapshotting our own mute.
+    saved_.clear();
+}
+
+void HostMuteLease::setActive(bool active) {
+    if (active == active_) return;
+    if (active) {
+        active_ = globalController().acquire();
+    } else {
+        globalController().release();
+        active_ = false;
+    }
+}
+
+void refreshHostMute() {
+    globalController().refresh();
+}
+
+} // namespace tv::fork

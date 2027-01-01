@@ -217,7 +217,7 @@ int main() {
         if (!ts4.empty() && !ts6.empty()) {
             const std::vector<std::string> dualIps = {ts4, ts6};
             std::string sdp1, err1;
-            CHECK(s.answer(offerVideo, dualIps, false, sdp1, err1));
+            CHECK(s.answer(offerVideo, dualIps, false, false, sdp1, err1));
             const size_t pos4a = sdp1.find("a=candidate:");
             const size_t ip4a = sdp1.find(ts4 + " ", pos4a);
             const size_t ip6a = sdp1.find(ts6 + " ", pos4a);
@@ -225,7 +225,7 @@ int main() {
             CHECK(ip4a != std::string::npos && ip6a != std::string::npos && ip4a < ip6a);
 
             std::string sdp2, err2;
-            CHECK(s.answer(offerWithAudio, dualIps, true, sdp2, err2));
+            CHECK(s.answer(offerWithAudio, dualIps, true, false, sdp2, err2));
             const size_t pos4b = sdp2.find("a=candidate:");
             const size_t ip4b = sdp2.find(ts4 + " ", pos4b);
             const size_t ip6b = sdp2.find(ts6 + " ", pos4b);

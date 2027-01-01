@@ -91,6 +91,7 @@ Session::~Session() {
     const bool hadTransport = (transport_ != nullptr);
     if (hadTransport) http::globalTransferPacer().sessionEnded();
     loopback_.stop();
+    hostMuteLease_.setActive(false);
     std::unique_ptr<VideoPipeline> videoToStop;
     {
         std::lock_guard lock(videoMutex_);
@@ -111,6 +112,7 @@ Session::~Session() {
 
 void Session::closeSession() {
     closed_.store(true, std::memory_order_release);
+    hostMuteLease_.setActive(false);
     input_.close();
 }
 
@@ -253,6 +255,7 @@ void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile, Captur
 }
 
 void Session::syncAudioLocked(bool wantAudio) {
+    audioActive_ = wantAudio;
     if (wantAudio) {
         if (!loopback_.running()) {
             loopback_.start([this](const uint8_t* opusData, size_t len, uint32_t rtpTs48k) {
@@ -261,13 +264,24 @@ void Session::syncAudioLocked(bool wantAudio) {
                 tailrtc_send_audio_packet(transport_, opusData, len, rtpTs48k);
             });
         }
-    } else if (loopback_.running()) {
-        loopback_.stop();
+        // Fork: silence the host speakers while its audio streams to
+        // the viewer. Loopback taps the mix before the endpoint mute
+        // stage, so the captured stream is unaffected.
+        hostMuteLease_.setActive(wantHostMute_);
+    } else {
+        if (loopback_.running()) loopback_.stop();
+        hostMuteLease_.setActive(false);
     }
 }
 
+void Session::setHostMute(bool hostMute) {
+    std::lock_guard lock(negotiation_);
+    wantHostMute_ = hostMute;
+    if (audioActive_) hostMuteLease_.setActive(hostMute);
+}
+
 bool Session::answer(const std::string& offer, const std::vector<std::string>& hostIps, bool audio,
-                     std::string& sdpOut, std::string& errOut,
+                     bool hostMute, std::string& sdpOut, std::string& errOut,
                      const std::string& codec, const std::string& preferredCodec, bool direct,
                      int hevcLevel, int maxWidth, int maxHeight, bool hdr) {
     std::lock_guard lock(negotiation_);
@@ -275,6 +289,7 @@ bool Session::answer(const std::string& offer, const std::vector<std::string>& h
         errOut = "Session is closed";
         return false;
     }
+    wantHostMute_ = hostMute;
     const char* ipPtrs[16];
     size_t ipCount = 0;
     bool allLoopback = true;

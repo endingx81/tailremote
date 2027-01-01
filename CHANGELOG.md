@@ -3,6 +3,16 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.14-fork (endingx81 fork, 2027-01-01)
+
+- Host PC speakers are silenced while its audio streams to the viewer
+  (new "Host PC sound" toggle in the stream panel, off by default).
+  Every active render endpoint is muted for the session and its
+  original mute state is restored when the session ends, including
+  after a host crash (restore records are persisted before muting).
+  WASAPI loopback taps the mix before the endpoint mute stage, so the
+  audio heard on the connecting computer is unaffected.
+
 ## v2.5.13-fork (endingx81 fork, 2027-01-01)
 
 - Resolution and display size mode memory are now explicitly keyed by

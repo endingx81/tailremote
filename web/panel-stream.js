@@ -55,6 +55,7 @@ export function renderStreamPanel({
   getCurrent,
   save,
   setDataSaver,
+  setHostMute,
   refreshHud,
   subscribeRtcStats,
   getLatestRtcStats,
@@ -77,6 +78,17 @@ export function renderStreamPanel({
     if (modeButtons[1]) modeButtons[1].setAttribute('aria-pressed', String(Boolean(isSaver)));
   };
   content.append(el('p', t('panel.streamModeDesc'), 'sub'));
+  segmentedField(
+    content,
+    t('panel.hostSound'),
+    [
+      ['off', t('panel.off')],
+      ['on', t('panel.on')],
+    ],
+    prefs.hostMute === false ? 'on' : 'off',
+    (value) => setHostMute(value === 'off'),
+  );
+  content.append(el('p', t('panel.hostSoundDesc'), 'sub'));
   segmentedField(
     content,
     t('panel.statsHud'),

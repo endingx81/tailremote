@@ -92,6 +92,8 @@
   "panel.auto": "Maxxing",
   "panel.dataSaver": "데이터 절약",
   "panel.streamModeDesc": "가능한 한 선명하고 부드럽게 표시합니다. 데이터 절약 모드는 데이터 사용량을 줄입니다.",
+  "panel.hostSound": "대상 PC 소리",
+  "panel.hostSoundDesc": "끄면 여기서 듣는 동안 대상 PC 스피커가 조용해집니다. 세션이 끝나면 원래 상태로 돌아갑니다.",
   "panel.statsHud": "통계 HUD",
   "panel.off": "끄기",
   "panel.on": "켜기",

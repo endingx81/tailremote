@@ -1,4 +1,4 @@
-export const I18N_VERSION = '9011344a3e65';
+export const I18N_VERSION = 'f35053b2f4d0';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -112,6 +112,8 @@ const EN_DICT = {
   "panel.auto": "Maxxing",
   "panel.dataSaver": "Data Saver",
   "panel.streamModeDesc": "Sharp image with best smoothness when possible. Data Saver uses less bandwidth.",
+  "panel.hostSound": "Host PC sound",
+  "panel.hostSoundDesc": "Off silences the host PC speakers while you listen here. The original state is restored when the session ends.",
   "panel.statsHud": "Stats HUD",
   "panel.off": "Off",
   "panel.on": "On",

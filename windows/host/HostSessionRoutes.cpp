@@ -43,6 +43,7 @@ struct StreamOptions {
     std::optional<int> fps;
     std::optional<int> cap;
     std::optional<bool> showCursor;
+    std::optional<bool> hostMute;
     std::optional<PixelSize> maxSize;
 };
 bool parseStreamOptions(JsonVal body, StreamOptions& out, std::string* err = nullptr) {
@@ -66,6 +67,7 @@ bool parseStreamOptions(JsonVal body, StreamOptions& out, std::string* err = nul
         out.maxSize = PixelSize{static_cast<int>(w.i64()), static_cast<int>(h.i64())};
     }
     if (body["showCursor"].isBool()) out.showCursor = body.boolean("showCursor");
+    if (body["hostMute"].isBool()) out.hostMute = body.boolean("hostMute");
     return true;
 }
 bool parseFiniteDouble(const std::string& raw, double& out) {
@@ -269,7 +271,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         }
         const bool hdr = offer.boolean("hdr", false);
         std::string sdp, ansErr;
-        if (!session->answer(offer.str("sdp"), hostIPs, offer.boolean("audio",false), sdp, ansErr,
+        if (!session->answer(offer.str("sdp"), hostIPs, offer.boolean("audio",false),
+                             offer.boolean("hostMute", true), sdp, ansErr,
                              codec, preferred, isDirect, hevcLevel, maxWidth, maxHeight, hdr)) {
             return failOffer(ansErr.empty() ? "Session offer failed" : ansErr);
         }
@@ -337,6 +340,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             StreamOptions opts;
             std::string parseErr;
             if (!parseStreamOptions(bodyDoc.root(), opts, &parseErr)) return replyError(res, parseErr, 400);
+            if (opts.hostMute) session->setHostMute(*opts.hostMute);
             if (!session->updateStream(opts.fps, opts.cap, opts.showCursor, &parseErr, opts.maxSize)) return replyError(res, parseErr, 400);
             auto doc = MutJsonDoc::object();
             if (opts.maxSize) doc.root().set("maxSizeApplied", true);
@@ -370,7 +374,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             if (!bodyDoc) return replyError(res, "Invalid JSON body", 400);
             if (!bodyDoc["sdp"].isString()) return replyError(res, "Missing sdp", 400);
             std::string sdp, ansErr;
-            if (!session->answer(bodyDoc.root().str("sdp"), hostIPs, true, sdp, ansErr, "", "", sessDirect)) {
+            if (!session->answer(bodyDoc.root().str("sdp"), hostIPs, true,
+                                 bodyDoc.root().boolean("hostMute", true), sdp, ansErr, "", "", sessDirect)) {
                 return replyError(res, ansErr, 400);
             }
             auto outDoc = MutJsonDoc::object();

@@ -45,6 +45,7 @@ function measureViewerHz() {
 const DEFAULTS = {
   dataSaver: false,
   audio: true,
+  hostMute: true,
   touch: 'mouse',
   view: 'fit',
   hud: false,
@@ -198,6 +199,7 @@ function startViewer() {
         await setAudioOffer(activeSession.pc);
         const answer = await api('/api/sessions/' + encodeURIComponent(activeSession.id) + '/audio', 'POST', {
           sdp: activeSession.pc.localDescription.sdp,
+          hostMute: prefs.hostMute !== false,
         });
         if (getCurrent() !== activeSession) return;
         await activeSession.pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
@@ -465,6 +467,7 @@ function startViewer() {
       prefs.dataSaver = oldBitrate === '1' || oldBitrate === '6' || (typeof saved.fps === 'number' && saved.fps <= 30);
     } else {
       prefs.dataSaver = Boolean(prefs.dataSaver);
+    prefs.hostMute = prefs.hostMute !== false;
     }
     prefs.codec = debugCodec;
     // Fork: restore the display size mode (fit / actual) last used for

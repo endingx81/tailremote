@@ -500,6 +500,19 @@ export function installPanels({
     });
   }
 
+  function setHostMute(enabled) {
+    const currentPrefs = getPrefs();
+    if (!currentPrefs) return;
+    currentPrefs.hostMute = Boolean(enabled);
+    save();
+    const session = getCurrent();
+    if (session?.id) {
+      api('/api/sessions/' + encodeURIComponent(session.id) + '/stream', 'POST', {
+        hostMute: currentPrefs.hostMute,
+      }).catch(() => {});
+    }
+  }
+
   $('qualityButton').onclick = () => {
     if (!openPanel(t('toolbar.stream'), $('qualityButton'))) return;
     const streamPanel = renderStreamPanel({
@@ -514,6 +527,7 @@ export function installPanels({
       getCurrent,
       save,
       setDataSaver,
+      setHostMute,
       refreshHud,
       subscribeRtcStats,
       getLatestRtcStats,

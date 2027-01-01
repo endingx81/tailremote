@@ -3,6 +3,7 @@
 #include "Input.h"
 #include "focus/TextFocusProbe.h"
 #include "Loopback.h"
+#include "../fork/HostAudioMute.h"
 #include "RtcMedia.h"
 #include <tailrtc.h>
 #include <atomic>
@@ -59,7 +60,9 @@ public:
                        std::optional<bool> showCursor = std::nullopt,
                        std::optional<std::string> expectedDisplayId = std::nullopt);
     std::string currentDisplayId() const;
+    void setHostMute(bool hostMute);
     bool answer(const std::string& offer, const std::vector<std::string>& hostIps, bool audio,
+                bool hostMute,
                 std::string& sdpOut, std::string& errOut,
                 const std::string& codec = "", const std::string& preferredCodec = "",
                 bool direct = false, int hevcLevel = 0, int maxWidth = 0, int maxHeight = 0,
@@ -95,6 +98,9 @@ private:
     CaptureFitPolicy fitPolicy_{};
     std::unique_ptr<VideoPipeline> video_;
     Loopback loopback_;
+    fork::HostMuteLease hostMuteLease_;
+    bool wantHostMute_ = true;
+    bool audioActive_ = false;
 
     int fps_, maxBitrate_, startBitrate_;
     std::atomic_bool offered_{false};

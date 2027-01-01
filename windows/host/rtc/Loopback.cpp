@@ -1,4 +1,5 @@
 #include "Loopback.h"
+#include "../fork/HostAudioMute.h"
 #include "media/MediaClock.h"
 #include "media/Desktop.h"
 #include "media_clock.h"
@@ -171,6 +172,9 @@ bool Loopback::start(PacketCallback onPacket) {
 
                             while (!stop.stop_requested()) {
                                 if (watcher && watcher->changed()) {
+                                    // Fork: a newly-default endpoint must
+                                    // be muted too while host mute is held.
+                                    fork::refreshHostMute();
                                     switched = true;
                                     break;
                                 }
