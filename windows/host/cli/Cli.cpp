@@ -99,7 +99,7 @@ void printHelp() {
         "                                     Create or resize the virtual display\n"
         "  tailremote display remove          Remove the virtual display\n"
         "  tailremote wake <peer|mac>         Send Wake-on-LAN packet to an offline peer or MAC\n"
-        "  tailremote wake <mac> --to <host> [--port <n>]\n"
+        "  tailremote wake <mac> --to <host> [--port <n[,n...]>]\n"
         "                                     Send Wake-on-LAN packet to a host/IP and port\n"
         "  tailremote --help                  Show this help message\n"
         "\n"
@@ -341,7 +341,7 @@ int runWake(const std::vector<std::string>& args) {
     std::string target;
     std::string broadcastOverride;
     std::string toAddress; // fork: manual WoL target, see FORK.md
-    int toPort = 9;
+    std::vector<uint16_t> toPorts{9};
     for (size_t i = 2; i < args.size(); ++i) {
         const auto& arg = args[i];
         if (arg == "--broadcast") {
@@ -353,16 +353,12 @@ int runWake(const std::vector<std::string>& args) {
         } else if (arg == "--port") {
             if (i + 1 >= args.size()) return fail("Missing port number after --port.");
             const std::string& portText = args[++i];
-            int parsed = 0;
-            auto conv = std::from_chars(portText.data(), portText.data() + portText.size(), parsed);
-            if (conv.ec != std::errc() || conv.ptr != portText.data() + portText.size() ||
-                parsed < 1 || parsed > 65535) {
-                return fail("Invalid port: " + portText + " (expected 1-65535).");
-            }
-            toPort = parsed;
+            std::string parseErr;
+            if (!wol::parseWolPorts(portText, toPorts, &parseErr))
+                return fail(parseErr);
         } else if (arg == "--help" || arg == "-h") {
             std::fputs("Usage: tailremote wake <peer|mac> [--broadcast <ip>]\n"
-                       "       tailremote wake <mac> --to <host> [--port <n>]\n", stdout);
+                       "       tailremote wake <mac> --to <host> [--port <n[,n...]>]\n", stdout);
             std::fflush(stdout);
             return 0;
         } else if (!arg.empty() && arg[0] == '-') {
@@ -379,12 +375,13 @@ int runWake(const std::vector<std::string>& args) {
     if (!toAddress.empty()) {
         // Fork manual target: send straight to address:port from this PC.
         std::string err, resolvedIp;
-        if (!fork::sendWolTarget(toAddress, static_cast<uint16_t>(toPort), target,
+        if (!fork::sendWolTarget(toAddress, toPorts, target,
                                  &err, nullptr, &resolvedIp)) {
             return fail(err.empty() ? "Could not send Wake-on-LAN packet." : err);
         }
-        std::fprintf(stdout, "Wake packet sent to %s:%d (%s).\n",
-                     resolvedIp.empty() ? toAddress.c_str() : resolvedIp.c_str(), toPort,
+        std::fprintf(stdout, "Wake packet sent to %s:%s (%s).\n",
+                     resolvedIp.empty() ? toAddress.c_str() : resolvedIp.c_str(),
+                     wol::formatWolPorts(toPorts).c_str(),
                      wol::normalizeMac(target)->c_str());
         std::fflush(stdout);
         return 0;

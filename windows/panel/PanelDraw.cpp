@@ -656,7 +656,7 @@ static void drawWolSection() {
         const bool waking = tv::fork::wolPanelWaking(int(i));
         std::wstring subtitle = hasFeedback ? feedback
             : waking ? (ko ? L"깨우기 신호 보내는 중..." : L"Sending wake packet...")
-                     : entry.address + L":" + std::to_wstring(entry.port) + L" · " + entry.mac;
+                     : entry.address + L":" + entry.ports + L" · " + entry.mac;
         COLORREF subColor = hasFeedback ? (feedbackError ? warnOrange : good) : muted;
         float dotR = pxf(3.0f);
         auto dotBr = makeBrush(hasFeedback ? subColor : muted);

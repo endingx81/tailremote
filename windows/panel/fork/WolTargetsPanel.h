@@ -22,7 +22,7 @@ constexpr UINT kWolEntriesChangedMessage = WM_APP + 31;
 struct WolPanelEntry {
     std::wstring name;
     std::wstring address; // Host name, DDNS name, or IPv4 address
-    int port = 9;
+    std::wstring ports; // display text, e.g. L"40007, 40009"
     std::wstring mac; // Canonical XX:XX:XX:XX:XX:XX
 };
 

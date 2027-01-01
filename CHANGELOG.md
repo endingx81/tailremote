@@ -3,6 +3,21 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.10-fork (endingx81 fork, 2027-01-01)
+
+- Manual WoL entry ports field now accepts several ports separated by
+  commas (e.g. `40007, 40009` for two router external forwarding
+  ports, one to internal 7 and one to internal 9). The wake signal
+  goes to UDP 7, 9 and every entry port, duplicates removed. Panel,
+  web viewer and CLI (`--port 40007,40009`) all parse the list;
+  invalid values are reported by name. Stored entries keep working:
+  old single-`port` files/localStorage load as a one-port list, and
+  new saves keep `port` (first) alongside the full `ports` list so
+  older versions can still read them.
+- WoL editor input fields no longer have their rounded corners cut
+  off: each field control is clipped to the rounded shape the parent
+  paints, so its square corners cannot paint over the border arc.
+
 ## v2.5.9-fork (endingx81 fork, 2027-01-01)
 
 - Every wake now sends the magic packet to both standard WoL UDP

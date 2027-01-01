@@ -60,14 +60,25 @@ std::optional<std::string> validateWolTarget(const WolTarget& target, bool requi
         return "Address is required (host name, DDNS name, or IP address).";
     if (!validAddressChars(address))
         return "Address must be a host name, DDNS name, or IPv4 address.";
-    if (target.port == 0)
-        return "Port must be between 1 and 65535.";
+    if (target.ports.empty())
+        return "포트를 입력하세요. 여러 개는 쉼표로 구분합니다 (예: 40007, 40009).";
+    for (uint16_t port : target.ports) {
+        if (port == 0)
+            return "포트는 1~65535 사이여야 합니다.";
+    }
     if (!wol::normalizeMac(trim(target.mac)))
         return wol::kInvalidMacMessage;
     return std::nullopt;
 }
 
 bool sendWolTarget(std::string_view address, uint16_t port, std::string_view mac,
+                   std::string* errOut, int* statusOut, std::string* resolvedIpOut) {
+    return sendWolTarget(address, std::vector<uint16_t>{port}, mac, errOut, statusOut,
+                         resolvedIpOut);
+}
+
+bool sendWolTarget(std::string_view address, const std::vector<uint16_t>& entryPorts,
+                   std::string_view mac,
                    std::string* errOut, int* statusOut, std::string* resolvedIpOut) {
     auto fail = [&](const std::string& msg, int status) {
         if (errOut) *errOut = msg;
@@ -76,7 +87,7 @@ bool sendWolTarget(std::string_view address, uint16_t port, std::string_view mac
     };
     WolTarget probe;
     probe.address = trim(address);
-    probe.port = port;
+    probe.ports = entryPorts;
     probe.mac = trim(mac);
     if (auto err = validateWolTarget(probe, false))
         return fail(*err, 400);
@@ -110,9 +121,9 @@ bool sendWolTarget(std::string_view address, uint16_t port, std::string_view mac
     ::freeaddrinfo(results);
     if (!haveDst)
         return fail("Address '" + probe.address + "' has no IPv4 address.", 400);
-    // Send to both standard WoL ports (7 and 9) plus the entry port
-    // when it differs (e.g. a router external forwarding port).
-    const std::vector<uint16_t> ports = wol::wolPorts(port);
+    // Send to both standard WoL ports (7 and 9) plus every entry port
+    // (e.g. router external forwarding ports), duplicates removed.
+    const std::vector<uint16_t> ports = wol::wolPorts(entryPorts);
 
     if (resolvedIpOut) {
         char ipText[INET_ADDRSTRLEN] = {};
@@ -180,8 +191,25 @@ std::vector<WolTarget> loadClientWolTargets() {
         WolTarget t;
         t.name = trim(item.str("name"));
         t.address = trim(item.str("address"));
-        const int64_t port = item.i64("port", 9);
-        t.port = (port >= 1 && port <= 65535) ? static_cast<uint16_t>(port) : 0;
+        // New entries store "ports":[40007,40009]; entries saved by
+        // older versions have a single numeric "port" and keep working.
+        t.ports.clear();
+        item["ports"].forEachArray([&](JsonVal v) {
+            const int64_t port = v.i64(int64_t{0});
+            if (port >= 1 && port <= 65535) {
+                const auto p16 = static_cast<uint16_t>(port);
+                if (std::find(t.ports.begin(), t.ports.end(), p16) == t.ports.end())
+                    t.ports.push_back(p16);
+            }
+        });
+        if (t.ports.empty() && item["port"].isString()) {
+            std::vector<uint16_t> parsed;
+            if (wol::parseWolPorts(item.str("port"), parsed)) t.ports = parsed;
+        }
+        if (t.ports.empty()) {
+            const int64_t port = item.i64("port", 9);
+            if (port >= 1 && port <= 65535) t.ports.push_back(static_cast<uint16_t>(port));
+        }
         auto mac = wol::normalizeMac(trim(item.str("mac")));
         t.mac = mac ? *mac : trim(item.str("mac"));
         if (!validateWolTarget(t, true)) out.push_back(std::move(t));
@@ -208,8 +236,12 @@ bool saveClientWolTargets(const std::vector<WolTarget>& targets, std::string* er
         auto row = arr.pushObj();
         row.set("name", trim(t.name))
            .set("address", trim(t.address))
-           .set("port", t.port)
+           // "port" (first entry port) stays for older versions reading
+           // this file; "ports" is the full list.
+           .set("port", t.ports.front())
            .set("mac", *wol::normalizeMac(trim(t.mac)));
+        auto ports = row.addArr("ports");
+        for (uint16_t port : t.ports) ports.push(int(port));
     }
     const std::string text = doc.dump(true);
 
@@ -243,12 +275,31 @@ void registerWolTargetRoute(http::Server& srv, bool isDirect,
         if (!bodyDoc || !bodyDoc.root().isObject())
             return replyError(res, "Invalid JSON body.", 400);
         const auto body = bodyDoc.root();
-        const int64_t port = body.i64("port", 9);
-        if (port < 1 || port > 65535)
-            return replyError(res, "Port must be between 1 and 65535.", 400);
+        // Accept "ports":[40007,40009], a comma string in "port", or the
+        // legacy single numeric "port".
+        std::vector<uint16_t> ports;
+        body["ports"].forEachArray([&](JsonVal v) {
+            const int64_t port = v.i64(int64_t{0});
+            if (port >= 1 && port <= 65535) {
+                const auto p16 = static_cast<uint16_t>(port);
+                if (std::find(ports.begin(), ports.end(), p16) == ports.end())
+                    ports.push_back(p16);
+            }
+        });
+        if (ports.empty() && body["port"].isString()) {
+            std::string parseErr;
+            if (!wol::parseWolPorts(body.str("port"), ports, &parseErr))
+                return replyError(res, parseErr, 400);
+        }
+        if (ports.empty()) {
+            const int64_t port = body.i64("port", 9);
+            if (port < 1 || port > 65535)
+                return replyError(res, "포트는 1~65535 사이여야 합니다.", 400);
+            ports.push_back(static_cast<uint16_t>(port));
+        }
         std::string err, resolvedIp;
         int status = 500;
-        if (!sendWolTarget(body.str("address"), static_cast<uint16_t>(port), body.str("mac"),
+        if (!sendWolTarget(body.str("address"), ports, body.str("mac"),
                            &err, &status, &resolvedIp)) {
             return replyError(res, err.empty() ? "Could not send Wake-on-LAN packet." : err, status);
         }
@@ -256,8 +307,10 @@ void registerWolTargetRoute(http::Server& srv, bool isDirect,
         out.root().set("ok", true)
                   .set("mac", *wol::normalizeMac(trim(body.str("mac"))))
                   .set("address", trim(body.str("address")))
-                  .set("port", static_cast<uint16_t>(port))
+                  .set("port", ports.front())
                   .set("resolvedIp", resolvedIp);
+        auto outPorts = out.root().addArr("ports");
+        for (uint16_t port : ports) outPorts.push(int(port));
         replyJson(res, out);
     });
 }

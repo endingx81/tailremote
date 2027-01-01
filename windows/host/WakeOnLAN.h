@@ -61,6 +61,79 @@ inline std::vector<uint16_t> wolPorts(uint16_t extraPort = 0) {
     return ports;
 }
 
+// Same union for a manual entry with several ports (e.g. two router
+// external forwarding ports, one to internal 7 and one to internal 9):
+// always 7 and 9, plus every entry port, duplicates removed, order kept.
+inline std::vector<uint16_t> wolPorts(const std::vector<uint16_t>& entryPorts) {
+    std::vector<uint16_t> ports{7, kWolPort};
+    for (uint16_t port : entryPorts) {
+        if (port == 0) continue;
+        bool seen = false;
+        for (uint16_t p : ports) seen = seen || p == port;
+        if (!seen) ports.push_back(port);
+    }
+    return ports;
+}
+
+// Parse a manual-entry port list: one port ("9") or several separated
+// by commas ("40007, 40009"). Whitespace around items is ignored and
+// duplicates are removed. On failure returns false and `errOut` (when
+// given) names the offending value in Korean.
+inline bool parseWolPorts(std::string_view text, std::vector<uint16_t>& out,
+                          std::string* errOut = nullptr) {
+    out.clear();
+    auto fail = [&](const std::string& msg) {
+        if (errOut) *errOut = msg;
+        out.clear();
+        return false;
+    };
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        const size_t comma = text.find(',', pos);
+        std::string_view item = text.substr(
+            pos, comma == std::string_view::npos ? std::string_view::npos : comma - pos);
+        while (!item.empty() && (item.front() == ' ' || item.front() == '\t')) item.remove_prefix(1);
+        while (!item.empty() && (item.back() == ' ' || item.back() == '\t' ||
+                                 item.back() == '\r' || item.back() == '\n'))
+            item.remove_suffix(1);
+        if (item.empty())
+            return fail("포트를 입력하세요. 여러 개는 쉼표로 구분합니다 (예: 40007, 40009).");
+        long value = 0;
+        for (char c : item) {
+            if (c < '0' || c > '9')
+                return fail("포트 '" + std::string(item) +
+                            "'이(가) 올바르지 않습니다. 1~65535 사이 숫자를 쉼표로 "
+                            "구분해 입력하세요 (예: 40007, 40009).");
+            value = value * 10 + (c - '0');
+            if (value > 65535)
+                return fail("포트 '" + std::string(item) +
+                            "'이(가) 범위를 벗어났습니다. 포트는 1~65535 사이여야 합니다.");
+        }
+        if (value < 1)
+            return fail("포트 '" + std::string(item) +
+                        "'이(가) 범위를 벗어났습니다. 포트는 1~65535 사이여야 합니다.");
+        const auto port = static_cast<uint16_t>(value);
+        bool seen = false;
+        for (uint16_t q : out) seen = seen || q == port;
+        if (!seen) out.push_back(port);
+        if (comma == std::string_view::npos) break;
+        pos = comma + 1;
+    }
+    if (out.empty())
+        return fail("포트를 입력하세요. 여러 개는 쉼표로 구분합니다 (예: 40007, 40009).");
+    return true;
+}
+
+// Canonical display/storage text for a port list: "40007, 40009".
+inline std::string formatWolPorts(const std::vector<uint16_t>& ports) {
+    std::string text;
+    for (uint16_t port : ports) {
+        if (!text.empty()) text += ", ";
+        text += std::to_string(port);
+    }
+    return text;
+}
+
 // Pure helpers (no Win32 dependency; unit-testable on any platform)
 // Accepted MAC input formats (case-insensitive, surrounding whitespace
 // ignored): colon 34:5A:60:05:92:C4, hyphen 34-5A-60-05-92-C4 (Windows

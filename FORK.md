@@ -82,6 +82,17 @@ client, never on the host, and are not shared between clients:
   removed, max 3 ports). Help text explains router forwarding is per
   port (one external port to internal 9 is usually enough; port 7
   from outside needs a second rule; LAN/peer relay needs none).
+- Manual entry ports are a list (v2.5.10): the ports field accepts
+  comma-separated values (`40007, 40009`) parsed by
+  `wol::parseWolPorts` (mirrored in `web/fork-wol.js`), and the send
+  union is `wol::wolPorts(entryPorts)` = 7 + 9 + every entry port.
+  Storage stays compatible both ways: old single numeric `port`
+  entries load as a one-port list, new saves write `ports:[...]`
+  plus legacy `port` (first). `/api/wake-target` accepts `ports`
+  array, comma string, or legacy numeric `port`. WoL editor field
+  controls are clipped with `SetWindowRgn` to the parent-painted
+  rounded field shape so square control corners cannot cut the
+  border arc.
 - Help text lives in the panel module (ko/en) and in the web viewer via
   `wolTarget.help` / `wolTarget.helpBody` i18n strings (`web/fork-wol.js`
   toggle section).

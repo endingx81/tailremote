@@ -273,29 +273,59 @@ int main() {
         CHECK(wolPorts(40009) == std::vector<uint16_t>({7, 9, 40009}));
         CHECK(wolPorts(1) == std::vector<uint16_t>({7, 9, 1}));
         CHECK(wolPorts(65535) == std::vector<uint16_t>({7, 9, 65535}));
+        // Entry port list union: 7 + 9 + every entry port, deduped.
+        CHECK(wolPorts(std::vector<uint16_t>{40007, 40009}) ==
+              std::vector<uint16_t>({7, 9, 40007, 40009}));
+        CHECK(wolPorts(std::vector<uint16_t>{9, 40009, 7}) ==
+              std::vector<uint16_t>({7, 9, 40009}));
+        CHECK(wolPorts(std::vector<uint16_t>{}) == std::vector<uint16_t>({7, 9}));
+        // Port list parsing: single, comma list, spaces, duplicates.
+        std::vector<uint16_t> parsed;
+        std::string parseErr;
+        CHECK(parseWolPorts("9", parsed, &parseErr) &&
+              parsed == std::vector<uint16_t>({9}));
+        CHECK(parseWolPorts("40007, 40009", parsed, &parseErr) &&
+              parsed == std::vector<uint16_t>({40007, 40009}));
+        CHECK(parseWolPorts(" 40007 ,40009, 40007 ", parsed, &parseErr) &&
+              parsed == std::vector<uint16_t>({40007, 40009}));
+        CHECK(formatWolPorts(parsed) == "40007, 40009");
+        // Invalid values name the offending item.
+        CHECK(!parseWolPorts("", parsed, &parseErr) && !parseErr.empty());
+        CHECK(!parseWolPorts("40007,,40009", parsed, &parseErr));
+        CHECK(!parseWolPorts("abc", parsed, &parseErr) &&
+              parseErr.find("abc") != std::string::npos);
+        CHECK(!parseWolPorts("40007, 70000", parsed, &parseErr) &&
+              parseErr.find("70000") != std::string::npos);
+        CHECK(!parseWolPorts("0", parsed, &parseErr) &&
+              parseErr.find("0") != std::string::npos);
+        CHECK(!parseWolPorts("-9", parsed, &parseErr));
     }
 
     // Fork manual WoL targets: validation + direct send (client-stored entries)
     {
-        fork::WolTarget good{"Home PC", "example.iptime.org", 9, "AA:BB:CC:11:22:33"};
+        fork::WolTarget good{"Home PC", "example.iptime.org", {9}, "AA:BB:CC:11:22:33"};
         CHECK(!fork::validateWolTarget(good, true));
-        fork::WolTarget noName{"", "192.168.0.255", 9, "AA:BB:CC:11:22:33"};
+        fork::WolTarget noName{"", "192.168.0.255", {9}, "AA:BB:CC:11:22:33"};
         CHECK(fork::validateWolTarget(noName, true).has_value());
         CHECK(!fork::validateWolTarget(noName, false));
-        fork::WolTarget badAddr{"x", "bad host!", 9, "AA:BB:CC:11:22:33"};
+        fork::WolTarget badAddr{"x", "bad host!", {9}, "AA:BB:CC:11:22:33"};
         CHECK(fork::validateWolTarget(badAddr, true).has_value());
-        fork::WolTarget emptyAddr{"x", "  ", 9, "AA:BB:CC:11:22:33"};
+        fork::WolTarget emptyAddr{"x", "  ", {9}, "AA:BB:CC:11:22:33"};
         CHECK(fork::validateWolTarget(emptyAddr, true).has_value());
-        fork::WolTarget badPort{"x", "192.168.0.255", 0, "AA:BB:CC:11:22:33"};
+        fork::WolTarget badPort{"x", "192.168.0.255", {0}, "AA:BB:CC:11:22:33"};
         CHECK(fork::validateWolTarget(badPort, true).has_value());
+        fork::WolTarget multiPort{"x", "192.168.0.255", {40007, 40009}, "AA:BB:CC:11:22:33"};
+        CHECK(!fork::validateWolTarget(multiPort, true));
+        fork::WolTarget noPorts{"x", "192.168.0.255", {}, "AA:BB:CC:11:22:33"};
+        CHECK(fork::validateWolTarget(noPorts, true).has_value());
         // Every accepted MAC format validates as a stored entry.
         for (const char* mac : {"34:5A:60:05:92:C4", "34-5A-60-05-92-C4",
                                 "345A600592C4", "345a.6005.92c4",
                                 " 34-5a-60-05-92-c4 "}) {
-            fork::WolTarget entry{"x", "192.168.0.255", 9, mac};
+            fork::WolTarget entry{"x", "192.168.0.255", {9}, mac};
             CHECK(!fork::validateWolTarget(entry, true));
         }
-        fork::WolTarget badMac{"x", "192.168.0.255", 9, "34:5A-60:05:92:C4"};
+        fork::WolTarget badMac{"x", "192.168.0.255", {9}, "34:5A-60:05:92:C4"};
         auto badMacErr = fork::validateWolTarget(badMac, true);
         CHECK(badMacErr.has_value());
         // The error names the accepted formats (Korean guidance).
@@ -314,6 +344,11 @@ int main() {
         CHECK(status == 400 && !err.empty());
         CHECK(!fork::sendWolTarget("127.0.0.1", 0, "AA:BB:CC:11:22:33", &err, &status));
         CHECK(status == 400);
+        // Multi-port send (7 + 9 + both entry ports) to loopback.
+        CHECK(fork::sendWolTarget("127.0.0.1", std::vector<uint16_t>{40007, 40009},
+                                  "AA:BB:CC:11:22:33", &err, &status, &resolved));
+        CHECK(!fork::sendWolTarget("127.0.0.1", std::vector<uint16_t>{},
+                                   "AA:BB:CC:11:22:33", &err, &status));
     }
 
 

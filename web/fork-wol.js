@@ -29,14 +29,41 @@ function normalizeMac(value) {
   return hex.match(/.{2}/g).join(':');
 }
 
+// Port list input: one port ("9") or several separated by commas
+// ("40007, 40009"), e.g. two router external forwarding ports.
+// Returns {ports:[...]} or {error:'<offending value>'}.
+function parsePorts(value) {
+  const ports = [];
+  for (const raw of String(value ?? '').split(',')) {
+    const item = raw.trim();
+    if (!/^\d+$/.test(item)) return { error: item || String(value ?? '') };
+    const port = Number(item);
+    if (port < 1 || port > 65535) return { error: item };
+    if (!ports.includes(port)) ports.push(port);
+  }
+  return ports.length ? { ports } : { error: String(value ?? '') };
+}
+
+function portsOf(target) {
+  if (Array.isArray(target.ports) && target.ports.length) return target.ports;
+  return Number.isInteger(target.port) ? [target.port] : [9];
+}
+
 function loadTargets() {
   try {
     const parsed = JSON.parse(readStorage('localStorage', STORAGE_KEY) || '[]');
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((x) => x && typeof x.name === 'string' && typeof x.address === 'string' &&
-        typeof x.mac === 'string' && Number.isInteger(x.port))
-      .map((x) => ({ ...x, mac: normalizeMac(x.mac) }))
+        typeof x.mac === 'string' &&
+        (Number.isInteger(x.port) || (Array.isArray(x.ports) && x.ports.length)))
+      // Legacy entries have a single numeric port; normalize to ports[]
+      // and keep port (first) so older versions can still read them.
+      .map((x) => {
+        const ports = portsOf(x).filter((q) => Number.isInteger(q) && q >= 1 && q <= 65535);
+        return { ...x, ports, port: ports[0], mac: normalizeMac(x.mac) };
+      })
+      .filter((x) => x.ports.length)
       .filter((x) => x.mac);
   } catch {
     return [];
@@ -52,7 +79,8 @@ function validate(target) {
   if (target.name.length > 64) return t('wolTarget.errNameLong');
   if (!target.address || target.address.length > 253 || !ADDRESS_RE.test(target.address) ||
       target.address.includes('..')) return t('wolTarget.errAddress');
-  if (!Number.isInteger(target.port) || target.port < 1 || target.port > 65535) {
+  if (!Array.isArray(target.ports) || !target.ports.length ||
+      target.ports.some((q) => !Number.isInteger(q) || q < 1 || q > 65535)) {
     return t('wolTarget.errPort');
   }
   if (!normalizeMac(target.mac)) return t('wolTarget.errMac');
@@ -129,18 +157,19 @@ export function renderWolTargets(content, showToast) {
       const row = el('div', null, 'forkWolRow');
       const meta = el('div', null, 'forkWolMeta');
       meta.append(el('div', target.name, 'forkWolName'),
-        el('div', `${target.address}:${target.port} · ${target.mac.toUpperCase()}`, 'forkWolSub'));
+        el('div', `${target.address}:${portsOf(target).join(', ')} · ${target.mac.toUpperCase()}`, 'forkWolSub'));
       const wake = el('button', t('wol.wake'), 'forkWolBtn forkWolWake');
       wake.type = 'button';
       wake.onclick = async () => {
         wake.disabled = true;
         try {
           const result = await api('/api/wake-target', 'POST', {
-            address: target.address, port: target.port, mac: target.mac,
+            address: target.address, ports: portsOf(target), port: portsOf(target)[0],
+            mac: target.mac,
           });
           showToast?.(t('wolTarget.sent', {
             name: target.name,
-            address: `${result.resolvedIp || target.address}:${target.port}`,
+            address: `${result.resolvedIp || target.address}:${portsOf(target).join(', ')}`,
           }));
         } catch (error) {
           showToast?.(error.detail || error.message || t('wol.failed'));
@@ -176,14 +205,15 @@ export function renderWolTargets(content, showToast) {
 
   function renderForm() {
     formHost.replaceChildren();
-    const current = editing >= 0 ? targets[editing] : { name: '', address: '', port: 9, mac: '' };
+    const current = editing >= 0 ? targets[editing] : { name: '', address: '', ports: [9], mac: '' };
     const form = el('form', null, 'forkWolForm');
     const name = field(t('wolTarget.name'), current.name, { wide: true, input: { autocomplete: 'off', maxLength: 64 } });
     const address = field(t('wolTarget.address'), current.address, {
       input: { autocomplete: 'off', autocapitalize: 'none', spellcheck: false, placeholder: 'example.iptime.org' },
     });
-    const port = field(t('wolTarget.port'), String(current.port), {
-      input: { type: 'number', min: '1', max: '65535', inputMode: 'numeric' },
+    const port = field(t('wolTarget.port'), portsOf(current).join(', '), {
+      wide: true,
+      input: { autocomplete: 'off', inputMode: 'numeric', placeholder: '40007, 40009' },
     });
     const mac = field(t('wolTarget.mac'), current.mac, {
       wide: true,
@@ -203,10 +233,16 @@ export function renderWolTargets(content, showToast) {
     form.append(name.label, address.label, port.label, mac.label, error, actions);
     form.onsubmit = (event) => {
       event.preventDefault();
+      const parsed = parsePorts(port.input.value);
+      if (parsed.error !== undefined) {
+        error.textContent = t('wolTarget.errPortValue', { value: parsed.error });
+        return;
+      }
       const target = {
         name: name.input.value.trim(),
         address: address.input.value.trim(),
-        port: Number(port.input.value),
+        ports: parsed.ports,
+        port: parsed.ports[0],
         mac: normalizeMac(mac.input.value),
       };
       const problem = validate(target);

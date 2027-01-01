@@ -156,8 +156,8 @@ Layout computeLayout(UINT dpi) {
     l.list = rect(32, 54, 424, 102);    // header y28..48; inner 100 = 4 rows of 25
     l.name = rect(124, 168, 328, 30);   // labels x32 w84, fields x124
     l.address = rect(124, 204, 328, 30);
-    l.port = rect(124, 240, 72, 30);    // port + MAC share one row
-    l.mac = rect(284, 240, 168, 30);    // MAC label x212 w64
+    l.port = rect(124, 240, 120, 30);   // port list + MAC share one row
+    l.mac = rect(312, 240, 140, 30);    // MAC label x252 w56
     l.card2 = rect(16, 340, 456, 228);  // y340..568, header y352..372,
     l.setup = rect(32, 420, 424, 88);   // combo y382..412 above it
     return l;                           // buttons y280 / y518, footer y580
@@ -236,6 +236,22 @@ void drawField(HDC dc, RECT rc, HWND control) {
     const bool focused = control && GetFocus() == control;
     drawRounded(dc, rc, spx(8), gTheme.input, focused ? gTheme.accent : gTheme.line,
                 focused ? std::max(2, spx(1)) : std::max(1, spx(1)));
+}
+
+// Clip a field control to the rounded shape its parent paints. Without
+// this the control's square corners paint the input fill over the
+// rounded border arc, so the field corners look cut off. The control
+// sits inset by spx(1), so its radius is the field radius minus that.
+void clipFieldCorners(HWND control, const RECT& field) {
+    if (!control) return;
+    const int inset = std::max(1, spx(1));
+    const int w = int(field.right - field.left) - inset * 2;
+    const int h = int(field.bottom - field.top) - inset * 2;
+    const int radius = std::max(1, spx(8) - inset);
+    // CreateRoundRectRgn's right/bottom are exclusive; +1 keeps the
+    // last row/column inside the region.
+    HRGN region = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius * 2, radius * 2);
+    if (region && !SetWindowRgn(control, region, TRUE)) DeleteObject(region);
 }
 
 void paintMain(HWND hwnd) {
@@ -523,7 +539,7 @@ void refreshList(int select = -1) {
     SendMessageW(gList, LB_RESETCONTENT, 0, 0);
     for (const auto &t : gTargets) {
         std::wstring line = wide(t.name) + L"  (" + wide(t.address) + L":" +
-                            std::to_wstring(t.port) + L", " + wide(t.mac) + L")";
+                            wide(wol::formatWolPorts(t.ports)) + L", " + wide(t.mac) + L")";
         SendMessageW(gList, LB_ADDSTRING, 0, LPARAM(line.c_str()));
     }
     if (select >= 0 && select < int(gTargets.size()))
@@ -538,7 +554,7 @@ void fillForm(int index) {
         const auto &t = gTargets[size_t(index)];
         SetWindowTextW(gName, wide(t.name).c_str());
         SetWindowTextW(gAddress, wide(t.address).c_str());
-        SetWindowTextW(gPort, std::to_wstring(t.port).c_str());
+        SetWindowTextW(gPort, wide(wol::formatWolPorts(t.ports)).c_str());
         SetWindowTextW(gMac, wide(t.mac).c_str());
     } else {
         SetWindowTextW(gName, L"");
@@ -563,13 +579,11 @@ void onSave() {
     t.name = utf8(editText(gName));
     t.address = utf8(editText(gAddress));
     t.mac = utf8(editText(gMac));
-    std::wstring portText = editText(gPort);
-    long port = portText.empty() ? 9 : wcstol(portText.c_str(), nullptr, 10);
-    if (port < 1 || port > 65535) {
-        setStatus(tr(L"Port must be between 1 and 65535.", L"포트는 1~65535 사이여야 합니다."));
+    std::string portErr;
+    if (!wol::parseWolPorts(utf8(editText(gPort)), t.ports, &portErr)) {
+        setStatus(wide(portErr));
         return;
     }
-    t.port = uint16_t(port);
     if (auto err = validateWolTarget(t, true)) {
         setStatus(wide(*err));
         return;
@@ -611,9 +625,9 @@ void onWake() {
     std::thread([t] {
         std::string err, resolved;
         int status = 0;
-        bool ok = sendWolTarget(t.address, t.port, t.mac, &err, &status, &resolved);
+        bool ok = sendWolTarget(t.address, t.ports, t.mac, &err, &status, &resolved);
         std::wstring text = ok ? wide(t.name) + tr(L": wake packet sent to ", L": 깨우기 신호 전송 (") +
-                                     wide(resolved) + L":" + std::to_wstring(t.port) +
+                                     wide(resolved) + L":" + wide(wol::formatWolPorts(t.ports)) +
                                      (gKorean ? L")" : L"")
                                : wide(err);
         // Post back through a heap string; the window may be gone by then.
@@ -771,7 +785,8 @@ const wchar_t *helpText() {
                L"승인이 필요할 수 있습니다. 현재 상태는 버튼 위쪽에 표시됩니다.\r\n"
                L"\r\n"
                L"3) 깨우기 항목 입력\r\n"
-               L"이름, 주소(호스트명/DDNS/IP), 포트(기본 9), MAC 주소를 입력해 항목을 "
+               L"이름, 주소(호스트명/DDNS/IP), 포트(기본 9, 여러 개는 쉼표로 구분해 "
+               L"40007, 40009처럼 입력), MAC 주소를 입력해 항목을 "
                L"추가하세요. 항목은 이 클라이언트에만 저장됩니다. MAC 주소는 깨울 PC에서 "
                L"명령 프롬프트에 ipconfig /all 을 입력하면 '물리적 주소'로 확인할 수 "
                L"있습니다. 하이픈 형식(34-5A-60-05-92-C4) 그대로 붙여넣어도 되고, "
@@ -779,11 +794,13 @@ const wchar_t *helpText() {
                L"\r\n"
                L"4) 외부에서 깨우기 (공유기 포트포워딩)\r\n"
                L"집 밖에서 깨우려면 공유기에 UDP 포트포워딩 규칙이 필요합니다. 깨우기 "
-               L"신호는 UDP 7번과 9번, 그리고 항목에 입력한 포트로 함께 보내지지만, "
-               L"포트포워딩은 포트마다 따로 필요합니다. 보통은 외부 포트 하나(항목 포트와 "
-               L"같게)를 내부 IP 깨울 PC 주소(또는 브로드캐스트 192.168.0.255)의 내부 "
-               L"포트 9로 연결하면 충분하고, 7번까지 쓰려면 외부 7번을 내부 7번으로 "
-               L"연결하는 규칙을 하나 더 추가하세요. 항목 주소에는 공유기 외부 IP나 "
+               L"신호는 UDP 7번과 9번, 그리고 항목에 입력한 모든 포트로 함께 "
+               L"보내지지만, 포트포워딩은 포트마다 따로 필요합니다. 예를 들어 외부 "
+               L"40007을 내부 7로, 외부 40009를 내부 9로 연결하고 항목 포트 칸에 "
+               L"'40007, 40009'라고 입력하면 두 경로 모두로 신호가 갑니다. 보통은 "
+               L"외부 포트 하나를 내부 IP 깨울 PC 주소(또는 브로드캐스트 "
+               L"192.168.0.255)의 내부 포트 9로 연결하면 충분합니다. 항목 주소에는 "
+               L"공유기 외부 IP나 "
                L"DDNS 주소를 넣습니다. 집 안 방송이나 피어 중계로 깨울 때는 "
                L"포트포워딩이 필요 없습니다.\r\n"
                L"\r\n"
@@ -817,18 +834,20 @@ const wchar_t *helpText() {
            L"buttons.\r\n"
            L"\r\n"
            L"3) Add a wake entry\r\n"
-           L"Enter a name, address (hostname/DDNS/IP), port (default 9), and MAC "
+           L"Enter a name, address (hostname/DDNS/IP), ports (default 9; separate "
+           L"several with commas, e.g. 40007, 40009), and MAC "
            L"address. Entries are stored on this client only. Find the MAC on the "
            L"target PC with ipconfig /all ('Physical Address'); the hyphen form "
            L"(34-5A-60-05-92-C4) can be pasted as-is, and colon, plain 12-digit, "
            L"and dot forms are accepted too.\r\n"
            L"\r\n"
            L"4) Wake from outside (router port forwarding)\r\n"
-           L"The wake signal is sent to UDP ports 7 and 9 plus the port in your "
-           L"entry, but port forwarding is needed per port. Usually one rule is "
-           L"enough: external port = the port in your entry, internal IP = the "
-           L"sleeping PC (or broadcast 192.168.0.255), internal port 9. To also "
-           L"use port 7, add a second rule forwarding external 7 to internal 7. "
+           L"The wake signal is sent to UDP ports 7 and 9 plus every port in "
+           L"your entry, but port forwarding is needed per port. For example, "
+           L"forward external 40007 to internal 7 and external 40009 to internal "
+           L"9, and enter '40007, 40009' in the entry ports field. Usually one "
+           L"rule is enough: external port = entry port, internal IP = the "
+           L"sleeping PC (or broadcast 192.168.0.255), internal port 9. "
            L"Use the router's external IP or DDNS name as the entry address. "
            L"Waking by LAN broadcast or peer relay needs no forwarding.\r\n"
            L"\r\n"
@@ -915,6 +934,7 @@ void openHelp(HWND owner) {
         int(field.bottom - field.top) - inset * 2, gHelpWindow, HMENU(INT_PTR(-1)),
         GetModuleHandleW(nullptr), nullptr);
     SendMessageW(gHelpText, WM_SETFONT, WPARAM(gTheme.font), TRUE);
+    clipFieldCorners(gHelpText, field);
     padMultiLineEdit(gHelpText);
     applyControlTheme(gHelpText);
     HWND close = CreateWindowExW(0, L"BUTTON", tr(L"Close", L"닫기"),
@@ -1110,6 +1130,7 @@ void openWolTargetsPanel(HWND owner, bool korean, int selectIndex, bool newEntry
                              field.top + inset, int(field.right - field.left) - inset * 2,
                              int(field.bottom - field.top) - inset * 2, id);
         setFont(c, gTheme.font);
+        clipFieldCorners(c, field);
         centerEditText(c);
         SetWindowSubclass(c, editSubclassProc, 1, 0);
         applyControlTheme(c);
@@ -1135,15 +1156,16 @@ void openWolTargetsPanel(HWND owner, bool korean, int selectIndex, bool newEntry
                         int(gLayout.list.right - gLayout.list.left) - inset * 2,
                         int(gLayout.list.bottom - gLayout.list.top) - inset * 2, IdList);
     setFont(gList, gTheme.font);
+    clipFieldCorners(gList, gLayout.list);
     SendMessageW(gList, LB_SETITEMHEIGHT, 0, spx(25));
     applyControlTheme(gList);
     label(tr(L"Name", L"이름"), 32, 168, 84, 30, gTheme.font);
     gName = edit(gLayout.name, IdName);
     label(tr(L"Address", L"주소"), 32, 204, 84, 30, gTheme.font);
     gAddress = edit(gLayout.address, IdAddress);
-    label(tr(L"Port", L"포트"), 32, 240, 84, 30, gTheme.font);
+    label(tr(L"Ports", L"포트"), 32, 240, 84, 30, gTheme.font);
     gPort = edit(gLayout.port, IdPort);
-    label(tr(L"MAC", L"MAC 주소"), 212, 240, 64, 30, gTheme.font);
+    label(tr(L"MAC", L"MAC 주소"), 252, 240, 56, 30, gTheme.font);
     gMac = edit(gLayout.mac, IdMac);
     gWake = button(tr(L"Wake", L"깨우기"), 32, 280, 98, 32, IdWake, true);
     gSave = button(tr(L"Add", L"추가"), 138, 280, 98, 32, IdSave);
@@ -1168,6 +1190,7 @@ void openWolTargetsPanel(HWND owner, bool korean, int selectIndex, bool newEntry
                                int(gLayout.setup.right - gLayout.setup.left) - inset * 2,
                                int(gLayout.setup.bottom - gLayout.setup.top) - inset * 2, -1);
     setFont(gSetupStatus, gTheme.fontSmall);
+    clipFieldCorners(gSetupStatus, gLayout.setup);
     padMultiLineEdit(gSetupStatus);
     applyControlTheme(gSetupStatus);
     gSetupOn = button(tr(L"Turn WoL on", L"WoL 설정 켜기"), 32, 518, 132, 32, IdSetupOn, true);
@@ -1225,7 +1248,7 @@ std::vector<WolPanelEntry> wolPanelEntries() {
         return cache;
     cache.clear();
     for (const auto &t : loadClientWolTargets())
-        cache.push_back({wide(t.name), wide(t.address), int(t.port), wide(t.mac)});
+        cache.push_back({wide(t.name), wide(t.address), wide(wol::formatWolPorts(t.ports)), wide(t.mac)});
     cacheTime = haveAttr ? attr.ftLastWriteTime : FILETIME{};
     cacheSize = haveAttr ? attr.nFileSizeLow : 0;
     cacheValid = true;
@@ -1246,9 +1269,9 @@ void wakeWolPanelEntry(HWND owner, bool korean, int index) {
     std::thread([owner, korean, index, t] {
         std::string err, resolved;
         int status = 0;
-        bool ok = sendWolTarget(t.address, t.port, t.mac, &err, &status, &resolved);
+        bool ok = sendWolTarget(t.address, t.ports, t.mac, &err, &status, &resolved);
         std::wstring text = ok ? (korean ? L"깨우기 신호 전송 (" : L"Wake packet sent to ") +
-                                     wide(resolved) + L":" + std::to_wstring(t.port) +
+                                     wide(resolved) + L":" + wide(wol::formatWolPorts(t.ports)) +
                                      (korean ? L")" : L"")
                                : wide(err);
         if (int(gCardFeedback.size()) <= index) {
