@@ -1,15 +1,34 @@
 // Fork module (see FORK.md): remember the host resolution last set for
-// each target computer + display on this client only (browser
-// localStorage), and re-apply it automatically on the next connection.
-// The host stores nothing. Key includes location.host so entries stay
-// per target even if several targets share one browser profile origin
-// setup; localStorage itself is already scoped to the target origin.
-import { readStorage, removeStorage, writeStorage } from './api.js';
+// each target computer + display on the CONNECTING computer only. The
+// preference belongs to the client (it is chosen for the client's own
+// screen), so it lives in this browser's localStorage and is keyed by
+// client id + target host + display: the same client keeps a separate
+// entry per target, and a different client keeps its own entries in
+// its own browser storage. The target host stores nothing; it only
+// serves this viewer code, which is why a target still running a
+// version without this module cannot offer the feature at all.
+import { getClientId, readStorage, removeStorage, writeStorage } from './api.js';
 
 const STORAGE_KEY = 'tailremote.fork.resolutions';
 
-export function resolutionKey(hostKey, displayId) {
+export function resolutionKey(hostKey, displayId, clientId = getClientId()) {
+  return 'client:' + String(clientId || '') +
+    '|target:' + String(hostKey || '') +
+    '|display:' + String(displayId || '');
+}
+
+function legacyResolutionKey(hostKey, displayId) {
   return String(hostKey || '') + '|' + String(displayId || '');
+}
+
+// Entries saved before the client id became part of the key still
+// belong to this client browser, so loading falls back to them.
+function findSaved(all, hostKey, displayId, clientId) {
+  const exact = validResolution(all[resolutionKey(hostKey, displayId, clientId)]);
+  if (exact) return exact;
+  const legacy = validResolution(all[legacyResolutionKey(hostKey, displayId)]);
+  if (legacy) return legacy;
+  return null;
 }
 
 export function validResolution(value) {
@@ -39,43 +58,47 @@ export function resolutionAliases(display) {
   return display?.isVirtual ? ['virtual'] : [];
 }
 
-export function loadSavedResolution(hostKey, displayId, aliases = []) {
+export function loadSavedResolution(hostKey, displayId, aliases = [], clientId = getClientId()) {
   const all = loadAll();
   for (const id of [displayId, ...aliases]) {
-    const saved = validResolution(all[resolutionKey(hostKey, id)]);
+    const saved = findSaved(all, hostKey, id, clientId);
     if (saved) return saved;
   }
   return null;
 }
 
-export function saveResolution(hostKey, displayId, resolution, aliases = []) {
+export function saveResolution(hostKey, displayId, resolution, aliases = [], clientId = getClientId()) {
   const valid = validResolution(resolution);
   if (!valid || !displayId) return false;
   const all = loadAll();
   for (const id of [displayId, ...aliases, 'last']) {
-    all[resolutionKey(hostKey, id)] = valid;
+    all[resolutionKey(hostKey, id, clientId)] = valid;
+    delete all[legacyResolutionKey(hostKey, id)];
   }
   writeStorage('localStorage', STORAGE_KEY, JSON.stringify(all));
   return true;
 }
 
-export function clearSavedResolution(hostKey, displayId, aliases = []) {
+export function clearSavedResolution(hostKey, displayId, aliases = [], clientId = getClientId()) {
   const all = loadAll();
-  const cleared = loadSavedResolution(hostKey, displayId, aliases);
+  const cleared = loadSavedResolution(hostKey, displayId, aliases, clientId);
   let changed = false;
   for (const id of [displayId, ...aliases, 'last']) {
-    const key = resolutionKey(hostKey, id);
-    if (key in all) {
-      delete all[key];
-      changed = true;
+    for (const key of [resolutionKey(hostKey, id, clientId), legacyResolutionKey(hostKey, id)]) {
+      if (key in all) {
+        delete all[key];
+        changed = true;
+      }
     }
   }
   // Drop stale entries under old display ids for the same resolution, so
   // restoring cannot resurrect it if an old id comes back.
   if (cleared) {
-    const prefix = String(hostKey || '') + '|';
+    const clientPrefix = 'client:' + String(clientId || '') +
+      '|target:' + String(hostKey || '') + '|';
+    const legacyPrefix = String(hostKey || '') + '|';
     for (const key of Object.keys(all)) {
-      if (!key.startsWith(prefix)) continue;
+      if (!key.startsWith(clientPrefix) && !key.startsWith(legacyPrefix)) continue;
       const value = validResolution(all[key]);
       if (value && value.width === cleared.width && value.height === cleared.height &&
           value.hiDPI === cleared.hiDPI) {

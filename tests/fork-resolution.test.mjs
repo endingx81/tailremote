@@ -170,3 +170,61 @@ test('verify loop gives up instead of spamming a rejecting host', () => {
     'reapply',
   );
 });
+
+test('saved resolution is keyed by connecting client + target', () => {
+  const prev = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const storage = createMemoryStorage();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: storage,
+  });
+  try {
+    // Client A chooses 2560x1440 for mypc; client B (its own screen)
+    // chooses 1920x1080 for the same target. Entries must not collide:
+    // the preference belongs to the connecting computer.
+    saveResolution('mypc:7443', 'DISPLAY1', { width: 2560, height: 1440 }, [], 'client-a');
+    saveResolution('mypc:7443', 'DISPLAY1', { width: 1920, height: 1080 }, [], 'client-b');
+    assert.deepEqual(loadSavedResolution('mypc:7443', 'DISPLAY1', [], 'client-a'),
+      { width: 2560, height: 1440, hiDPI: false });
+    assert.deepEqual(loadSavedResolution('mypc:7443', 'DISPLAY1', [], 'client-b'),
+      { width: 1920, height: 1080, hiDPI: false });
+    // Same client, other target: separate entry.
+    assert.equal(loadSavedResolution('minipc:7443', 'DISPLAY1', [], 'client-a'), null);
+    // The stored key names the client explicitly.
+    const stored = JSON.parse(storage.getItem('tailremote.fork.resolutions'));
+    assert.ok(Object.keys(stored).some((k) =>
+      k === 'client:client-a|target:mypc:7443|display:DISPLAY1'));
+    // Clearing client A's entry leaves client B's untouched.
+    clearSavedResolution('mypc:7443', 'DISPLAY1', [], 'client-a');
+    assert.equal(loadSavedResolution('mypc:7443', 'DISPLAY1', [], 'client-a'), null);
+    assert.deepEqual(loadSavedResolution('mypc:7443', 'DISPLAY1', [], 'client-b'),
+      { width: 1920, height: 1080, hiDPI: false });
+  } finally {
+    if (prev) Object.defineProperty(globalThis, 'localStorage', prev);
+    else delete globalThis.localStorage;
+  }
+});
+
+test('legacy pre-client-key entries still load on this client', () => {
+  const prev = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const storage = createMemoryStorage();
+  storage.setItem('tailremote.fork.resolutions', JSON.stringify({
+    'mypc:7443|DISPLAY1': { width: 1600, height: 900, hiDPI: false },
+  }));
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: storage,
+  });
+  try {
+    assert.deepEqual(loadSavedResolution('mypc:7443', 'DISPLAY1', [], 'client-a'),
+      { width: 1600, height: 900, hiDPI: false });
+    // Saving migrates the entry to the client key.
+    saveResolution('mypc:7443', 'DISPLAY1', { width: 1600, height: 900 }, [], 'client-a');
+    const stored = JSON.parse(storage.getItem('tailremote.fork.resolutions'));
+    assert.equal('mypc:7443|DISPLAY1' in stored, false);
+    assert.ok('client:client-a|target:mypc:7443|display:DISPLAY1' in stored);
+  } finally {
+    if (prev) Object.defineProperty(globalThis, 'localStorage', prev);
+    else delete globalThis.localStorage;
+  }
+});

@@ -54,3 +54,13 @@ test('invalid view modes are rejected', () => {
   assert.deepEqual(viewAliases({ isVirtual: false }), []);
   assert.deepEqual(viewAliases(null), []);
 });
+
+test('display size mode is keyed by connecting client + target', () => {
+  withStorage(() => {
+    saveView('mypc:7443', 'DISPLAY1', 'actual', [], 'client-a');
+    saveView('mypc:7443', 'DISPLAY1', 'fit', [], 'client-b');
+    assert.deepEqual(loadSavedView('mypc:7443', 'DISPLAY1', [], 'client-a'), { mode: 'actual' });
+    assert.deepEqual(loadSavedView('mypc:7443', 'DISPLAY1', [], 'client-b'), { mode: 'fit' });
+    assert.equal(loadSavedView('minipc:7443', 'DISPLAY1', [], 'client-a'), null);
+  });
+});

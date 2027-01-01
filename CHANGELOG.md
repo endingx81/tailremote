@@ -3,6 +3,16 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.13-fork (endingx81 fork, 2027-01-01)
+
+- Resolution and display size mode memory are now explicitly keyed by
+  connecting client + target computer + display. The preference
+  belongs to the client (chosen for the client's own screen) and is
+  stored only in the connecting browser's localStorage; the target
+  host stores nothing and only serves the viewer code. Entries saved
+  before the client id became part of the key still load and migrate
+  on the next save.
+
 ## v2.5.12-fork (endingx81 fork, 2027-01-01)
 
 - Resolution memory verification no longer ends after one check. The

@@ -139,11 +139,22 @@ Connection points in upstream files:
 ## Module: per-target resolution memory
 
 The viewer remembers the host resolution last set for each target
-computer + display on this client only and re-applies it on the next
-connection (`web/fork-resolution.js`, localStorage key
-`tailremote.fork.resolutions`, entries keyed by `location.host` +
-display id, plus `virtual`/`last` alias entries so a display whose id
-changed between connections still matches). Connection points:
+computer + display on the CONNECTING computer only and re-applies it
+on the next connection (`web/fork-resolution.js`, localStorage key
+`tailremote.fork.resolutions`). The preference belongs to the client
+(it is chosen for the client's own screen), so entries are keyed by
+client id + target `location.host` + display id: one client keeps a
+separate entry per target, and another client keeps its own entries
+in its own browser storage. The target host stores nothing; it only
+serves the viewer code, so a target still running a version without
+this module cannot offer the feature until it is updated once. A
+viewer shell hosted elsewhere (e.g. ai-open.kr) cannot remove that
+dependency today: the host auth layer requires same-origin `Origin`
+on every non-GET request and sends no CORS headers, so a
+cross-origin page cannot even log in, and relaxing that would itself
+require a host update plus a wider auth surface. Entries also carry
+`virtual`/`last` aliases so a display whose id changed between
+connections still matches, and pre-client-key entries still load. Connection points:
 `web/display-mode.js` saves on a successful mode change and on
 virtual-display creation, and clears on restore; `web/panels.js` and
 `web/app.js` save on virtual-display creation; `web/app.js`
@@ -163,8 +174,9 @@ Tests: `tests/fork-resolution.test.mjs`.
 
 The viewer display size mode (fit / actual pixels) is remembered per
 target computer + display on this client only (`web/fork-view.js`,
-localStorage key `tailremote.fork.views`, same host + display id +
-`virtual`/`last` alias shape as resolution memory). Upstream already
+localStorage key `tailremote.fork.views`, same client id + target
+host + display id + `virtual`/`last` alias shape as resolution
+memory, stored on the connecting computer only). Upstream already
 saved the mode per display id in the display prefs; the fork entry
 wins on restore and the upstream value is migrated into it, so the
 mode survives a changed display id. Connection points:
