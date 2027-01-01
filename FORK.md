@@ -36,11 +36,24 @@ client, never on the host, and are not shared between clients:
   still the only open wake route and `/api/wake-target` stays behind auth.
 - CLI: `tailremote wake <mac> --to <host> [--port <n>]` sends directly
   from the CLI PC.
+- This PC's WoL settings (`windows/host/fork/WolSetup.{h,cpp}`, panel UI in
+  `WolTargetsPanel.cpp`): reads wired adapters, WakeOnMagicPacket driver
+  property, `powercfg /devicequery wake_armed`, and Fast Startup
+  (HiberbootEnabled) without admin rights. "Turn WoL on/off" runs one
+  elevated PowerShell helper (UAC for that action only) that sets
+  WakeOnMagicPacket, `powercfg /deviceenablewake|devicedisablewake`, and
+  HiberbootEnabled, writing per-step OK/FAIL lines the panel displays;
+  state is re-read after applying. BIOS/UEFI WoL is help-text only.
+- Help text lives in the panel module (ko/en) and in the web viewer via
+  `wolTarget.help` / `wolTarget.helpBody` i18n strings (`web/fork-wol.js`
+  toggle section).
 
 Connection points in upstream files:
 
-- `windows/CMakeLists.txt`: `host/fork/WolTargets.cpp` in the `host`
-  library sources; `panel/fork/WolTargetsPanel.cpp` in the `TailRemote`
+- `windows/CMakeLists.txt`: `host/fork/WolTargets.cpp` +
+  `host/fork/WolSetup.cpp` in the `host`
+  library sources (host also links `iphlpapi shell32` for the setup
+  module); `panel/fork/WolTargetsPanel.cpp` in the `TailRemote`
   executable sources.
 - `windows/host/HostRoutes.cpp`: include + one
   `fork::registerWolTargetRoute(srv, isDirect, local)` call.

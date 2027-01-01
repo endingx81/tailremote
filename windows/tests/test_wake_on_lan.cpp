@@ -1,4 +1,5 @@
 #include "WakeOnLAN.h"
+#include "fork/WolSetup.h"
 #include "fork/WolTargets.h"
 #ifdef _WIN32
 #include "Tailnet.h"
@@ -253,6 +254,45 @@ int main() {
         CHECK(status == 400);
     }
 
+
+    // Fork WoL setup: script generation + wake_armed parsing (no system changes)
+    {
+        CHECK(fork::psQuote(L"Ethernet") == L"'Ethernet'");
+        CHECK(fork::psQuote(L"O'Brien") == L"'O''Brien'");
+        std::wstring on = fork::buildWolSetupScript(L"Ethernet", L"Realtek Gaming 2.5GbE",
+                                                    true, L"C:\\Temp\\r.txt");
+        CHECK(on.find(L"Set-NetAdapterAdvancedProperty -Name 'Ethernet'") != std::wstring::npos);
+        CHECK(on.find(L"*WakeOnMagicPacket") != std::wstring::npos);
+        CHECK(on.find(L"-RegistryValue '1'") != std::wstring::npos);
+        CHECK(on.find(L"powercfg.exe /deviceenablewake 'Realtek Gaming 2.5GbE'") !=
+              std::wstring::npos);
+        CHECK(on.find(L"HiberbootEnabled -Value 0") != std::wstring::npos);
+        CHECK(on.find(L"Out-File -FilePath 'C:\\Temp\\r.txt'") != std::wstring::npos);
+        std::wstring off = fork::buildWolSetupScript(L"Ethernet", L"Realtek Gaming 2.5GbE",
+                                                     false, L"C:\\Temp\\r.txt");
+        CHECK(off.find(L"-RegistryValue '0'") != std::wstring::npos);
+        CHECK(off.find(L"/devicedisablewake") != std::wstring::npos);
+        CHECK(off.find(L"HiberbootEnabled -Value 1") != std::wstring::npos);
+
+        std::wstring armed = L"Realtek Gaming 2.5GbE Family Controller\r\n"
+                             L"HID-compliant mouse\r\n";
+        CHECK(fork::wakeArmedLists(armed, L"Realtek Gaming 2.5GbE Family Controller"));
+        CHECK(fork::wakeArmedLists(armed, L"realtek gaming 2.5gbe family controller"));
+        CHECK(!fork::wakeArmedLists(armed, L"Realtek Gaming 2.5GbE"));
+        CHECK(!fork::wakeArmedLists(armed, L""));
+        CHECK(!fork::wakeArmedLists(L"", L"Realtek Gaming 2.5GbE Family Controller"));
+    }
+
+
+        // Read-only status query against this machine (changes nothing).
+        fork::WolSetupStatus status = fork::queryWolSetupStatus();
+        std::printf("wol setup: fastStartup=%d adapters=%zu error=%ls\n", status.fastStartup,
+                    status.adapters.size(), status.error.c_str());
+        for (const auto &a : status.adapters)
+            std::printf("  %ls | %ls | %ls up=%d magic=%d armedKnown=%d armed=%d note=%ls\n",
+                        a.friendlyName.c_str(), a.description.c_str(), a.mac.c_str(),
+                        a.up ? 1 : 0, a.magicPacket, a.wakeArmedKnown ? 1 : 0,
+                        a.wakeArmed ? 1 : 0, a.note.c_str());
     std::printf("test_wake_on_lan: ALL %d CHECKS PASSED\n", g_checks);
     return 0;
 }

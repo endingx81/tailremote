@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-set(TAILREMOTE_VERSION "2.5.3" CACHE STRING "Release version (e.g. 1.0.2 or v1.0.2)")
+set(TAILREMOTE_VERSION "2.5.4" CACHE STRING "Release version (e.g. 1.0.2 or v1.0.2)")
 string(REGEX REPLACE "^[vV]" "" _tv_ver "${TAILREMOTE_VERSION}")
 if(_tv_ver MATCHES "^([0-9]+\\.[0-9]+\\.[0-9]+)")
   set(TV_NUMERIC_VERSION "${CMAKE_MATCH_1}")
@@ -151,6 +151,7 @@ add_library(host STATIC
   host/Firewall.cpp
   host/WakeOnLAN.cpp
   host/fork/WolTargets.cpp
+  host/fork/WolSetup.cpp
   host/I18n.cpp
   host/updater/Updater.cpp
   host/updater/UpdaterApply.cpp
@@ -159,7 +160,7 @@ add_library(host STATIC
 )
 add_subdirectory(../shared/auth password_auth)
 target_link_libraries(host PUBLIC password_auth)
-target_link_libraries(host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi cfgmgr32 newdev windowscodecs powrprof)
+target_link_libraries(host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi cfgmgr32 newdev windowscodecs powrprof iphlpapi shell32)
 
 add_executable(TailRemote WIN32
   host/Main.cpp

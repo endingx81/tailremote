@@ -3,6 +3,17 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.4-fork (endingx81 fork, 2027-01-01)
+
+- Wake-on-LAN setup in the Windows panel WoL window: shows wired adapter
+  magic-packet wake state, device wake arming, and Fast Startup state, and
+  a "Turn WoL on" button applies all three (administrator approval for
+  that action only), with per-step results and a turn-off undo. BIOS/UEFI
+  WoL still has to be enabled in firmware setup.
+- Wake-on-LAN help in the panel WoL window and the web viewer (Korean and
+  English): BIOS, Windows settings, entry fields and MAC lookup, router
+  UDP port forwarding, peer wake, and troubleshooting.
+
 ## v2.5.3-fork (endingx81 fork, 2027-01-01)
 
 - Manual Wake-on-LAN targets: save name/address/port/MAC entries on the

@@ -64,6 +64,9 @@ function injectStyle() {
       border-radius: 8px; padding: 8px; font-size: 13px; min-width: 0; }
     .forkWolError { color: #f87171; font-size: 12px; min-height: 14px; }
     .forkWolActions { display: flex; gap: 8px; justify-content: flex-end; }
+    .forkWolHelp { white-space: pre-line; color: var(--ink); font-size: 12px; line-height: 1.55;
+      border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--surface);
+      max-height: 46vh; overflow-y: auto; }
   `;
   document.head.append(style);
 }
@@ -84,6 +87,14 @@ export function renderWolTargets(content, showToast) {
 
   const root = el('div', null, 'forkWol');
   root.append(el('div', t('wolTarget.note'), 'forkWolNote'));
+  const helpBtn = el('button', t('wolTarget.help'), 'forkWolBtn');
+  helpBtn.type = 'button';
+  const helpBody = el('div', t('wolTarget.helpBody'), 'forkWolHelp');
+  helpBody.hidden = true;
+  helpBtn.onclick = () => { helpBody.hidden = !helpBody.hidden; };
+  const helpRow = el('div', null, 'forkWolActions');
+  helpRow.append(helpBtn);
+  root.append(helpRow, helpBody);
   const list = el('div', null, 'forkWol');
   const formHost = el('div');
   root.append(list, formHost);
