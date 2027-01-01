@@ -3,6 +3,27 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.8-fork (endingx81 fork, 2027-01-01)
+
+- WoL setup no longer just fails when the network driver does not
+  expose WakeOnMagicPacket (Microsoft inbox driver on some Realtek
+  NICs, where the CIM property query itself errors): it falls back to
+  writing the driver class registry key matched by adapter GUID,
+  writing only keywords the driver registers under Ndi\params as
+  supported. If no keyword is registered the value is still written
+  but reported as a warning, and the status box explains the inbox
+  driver may ignore it and the official vendor (e.g. Realtek) driver
+  is needed. Full per-step results, including long failure messages,
+  now show in the scrollable WoL settings box instead of the
+  truncated footer.
+- The viewer remembers the host resolution last set for each target
+  computer + display on this client (browser localStorage, key
+  `tailremote.fork.resolutions`) and re-applies it automatically on
+  the next connection, before the session starts. Changing the
+  resolution updates the saved value; restoring the original mode
+  forgets it. If the host rejects the saved mode, the current mode
+  is kept.
+
 ## v2.5.7-fork (endingx81 fork, 2027-01-01)
 
 - WoL devices now live in the panel main window: a WoL section below

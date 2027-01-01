@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import { applyDomI18n, t } from './i18n.js';
+import { clearSavedResolution, saveResolution } from './fork-resolution.js';
 
 const size = (width, height) => width + ' × ' + height;
 let displayModeVersion = 0;
@@ -252,6 +253,10 @@ export function displayModeControls(content, id, onChange, initialHost) {
             ? { width: display.width, height: display.height, hiDPI: nextScale === '2' }
             : target();
       display = await api(path, 'POST', body);
+      // Fork: remember this target's resolution for the next connection;
+      // restoring the original mode forgets it again.
+      if (action === 'restore') clearSavedResolution(location.host, id);
+      else saveResolution(location.host, id, body);
       bumpDisplayModeVersion();
       if (active()) {
         if (action === 'scale') customScale = nextScale;
@@ -344,6 +349,10 @@ export function windowsDisplayModes(content, display, onChange, sessionID) {
     try {
       const prevId = display.id;
       display = await api(displayBase() + '/mode','POST',{...body,sessionID:sessionID()});
+      // Fork: remember this target's resolution for the next connection;
+      // restoring the original mode forgets it again.
+      if (body.restore) clearSavedResolution(location.host, display.id);
+      else saveResolution(location.host, display.id, body);
       bumpDisplayModeVersion();
       if (display.isVirtual) {
         winModesCache.delete(prevId);

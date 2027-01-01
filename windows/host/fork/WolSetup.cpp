@@ -49,7 +49,8 @@ bool isVirtualAdapter(const std::wstring &friendly, const std::wstring &descript
 }
 
 // WakeOnMagicPacket advanced property from the adapter driver class key.
-int readMagicPacket(const std::wstring &adapterGuid, std::wstring *note) {
+int readMagicPacket(const std::wstring &adapterGuid, std::wstring *note,
+                    bool *exposes = nullptr, std::wstring *provider = nullptr) {
     const wchar_t *classPath =
         L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e972-e325-11ce-bfc1-08002be10318}";
     HKEY cls = nullptr;
@@ -67,11 +68,33 @@ int readMagicPacket(const std::wstring &adapterGuid, std::wstring *note) {
         if (RegOpenKeyExW(cls, sub, 0, KEY_READ, &key) != ERROR_SUCCESS) continue;
         std::wstring guid = regString(key, L"NetCfgInstanceId");
         if (!guid.empty() && iequals(guid, adapterGuid)) {
+            if (provider) *provider = regString(key, L"ProviderName");
+            // The driver only honors the value when it registers the
+            // keyword under Ndi\params; the Microsoft inbox driver for
+            // some Realtek NICs does not, which is why the CIM property
+            // query fails there instead of merely reading "off".
+            HKEY params = nullptr;
+            bool exposed = false;
+            if (RegOpenKeyExW(key, L"Ndi\\params", 0, KEY_READ, &params) == ERROR_SUCCESS) {
+                for (const wchar_t *kw : {L"*WakeOnMagicPacket", L"WakeOnMagicPacket",
+                                          L"S5WakeOnLan"}) {
+                    HKEY kwKey = nullptr;
+                    if (RegOpenKeyExW(params, kw, 0, KEY_READ, &kwKey) == ERROR_SUCCESS) {
+                        exposed = true;
+                        RegCloseKey(kwKey);
+                        break;
+                    }
+                }
+                RegCloseKey(params);
+            }
+            if (exposes) *exposes = exposed;
             std::wstring v = regString(key, L"*WakeOnMagicPacket");
             if (v.empty()) v = regString(key, L"WakeOnMagicPacket");
             if (v == L"1") result = 1;
             else if (v == L"0") result = 0;
-            else if (note) *note = L"WakeOnMagicPacket property not exposed by driver";
+            else if (note)
+                *note = exposed ? L"WakeOnMagicPacket value not set yet"
+                                : L"driver does not expose WakeOnMagicPacket";
             RegCloseKey(key);
             break;
         }
@@ -193,7 +216,8 @@ bool wakeArmedLists(const std::wstring &powercfgOutput, const std::wstring &devi
 
 std::wstring buildWolSetupScript(const std::wstring &friendlyName,
                                  const std::wstring &description, bool enable,
-                                 const std::wstring &resultPath) {
+                                 const std::wstring &resultPath,
+                                 const std::wstring &adapterGuid) {
     const wchar_t *value = enable ? L"1" : L"0";
     const wchar_t *display = enable ? L"Enabled" : L"Disabled";
     const wchar_t *powercfg = enable ? L"/deviceenablewake" : L"/devicedisablewake";
@@ -210,12 +234,42 @@ std::wstring buildWolSetupScript(const std::wstring &friendlyName,
          L" -NoRestart -ErrorAction Stop; $done = $true; break } catch {}\n";
     s += L"  }\n";
     s += L"  if (-not $done) {\n";
-    s += L"    Set-NetAdapterAdvancedProperty -Name " + psQuote(friendlyName) +
+    s += L"    try { Set-NetAdapterAdvancedProperty -Name " + psQuote(friendlyName) +
          L" -DisplayName 'Wake on Magic Packet' -DisplayValue " + psQuote(display) +
-         L" -NoRestart -ErrorAction Stop\n";
+         L" -NoRestart -ErrorAction Stop; $done = $true } catch { $cimErr = $_.Exception.Message }\n";
     s += L"  }\n";
-    s += L"  $lines += 'OK|magic'\n";
-    s += L"} catch { $lines += 'FAIL|magic|' + $_.Exception.Message }\n";
+    s += L"  if ($done) { $lines += 'OK|magic' } else { throw $cimErr }\n";
+    s += L"} catch {\n";
+    // Fallback: write the driver class registry key directly. The CIM
+    // property query fails outright when the driver does not register
+    // the keyword (Microsoft inbox driver on some Realtek NICs). Only
+    // keys the driver registers under Ndi\\params count as supported;
+    // writing an unregistered key is reported as WARN because an inbox
+    // driver may simply ignore it (official vendor driver needed).
+    s += L"  $cimErr = $_.Exception.Message\n";
+    s += L"  try {\n";
+    s += L"    $classPath = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e972-e325-11ce-bfc1-08002be10318}'\n";
+    s += L"    $inst = $null\n";
+    s += L"    foreach ($sub in Get-ChildItem $classPath -ErrorAction Stop) {\n";
+    s += L"      $p = Get-ItemProperty $sub.PSPath -ErrorAction SilentlyContinue\n";
+    s += L"      if ($p.NetCfgInstanceId -eq " + psQuote(adapterGuid) + L") { $inst = $sub; break }\n";
+    s += L"    }\n";
+    s += L"    if (-not $inst) { throw 'adapter driver registry key not found' }\n";
+    s += std::wstring(L"    $supported = @()\n");
+    s += L"    foreach ($kw in @('*WakeOnMagicPacket', 'WakeOnMagicPacket', 'S5WakeOnLan', '*WakeOnPattern')) {\n";
+    s += L"      if (Test-Path (Join-Path $inst.PSPath ('Ndi\\params\\' + $kw))) { $supported += $kw }\n";
+    s += L"    }\n";
+    s += L"    if ($supported.Count -gt 0) {\n";
+    s += L"      foreach ($kw in $supported) { Set-ItemProperty -Path $inst.PSPath -Name $kw -Value " +
+         psQuote(value) + L" -ErrorAction Stop }\n";
+    s += L"      $lines += 'OK|magic|registry fallback: ' + ($supported -join ', ')\n";
+    s += L"    } else {\n";
+    s += L"      Set-ItemProperty -Path $inst.PSPath -Name '*WakeOnMagicPacket' -Value " +
+         psQuote(value) + L" -ErrorAction Stop\n";
+    s += L"      $lines += 'WARN|magic|driver-not-exposed: ' + $cimErr\n";
+    s += L"    }\n";
+    s += L"  } catch { $lines += 'FAIL|magic|' + $cimErr + ' / registry: ' + $_.Exception.Message }\n";
+    s += L"}\n";
     // 2. Device wake arming.
     s += L"try {\n";
     s += std::wstring(L"  & powercfg.exe ") + powercfg + L" " + psQuote(description) + L"\n";
@@ -279,7 +333,9 @@ WolSetupStatus queryWolSetupStatus() {
             if (len > 1)
                 MultiByteToWideChar(CP_ACP, 0, adapter->AdapterName, -1, guid.data(), len);
         }
-        info.magicPacket = readMagicPacket(guid, &info.note);
+        info.guid = guid;
+        info.magicPacket =
+            readMagicPacket(guid, &info.note, &info.driverExposesMagic, &info.driverProvider);
         if (!armed.empty()) {
             info.wakeArmedKnown = true;
             info.wakeArmed = wakeArmedLists(armed, info.description) ||
@@ -298,7 +354,8 @@ WolSetupResult applyWolSetup(const WolAdapterInfo &adapter, bool enable, void *o
     std::wstring resultPath = tempPath(L".txt");
     {
         std::wstring script =
-            buildWolSetupScript(adapter.friendlyName, adapter.description, enable, resultPath);
+            buildWolSetupScript(adapter.friendlyName, adapter.description, enable, resultPath,
+                                adapter.guid);
         int len = WideCharToMultiByte(CP_UTF8, 0, script.data(), int(script.size()), nullptr, 0,
                                       nullptr, nullptr);
         std::string bytes(size_t(len), '\0');
@@ -344,7 +401,7 @@ WolSetupResult applyWolSetup(const WolAdapterInfo &adapter, bool enable, void *o
         if (!line.empty() && line.back() == L'\r') line.pop_back();
         if (line.empty()) continue;
         result.lines.push_back(line);
-        if (line.rfind(L"FAIL|", 0) == 0) allOk = false;
+        if (line.rfind(L"FAIL|", 0) == 0 || line.rfind(L"WARN|", 0) == 0) allOk = false;
     }
     result.ok = allOk && !result.lines.empty();
     return result;

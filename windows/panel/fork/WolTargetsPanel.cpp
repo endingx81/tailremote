@@ -32,6 +32,7 @@ HWND gHelpWindow = nullptr;
 HWND gHelpText = nullptr;
 HWND gHotButton = nullptr; // owner-drawn button under the mouse, if any
 WolSetupStatus gSetup;
+std::wstring gLastSetupResult; // full apply result, shown in the scrollable status box
 bool gKorean = false;
 HWND gOwner = nullptr; // panel window, notified on entry changes
 std::vector<WolTarget> gTargets;
@@ -668,6 +669,22 @@ void showSetupStatus(int index) {
         text += L"\r\n";
         text += tr(L"BIOS/UEFI Wake-on-LAN cannot be changed here; see Help.",
                    L"BIOS/UEFI WoL은 여기서 바꿀 수 없습니다. 도움말을 보세요.");
+        if (!a.driverExposesMagic) {
+            text += L"\r\n";
+            text += tr(L"This driver does not expose WakeOnMagicPacket",
+                       L"이 드라이버는 WakeOnMagicPacket 속성을 제공하지 않습니다");
+            if (!a.driverProvider.empty()) text += L" (" + a.driverProvider + L")";
+            text += tr(L". Registry values may be ignored by an inbox driver; "
+                       L"install the official vendor (e.g. Realtek) driver, then "
+                       L"press Refresh and turn WoL on again.",
+                       L". 기본 드라이버는 레지스트리 값을 무시할 수 있습니다. "
+                       L"Realtek 등 제조사 정식 드라이버를 설치한 뒤 새로고침하고 "
+                       L"다시 켜세요.");
+        }
+    }
+    if (!gLastSetupResult.empty()) {
+        if (!text.empty()) text += L"\r\n\r\n";
+        text += gLastSetupResult;
     }
     SetWindowTextW(gSetupStatus, text.c_str());
 }
@@ -705,14 +722,33 @@ void onSetupApply(bool enable) {
                                        : line.substr(p1 + 1, (p2 == std::wstring::npos
                                                                   ? line.size()
                                                                   : p2) - p1 - 1);
-                if (!text.empty()) text += L" / ";
-                text += std::wstring(stepName(key)) + (kind == L"OK" ? tr(L": done", L": 완료")
-                                                       : tr(L": failed", L": 실패"));
-                if (kind != L"OK" && p2 != std::wstring::npos)
-                    text += L" (" + line.substr(p2 + 1) + L")";
+                if (!text.empty()) text += L"\r\n";
+                std::wstring detail =
+                    p2 == std::wstring::npos ? L"" : line.substr(p2 + 1);
+                text += std::wstring(stepName(key));
+                if (kind == L"OK") {
+                    text += tr(L": done", L": 완료");
+                    if (!detail.empty()) text += L" (" + detail + L")";
+                } else if (kind == L"WARN") {
+                    // Registry value written, but the driver never
+                    // registered the keyword (inbox driver): it may be
+                    // ignored until the official vendor driver is in.
+                    text += tr(L": registry value written, but this driver does "
+                               L"not expose WakeOnMagicPacket and may ignore it. "
+                               L"Install the official vendor (e.g. Realtek) "
+                               L"driver, then turn WoL on again.",
+                               L": 레지스트리 값은 썼지만 이 드라이버가 "
+                               L"WakeOnMagicPacket 속성을 제공하지 않아 무시될 수 "
+                               L"있습니다. Realtek 등 제조사 정식 드라이버를 "
+                               L"설치한 뒤 다시 켜세요.");
+                    if (!detail.empty()) text += L"\r\n  " + detail;
+                } else {
+                    text += tr(L": failed", L": 실패");
+                    if (!detail.empty()) text += L" (" + detail + L")";
+                }
             }
-            text += tr(L". BIOS/UEFI WoL must also be on (see Help).",
-                       L". BIOS/UEFI WoL도 켜져 있어야 합니다(도움말 참고).");
+            text += tr(L"\r\nBIOS/UEFI WoL must also be on (see Help).",
+                       L"\r\nBIOS/UEFI WoL도 켜져 있어야 합니다(도움말 참고).");
         }
         auto *payload = new std::wstring(std::move(text));
         if (!gWindow || !PostMessageW(gWindow, WM_APP + 2, 0, LPARAM(payload)))
@@ -758,7 +794,10 @@ const wchar_t *helpText() {
                L"- 공유기가 브로드캐스트 전달을 막는지, PC가 꺼진 뒤 ARP 정보가 만료돼 "
                L"신호가 닿지 않는지\r\n"
                L"- 이중 NAT나 CGNAT 환경에서는 외부 포트포워딩이 동작하지 않을 수 있음\r\n"
-               L"- 절전(S3)에서는 깨워지지만 완전 종료(S5)에서는 BIOS 설정에 따라 다름";
+               L"- 절전(S3)에서는 깨워지지만 완전 종료(S5)에서는 BIOS 설정에 따라 다름\r\n"
+               L"- 상태에 '드라이버가 속성을 제공하지 않는다'고 나오면 마이크로소프트 "
+               L"기본 드라이버인 경우가 많습니다. Realtek 등 제조사 정식 드라이버를 "
+               L"설치해야 WakeOnMagicPacket 설정이 적용됩니다";
     }
     return L"Wake-on-LAN help\r\n"
            L"\r\n"
@@ -796,7 +835,10 @@ const wchar_t *helpText() {
            L"- Wired cable connected and adapter LED on?\r\n"
            L"- Router blocking broadcast, or ARP entry expired while the PC was off?\r\n"
            L"- Double NAT / CGNAT can make external port forwarding impossible\r\n"
-           L"- Sleep (S3) usually wakes; full shutdown (S5) depends on BIOS settings";
+           L"- Sleep (S3) usually wakes; full shutdown (S5) depends on BIOS settings\r\n"
+           L"- If the status says the driver does not expose the property, it is "
+           L"often the Microsoft inbox driver; install the official vendor "
+           L"(e.g. Realtek) driver so WakeOnMagicPacket can take effect";
 }
 
 LRESULT CALLBACK helpProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -965,7 +1007,11 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_APP + 2: {
         auto *payload = reinterpret_cast<std::wstring *>(lParam);
         if (payload) {
-            setStatus(*payload);
+            // Full result (incl. long failure messages) goes to the
+            // scrollable WoL settings box, not the 3-line footer.
+            gLastSetupResult = *payload;
+            setStatus(tr(L"WoL setup result is shown in the settings box above.",
+                         L"WoL 설정 결과는 위 설정 칸에 표시됩니다."));
             delete payload;
         }
         refreshSetup(); // re-read actual state after applying
@@ -1110,7 +1156,7 @@ void openWolTargetsPanel(HWND owner, bool korean, int selectIndex, bool newEntry
     SendMessageW(gAdapter, CB_SETITEMHEIGHT, 0, spx(28));
     applyControlTheme(gAdapter);
     gSetupStatus = makeControl(gWindow, L"EDIT", L"",
-                               ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+                               WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
                                gLayout.setup.left + inset, gLayout.setup.top + inset,
                                int(gLayout.setup.right - gLayout.setup.left) - inset * 2,
                                int(gLayout.setup.bottom - gLayout.setup.top) - inset * 2, -1);

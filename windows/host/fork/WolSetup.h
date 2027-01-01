@@ -13,6 +13,9 @@ struct WolAdapterInfo {
     std::wstring friendlyName; // e.g. "Ethernet"
     std::wstring description;  // e.g. "Realtek Gaming 2.5GbE Family Controller"
     std::wstring mac;          // AA:BB:CC:11:22:33
+    std::wstring guid;         // NetCfgInstanceId, for registry fallback
+    bool driverExposesMagic = false; // Ndi params register WakeOnMagicPacket
+    std::wstring driverProvider;     // e.g. Microsoft (inbox) vs Realtek
     bool up = false;
     int magicPacket = -1;      // WakeOnMagicPacket: -1 unknown, 0 off, 1 on
     bool wakeArmedKnown = false;
@@ -48,7 +51,8 @@ std::wstring psQuote(const std::wstring &value);
 // The elevated helper script; writes "OK|..."/"FAIL|..." lines to resultPath.
 std::wstring buildWolSetupScript(const std::wstring &friendlyName,
                                  const std::wstring &description, bool enable,
-                                 const std::wstring &resultPath);
+                                 const std::wstring &resultPath,
+                                 const std::wstring &adapterGuid = L"");
 // True when `powercfg /devicequery wake_armed` output lists deviceName.
 bool wakeArmedLists(const std::wstring &powercfgOutput, const std::wstring &deviceName);
 

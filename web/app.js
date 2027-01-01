@@ -8,6 +8,7 @@ import { installInput } from './input.js';
 import { installTransfer } from './transfer.js';
 import { installMobileUI } from './mobile-ui.js';
 import { installPanels } from './panels.js';
+import { loadSavedResolution, resolutionMatches } from './fork-resolution.js';
 import { $, initOverlay } from './overlay.js';
 import { initSession } from './session.js';
 
@@ -366,7 +367,24 @@ function startViewer() {
 
   async function selectDisplay(next, push, generation = beginSelection(), matchViewer = true) {
     if (!isSelectionCurrent(generation)) return;
-    if (next.isVirtual && matchViewer && !phoneViewer) {
+    // Fork: re-apply the resolution last set for this target computer +
+    // display (stored on this client only) before connecting. A saved
+    // resolution wins over virtual-display viewer matching; if the host
+    // rejects it (mode no longer supported), keep the current mode.
+    const savedResolution = loadSavedResolution(location.host, next.id);
+    if (savedResolution && host.displayModes !== false &&
+        !resolutionMatches(next, savedResolution, host.platform)) {
+      try {
+        next = await api('/api/displays/' + encodeURIComponent(next.id) + '/mode', 'POST',
+                         host.platform === 'windows'
+                           ? { width: savedResolution.width, height: savedResolution.height }
+                           : savedResolution);
+      } catch {
+        // Keep current mode; the user can pick another resolution.
+      }
+      if (!isSelectionCurrent(generation)) return;
+    }
+    if (next.isVirtual && matchViewer && !phoneViewer && !savedResolution) {
       const isWin = host.platform === 'windows';
       const target = viewerMatchTarget(host.platform, { virtual: true });
       const curW = isWin ? (next.pixelWidth || next.width) : next.width;

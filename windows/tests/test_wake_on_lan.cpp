@@ -318,6 +318,20 @@ int main() {
               std::wstring::npos);
         CHECK(on.find(L"HiberbootEnabled -Value 0") != std::wstring::npos);
         CHECK(on.find(L"Out-File -FilePath 'C:\\Temp\\r.txt'") != std::wstring::npos);
+        // Registry fallback when the driver does not expose the CIM
+        // property (Microsoft inbox driver): match the class instance by
+        // GUID, write only Ndi-registered keys as supported, and report
+        // WARN (not OK) when no keyword is registered.
+        std::wstring fb = fork::buildWolSetupScript(
+            L"Ethernet", L"Realtek PCIe GbE Family Controller", true, L"C:\\Temp\\r.txt",
+            L"{11111111-2222-3333-4444-555555555555}");
+        CHECK(fb.find(L"NetCfgInstanceId -eq '{11111111-2222-3333-4444-555555555555}'") !=
+              std::wstring::npos);
+        CHECK(fb.find(L"Ndi\\params\\") != std::wstring::npos);
+        CHECK(fb.find(L"S5WakeOnLan") != std::wstring::npos);
+        CHECK(fb.find(L"WARN|magic|driver-not-exposed") != std::wstring::npos);
+        CHECK(fb.find(L"OK|magic|registry fallback") != std::wstring::npos);
+        CHECK(fb.find(L"FAIL|magic|") != std::wstring::npos);
         std::wstring off = fork::buildWolSetupScript(L"Ethernet", L"Realtek Gaming 2.5GbE",
                                                      false, L"C:\\Temp\\r.txt");
         CHECK(off.find(L"-RegistryValue '0'") != std::wstring::npos);

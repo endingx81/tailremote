@@ -66,6 +66,13 @@ client, never on the host, and are not shared between clients:
   on save. The WoL window follows the panel design language (themed
   background/cards, rounded corners, Segoe UI, blue primary button),
   not the stock gray Win32 dialog style.
+- WoL setup fallback: when the driver does not register
+  WakeOnMagicPacket under `Ndi\params` (Microsoft inbox driver), the
+  CIM property query fails outright; `WolSetup` then writes the
+  driver class registry key matched by adapter GUID, only
+  Ndi-registered keywords counting as supported. Unregistered writes
+  report WARN and the panel explains the official vendor driver is
+  needed. Full apply results show in the scrollable settings box.
 - Help text lives in the panel module (ko/en) and in the web viewer via
   `wolTarget.help` / `wolTarget.helpBody` i18n strings (`web/fork-wol.js`
   toggle section).
@@ -108,6 +115,18 @@ Connection points in upstream files:
   any locale pack, recompute `I18N_VERSION` in `web/i18n.js` (algorithm in
   `scripts/minify-web.py`).
 - `windows/tests/test_wake_on_lan.cpp`: fork target validation/send tests.
+
+## Module: per-target resolution memory
+
+The viewer remembers the host resolution last set for each target
+computer + display on this client only and re-applies it on the next
+connection (`web/fork-resolution.js`, localStorage key
+`tailremote.fork.resolutions`, entries keyed by `location.host` +
+display id). Connection points: `web/display-mode.js` saves on a
+successful mode change and clears on restore; `web/app.js`
+`selectDisplay` applies the saved mode before connecting (saved wins
+over virtual-display viewer matching; host rejection keeps the
+current mode). Tests: `tests/fork-resolution.test.mjs`.
 
 ## Module: fork update feed
 
