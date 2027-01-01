@@ -647,7 +647,7 @@ static void drawWolSection() {
         const float btnW = pxf(88.0f), btnH = pxf(28.0f);
         const float btnX = float(bw) - pxf(15.0f) - btnW;
         const float btnY = (float(bh) - btnH) * 0.5f;
-        const float textRight = btnX - pxf(86.0f); // edit/delete buttons
+        const float textRight = btnX - pxf(44.0f); // edit button (delete lives in the editor)
         drawText(entry.name, fmtPeer.Get(), pxf(60.0f), pxf(8.0f),
                  std::max(pxf(60.0f), textRight - pxf(72.0f)), pxf(22.0f), ink);
         std::wstring feedback;
@@ -666,10 +666,10 @@ static void drawWolSection() {
                         dotBr.Get());
         drawText(subtitle, fmtSmall.Get(), pxf(71.0f), pxf(29.0f),
                  std::max(pxf(50.0f), textRight - pxf(83.0f)), pxf(18.0f), subColor);
-        // Edit / delete text buttons.
+        // Edit text button. No delete on the card: deletion is in the
+        // editor window (fork module, see FORK.md).
         struct SmallBtn { int action; const wchar_t *ko; const wchar_t *en; float rightDip; };
-        for (auto b : {SmallBtn{1, L"수정", L"Edit", 15 + 88 + 4},
-                       SmallBtn{2, L"삭제", L"Delete", 15 + 88 + 4 + 40 + 2}}) {
+        for (auto b : {SmallBtn{1, L"수정", L"Edit", 15 + 88 + 4}}) {
             const bool hot = hoveredWol == int(i) * 4 + b.action;
             const bool pressed = pressedWol == int(i) * 4 + b.action && hot;
             float x = float(bw) - pxf(float(b.rightDip + 40));
@@ -677,7 +677,7 @@ static void drawWolSection() {
                 fillRoundRect(x, btnY, pxf(40.0f), btnH, pxf(3.0f),
                               pressed ? tint : btnHover, line, 0.0f, 0.0f);
             drawText(ko ? b.ko : b.en, fmtSmall.Get(), x, btnY, pxf(40.0f), btnH,
-                     b.action == 2 && hot ? warnOrange : hot ? ink : muted,
+                     hot ? ink : muted,
                      DWRITE_TEXT_ALIGNMENT_CENTER);
         }
         // Wake pill, same secondary style as an offline peer's button.

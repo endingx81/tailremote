@@ -25,8 +25,10 @@ client, never on the host, and are not shared between clients:
 - Windows panel: `%LOCALAPPDATA%\TailRemote\wol-targets.json` on the panel
   PC (`windows/host/fork/WolTargets.cpp`, load/save helpers). The panel
   main window lists the entries as cards in a WoL section below My
-  Devices (same row design as peers, per-card Wake plus edit/delete,
-  add and settings/help buttons in the section header); waking sends
+  Devices (same row design as peers, per-card Wake plus edit only --
+  no delete button on the card, deletion lives in the editor window;
+  the web list is the same, delete is in the edit form -- add and
+  settings/help buttons in the section header); waking sends
   the magic packet directly from the panel PC. The editor window
   (`windows/panel/fork/WolTargetsPanel.{h,cpp}`) handles add/edit,
   this PC's WoL settings and help, and posts

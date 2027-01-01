@@ -275,16 +275,14 @@ static RECT wolRowButtonRect(size_t index, int rightDip, int wDip) {
 }
 RECT wolWakeRect(size_t index) { return wolRowButtonRect(index, 15, 88); }
 RECT wolEditRect(size_t index) { return wolRowButtonRect(index, 15 + 88 + 4, 40); }
-RECT wolDeleteRect(size_t index) { return wolRowButtonRect(index, 15 + 88 + 4 + 40 + 2, 40); }
 int hitWolEntry(POINT pt, int &actionOut) {
     actionOut = -1;
     if (pt.y < px(kHeaderH) || pt.y >= px(height - kFooterH))
         return -1;
     for (size_t i = 0; i < wolEntries.size(); ++i) {
-        RECT wake = wolWakeRect(i), edit = wolEditRect(i), del = wolDeleteRect(i);
+        RECT wake = wolWakeRect(i), edit = wolEditRect(i);
         if (PtInRect(&wake, pt)) { actionOut = 0; return int(i); }
         if (PtInRect(&edit, pt)) { actionOut = 1; return int(i); }
-        if (PtInRect(&del, pt)) { actionOut = 2; return int(i); }
     }
     return -1;
 }

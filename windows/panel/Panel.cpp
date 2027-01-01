@@ -164,7 +164,8 @@ static LRESULT onCreate(HWND w) {
     return 0;
 }
 
-// Fork module: WoL card button action (0 wake, 1 edit, 2 delete).
+// Fork module: WoL card button action (0 wake, 1 edit). Deletion is
+// only in the editor window, not on the card.
 static void activateWolEntry(int index, int action) {
     const bool ko = model.language == "ko";
     if (index < 0 || index >= int(wolEntries.size())) return;
@@ -173,18 +174,6 @@ static void activateWolEntry(int index, int action) {
         InvalidateRect(window, nullptr, FALSE);
     } else if (action == 1) {
         tv::fork::openWolTargetsPanel(window, ko, index, false);
-    } else if (action == 2) {
-        std::wstring body = wolEntries[size_t(index)].name +
-            (ko ? L" 항목을 삭제할까요?" : L": delete this entry?");
-        if (MessageBoxW(window, body.c_str(), ko ? L"WoL 장비 삭제" : L"Delete WoL device",
-                        MB_ICONQUESTION | MB_YESNO) == IDYES) {
-            std::wstring err;
-            if (!tv::fork::deleteWolPanelEntry(index, &err) && !err.empty())
-                MessageBoxW(window, err.c_str(), L"TailRemote", MB_ICONWARNING);
-            refreshWolEntries();
-            fitWindowHeight();
-            layout();
-        }
     }
 }
 

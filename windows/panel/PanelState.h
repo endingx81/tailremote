@@ -115,7 +115,6 @@ int wolCardHeight();  // fork module: WoL card height (DIP)
 RECT wolEntryRect(size_t index);   // client px, scroll applied
 RECT wolWakeRect(size_t index);
 RECT wolEditRect(size_t index);
-RECT wolDeleteRect(size_t index);
 int hitWolEntry(POINT pt, int &actionOut); // entry index or -1
 void refreshWolEntries();
 int totalContentHeight();

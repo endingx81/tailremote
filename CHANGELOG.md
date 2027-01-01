@@ -3,6 +3,14 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.20-fork (endingx81 fork, 2027-01-01)
+
+- WoL cards no longer carry a delete button: the panel card and the
+  web list show Wake and Edit only, and deletion lives in the editor
+  (panel editor window / web edit form), so an entry cannot be
+  removed by a stray click on the first screen. The freed space goes
+  back to the entry name/subtitle.
+
 ## v2.5.19-fork (endingx81 fork, 2027-01-01)
 
 - Fix ipTIME login session extraction: the router login response

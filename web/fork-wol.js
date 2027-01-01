@@ -229,16 +229,8 @@ export function renderWolTargets(content, showToast) {
       const edit = el('button', t('wolTarget.edit'), 'forkWolBtn');
       edit.type = 'button';
       edit.onclick = () => { editing = index; renderForm(); };
-      const remove = el('button', t('wolTarget.delete'), 'forkWolBtn');
-      remove.type = 'button';
-      remove.onclick = () => {
-        targets.splice(index, 1);
-        if (editing === index) editing = -1;
-        saveTargets(targets);
-        renderList();
-        renderForm();
-      };
-      row.append(meta, wake, edit, remove);
+      // No delete in the list: deletion is in the edit form below.
+      row.append(meta, wake, edit);
       list.append(row);
     });
   }
@@ -294,6 +286,16 @@ export function renderWolTargets(content, showToast) {
     const error = el('div', '', 'forkWolError wide');
     const actions = el('div', null, 'forkWolActions wide');
     if (editing >= 0) {
+      const remove = el('button', t('wolTarget.delete'), 'forkWolBtn');
+      remove.type = 'button';
+      remove.onclick = () => {
+        targets.splice(editing, 1);
+        editing = -1;
+        saveTargets(targets);
+        renderList();
+        renderForm();
+      };
+      actions.append(remove);
       const cancel = el('button', t('wolTarget.cancel'), 'forkWolBtn');
       cancel.type = 'button';
       cancel.onclick = () => { editing = -1; renderForm(); };
