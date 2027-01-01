@@ -204,6 +204,12 @@ audio renegotiation, and live `/stream` updates.
 - An endpoint that appears or becomes default mid-session is muted
   too (`fork::refreshHostMute()` from the loopback default-device
   watcher) and joins the restore set with its pre-mute state.
+- External volume changes are watched per endpoint
+  (`IAudioEndpointVolumeCallback`): Windows unmutes the endpoint
+  when the volume keys or mixer slider are used, so any external
+  unmute is re-muted immediately while the mute is held. Our own
+  mute/restore calls carry a private event-context GUID and are
+  ignored by the callback; watching stops before the restore.
 - Tests: `windows/tests/test_host_mute.cpp` (fake backend: refcount,
   restore mix, mid-session device, stale crash records, failure).
 

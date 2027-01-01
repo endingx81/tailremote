@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -25,14 +26,29 @@ public:
     virtual bool saveRestore(const std::vector<HostMuteRecord>& records) = 0;
     virtual bool loadRestore(std::vector<HostMuteRecord>& out) = 0;
     virtual void clearRestore() = 0;
+    // Watch for external volume/mute changes on the render endpoints
+    // (volume keys or the mixer slider unmute the endpoint in
+    // Windows) and invoke onExternalChange so the controller can
+    // re-assert the mute. Changes made through setMute itself must
+    // not trigger the callback. Idempotent: calling again registers
+    // any endpoint that appeared since the last call.
+    virtual bool startWatching(std::function<void()> onExternalChange) {
+        (void)onExternalChange;
+        return true;
+    }
+    virtual void stopWatching() {}
 };
 
 // Refcounted host-speaker mute. The first acquire saves every active
 // render endpoint's mute state and mutes them all; the last release
-// restores the saved states. WASAPI loopback capture taps the mix
-// before the endpoint mute stage, so the captured stream sent to the
-// viewer is unaffected (master volume level is a different stage and
-// is deliberately not touched).
+// restores the saved states. While held, external volume changes are
+// watched: Windows unmutes the endpoint when the volume keys or the
+// mixer slider are used, so any external unmute is immediately
+// re-muted (the volume level change itself is left alone). WASAPI
+// loopback capture taps the mix before the endpoint mute stage, so
+// the captured stream sent to the viewer is unaffected (master
+// volume level is a different stage and is deliberately not
+// touched).
 class HostMuteController {
 public:
     explicit HostMuteController(std::unique_ptr<HostMuteBackend> backend)
@@ -40,7 +56,8 @@ public:
 
     bool acquire();
     // Mute any endpoint that appeared (or became active) since acquire,
-    // e.g. a headset plugged in mid-session becoming the default.
+    // e.g. a headset plugged in mid-session becoming the default, and
+    // re-mute any known endpoint an external volume change unmuted.
     void refresh();
     void release();
     int refs() const {
@@ -53,7 +70,9 @@ private:
     bool restoreLocked(const std::vector<HostMuteRecord>& records);
 
     std::unique_ptr<HostMuteBackend> backend_;
-    mutable std::mutex mutex_;
+    // Recursive: an endpoint-change callback can arrive on the same
+    // thread that is already inside acquire/refresh.
+    mutable std::recursive_mutex mutex_;
     int refs_ = 0;
     std::vector<HostMuteRecord> saved_;
 };

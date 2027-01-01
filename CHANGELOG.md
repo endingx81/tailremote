@@ -3,6 +3,17 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.15-fork (endingx81 fork, 2027-01-01)
+
+- Host speaker mute now holds against volume changes on the host
+  PC. Windows unmutes the endpoint when the volume keys or the
+  mixer slider are used, which would have let sound out of the host
+  speakers mid-session; endpoint volume changes are now watched and
+  any external unmute is re-muted immediately. The volume level
+  change itself is left alone, the audio streamed to the connecting
+  computer is unaffected, and the original mute state is still
+  restored when the session ends.
+
 ## v2.5.14-fork (endingx81 fork, 2027-01-01)
 
 - Host PC speakers are silenced while its audio streams to the viewer

@@ -1,6 +1,7 @@
 #include "../host/fork/HostAudioMute.h"
 
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <memory>
 #include <vector>
@@ -40,6 +41,19 @@ struct FakeBackend final : tv::fork::HostMuteBackend {
         return !out.empty();
     }
     void clearRestore() override { restoreFile.clear(); }
+
+    std::function<void()> onExternalChange;
+    bool startWatching(std::function<void()> callback) override {
+        onExternalChange = std::move(callback);
+        return true;
+    }
+    void stopWatching() override { onExternalChange = nullptr; }
+    // Windows unmutes the endpoint when the volume keys or the mixer
+    // slider are used, then notifies listeners.
+    void simulateVolumeKeyUnmute(const std::wstring& deviceId) {
+        endpoints[deviceId] = false;
+        if (onExternalChange) onExternalChange();
+    }
 };
 } // namespace
 
@@ -95,6 +109,29 @@ int main() {
         controller.release();
         check(!fake->endpoints[L"speakers"] && !fake->endpoints[L"usb-headset"],
               "both endpoints restored");
+    }
+
+    // A volume-key/slider change unmutes the endpoint in Windows;
+    // while the mute is held it is re-asserted at once, and after
+    // release the watcher is gone so external changes stand.
+    {
+        auto backend = std::make_unique<FakeBackend>();
+        backend->endpoints = {{L"speakers", false}, {L"headset", false}};
+        FakeBackend* fake = backend.get();
+        HostMuteController controller(std::move(backend));
+        check(controller.acquire(), "acquire before volume change");
+        fake->simulateVolumeKeyUnmute(L"speakers");
+        check(fake->endpoints[L"speakers"],
+              "volume-key unmute is re-muted while held");
+        fake->simulateVolumeKeyUnmute(L"headset");
+        check(fake->endpoints[L"headset"],
+              "second endpoint volume-key unmute is re-muted while held");
+        controller.release();
+        check(!fake->endpoints[L"speakers"] && !fake->endpoints[L"headset"],
+              "original states restored after volume changes");
+        fake->simulateVolumeKeyUnmute(L"speakers");
+        check(!fake->endpoints[L"speakers"],
+              "no re-mute after release (watcher stopped)");
     }
 
     // Stale restore file from a crashed host process is undone on the

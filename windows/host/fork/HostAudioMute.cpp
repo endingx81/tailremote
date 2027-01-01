@@ -7,7 +7,9 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
+#include <map>
 
 namespace tv::fork {
 namespace {
@@ -58,6 +60,49 @@ std::wstring fromUtf8(const std::string& utf8) {
                         out.data(), size);
     return out;
 }
+
+// Event-context GUID passed to our own SetMute calls so the change
+// callback can tell our mute/restore apart from an external volume
+// change (volume keys / mixer slider), which carries a different
+// (or null) context and unmutes the endpoint in Windows.
+const GUID kHostMuteContext = {0x7c3a9e14, 0x5b2d, 0x4f68,
+                               {0xa1, 0x90, 0x3d, 0x6e, 0x8b, 0x24, 0x57, 0x0c}};
+
+class VolumeChangeCallback final : public IAudioEndpointVolumeCallback {
+public:
+    explicit VolumeChangeCallback(std::function<void()> onExternalChange)
+        : onExternalChange_(std::move(onExternalChange)) {}
+
+    void disable() { enabled_.store(false); }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override {
+        if (!object) return E_POINTER;
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IAudioEndpointVolumeCallback)) {
+            *object = static_cast<IAudioEndpointVolumeCallback*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *object = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG refs = --refs_;
+        if (refs == 0) delete this;
+        return refs;
+    }
+    HRESULT STDMETHODCALLTYPE OnNotify(PAUDIO_VOLUME_NOTIFICATION_DATA notify) override {
+        if (!enabled_.load() || !notify) return S_OK;
+        if (notify->guidEventContext == kHostMuteContext) return S_OK; // our own change
+        if (onExternalChange_) onExternalChange_();
+        return S_OK;
+    }
+
+private:
+    std::function<void()> onExternalChange_;
+    std::atomic<bool> enabled_{true};
+    std::atomic<ULONG> refs_{1};
+};
 
 class WasapiMuteBackend final : public HostMuteBackend {
 public:
@@ -110,7 +155,62 @@ public:
             !volume) {
             return false;
         }
-        return SUCCEEDED(volume->SetMute(muted ? TRUE : FALSE, nullptr));
+        return SUCCEEDED(volume->SetMute(muted ? TRUE : FALSE, &kHostMuteContext));
+    }
+
+    bool startWatching(std::function<void()> onExternalChange) override {
+        std::lock_guard lock(watchMutex_);
+        onExternalChange_ = std::move(onExternalChange);
+        ComScope com;
+        ComPtr<IMMDeviceEnumerator> enumerator;
+        if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                    IID_PPV_ARGS(&enumerator)))) {
+            return false;
+        }
+        ComPtr<IMMDeviceCollection> devices;
+        if (FAILED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &devices))) {
+            return false;
+        }
+        UINT count = 0;
+        if (FAILED(devices->GetCount(&count))) return false;
+        bool any = false;
+        for (UINT i = 0; i < count; ++i) {
+            ComPtr<IMMDevice> device;
+            if (FAILED(devices->Item(i, &device)) || !device) continue;
+            LPWSTR id = nullptr;
+            if (FAILED(device->GetId(&id)) || !id) continue;
+            std::wstring deviceId(id);
+            CoTaskMemFree(id);
+            if (watchers_.count(deviceId)) {
+                any = true;
+                continue;
+            }
+            ComPtr<IAudioEndpointVolume> volume;
+            if (FAILED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL,
+                                         nullptr, reinterpret_cast<void**>(volume.GetAddressOf()))) ||
+                !volume) {
+                continue;
+            }
+            ComPtr<VolumeChangeCallback> callback;
+            callback.Attach(new VolumeChangeCallback(onExternalChange_));
+            if (FAILED(volume->RegisterControlChangeNotify(callback.Get()))) continue;
+            watchers_.emplace(std::move(deviceId),
+                              Watcher{std::move(volume), std::move(callback)});
+            any = true;
+        }
+        return any;
+    }
+
+    void stopWatching() override {
+        std::lock_guard lock(watchMutex_);
+        // Disable first so an in-flight notification returns at once
+        // instead of re-muting while the restore is running.
+        for (auto& [id, watcher] : watchers_) watcher.callback->disable();
+        for (auto& [id, watcher] : watchers_) {
+            watcher.volume->UnregisterControlChangeNotify(watcher.callback.Get());
+        }
+        watchers_.clear();
+        onExternalChange_ = nullptr;
     }
 
     bool saveRestore(const std::vector<HostMuteRecord>& records) override {
@@ -173,6 +273,15 @@ public:
         const std::wstring path = restoreFilePath();
         if (!path.empty()) DeleteFileW(path.c_str());
     }
+
+private:
+    struct Watcher {
+        ComPtr<IAudioEndpointVolume> volume;
+        ComPtr<VolumeChangeCallback> callback;
+    };
+    std::mutex watchMutex_;
+    std::map<std::wstring, Watcher> watchers_;
+    std::function<void()> onExternalChange_;
 };
 
 HostMuteController& globalController() {
@@ -223,6 +332,10 @@ bool HostMuteController::acquire() {
         return false;
     }
     refs_ = 1;
+    // Windows unmutes the endpoint when the volume keys or the mixer
+    // slider are used; watch for that and re-assert the mute so no
+    // sound leaves the host speakers while a session holds it.
+    backend_->startWatching([this] { refresh(); });
     return true;
 }
 
@@ -235,12 +348,21 @@ void HostMuteController::refreshLocked() {
         const bool known = std::any_of(saved_.begin(), saved_.end(), [&](const HostMuteRecord& s) {
             return s.deviceId == record.deviceId;
         });
-        if (!known) added.push_back(record);
+        if (!known) {
+            added.push_back(record);
+        } else if (!record.muted) {
+            // An external volume change unmuted this endpoint while we
+            // hold the mute; the volume level change stands, but the
+            // host speakers stay silent.
+            backend_->setMute(record.deviceId, true);
+        }
     }
     if (added.empty()) return;
     saved_.insert(saved_.end(), added.begin(), added.end());
     backend_->saveRestore(saved_);
     for (const auto& record : added) backend_->setMute(record.deviceId, true);
+    // Pick up change notifications for the new endpoints too.
+    backend_->startWatching([this] { refresh(); });
 }
 
 void HostMuteController::refresh() {
@@ -252,6 +374,9 @@ void HostMuteController::release() {
     std::lock_guard lock(mutex_);
     if (refs_ <= 0) return;
     if (--refs_ > 0) return;
+    // Stop watching before restoring so the restore itself is not
+    // treated as an external unmute to re-assert.
+    backend_->stopWatching();
     if (restoreLocked(saved_)) {
         backend_->clearRestore();
     }
