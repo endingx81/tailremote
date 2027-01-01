@@ -7,8 +7,9 @@
 
 namespace tv::updater {
 
-// This fork publishes no update feed; the value is deliberately not fetchable.
-inline constexpr const wchar_t* kManifestUrl = L"disabled:self-built-no-updates";
+// Fork feed (upstream manifest format). Never point this at the upstream
+// feed: updating from there would overwrite the fork changes. See FORK.md.
+inline constexpr const wchar_t* kManifestUrl = L"https://ai-open.kr/programs/tailremote-latest.json";
 
 struct UpdateInfo {
     std::string version;
@@ -124,7 +125,7 @@ bool isExecutablePayloadPath(const std::wstring& filePath);
 // Verifies WinVerifyTrust signature and publisher pinning for an update binary.
 bool verifyTrustedUpdateBinary(const std::wstring& filePath, const SignerIdentity& installedSelf);
 
-// Checks https://updates.tailremote.com/latest.json for an update.
+// Checks the fork feed at kManifestUrl for an update.
 CheckResult checkForUpdates(const std::string& resolvedLang, bool manual,
                             const std::string& skippedVersion,
                             const std::wstring& manifestUrlOverride = L"");

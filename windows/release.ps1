@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet('x64')][string]$Architecture='x64',
-    [string]$Version='2.5.2',
+    [string]$Version='2.5.3',
     [string]$Cache=(Join-Path $env:LOCALAPPDATA 'TailRemoteBuild'),
     [string]$OutputDir=(Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'),
     [string]$SignThumbprint=$env:SIGN_THUMBPRINT,
@@ -175,6 +175,14 @@ public static class TailRemoteResEmbed {
     Write-Host ("  Budget (< 500 KB):     {0}" -f $budgetStatus)
     if ($installerBytes -ge $budgetLimit) {
         Write-Host "::warning::Windows setup.exe is $installerBytes bytes (>= $budgetLimit B soft guideline)."
+    }
+    # Fork update feed (see FORK.md): generated next to the artifacts and
+    # uploaded to https://ai-open.kr/programs/tailremote-latest.json
+    if ($setupPath -and (Test-Path -LiteralPath $setupPath) -and (Test-Path -LiteralPath $zipPath)) {
+        $feedPath = Join-Path (Resolve-Path $OutputDir).Path 'tailremote-latest.json'
+        & $pythonExe @pythonArgs (Join-Path $root 'scripts\fork\generate-feed.py') --version $Version --setup $setupPath --zip $zipPath --output $feedPath
+        if ($LASTEXITCODE -ne 0) { throw 'Fork update feed generation failed' }
+        Write-Output $feedPath
     }
 } finally {
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
