@@ -100,6 +100,34 @@ client, never on the host, and are not shared between clients:
   controls are clipped with `SetWindowRgn` to the parent-painted
   rounded field shape so square control corners cannot cut the
   border arc.
+- ipTIME-only entries (v2.5.18): the add/edit form chooses the wake
+  method, general WoL or "ipTIME only" (router address, router login
+  ID/password, target MAC). Verified ipTIME flow (A3003NS, captcha
+  off): POST `/sess-bin/login_handler.cgi` with
+  `init_status=1&captcha_on=0&captcha_file=&username=..&passwd=..` and
+  Referer `/sess-bin/login_session.cgi`; the session comes from the
+  response body's `setCookie('<SESSION>')` script, not a Set-Cookie
+  header. Then GET the WOL list
+  (`timepro.cgi?tmenu=iframe&smenu=expertconfwollist`, cookie
+  `efm_session_id=<SESSION>`) to confirm the hyphen MAC is registered,
+  and POST `tmenu=iframe&smenu=expertconfwollist&nomore=0&
+  wakeupchk=<hyphen MAC>&act=wake` with the same cookie/Referer. The
+  router sends the magic packet inside its LAN (no port forwarding),
+  but the login code must run where the router admin page is
+  reachable: the panel does it natively from the panel PC, the web
+  viewer asks the connected host (`POST /api/wake-target` with
+  `{mode:"iptime",address,user,password,mac}`, same auth rules; the
+  password is used for that one login and never stored or logged by
+  the host) because a browser cannot do it (CORS/mixed content).
+  Storage stays client-only: panel `wol-targets.json` keeps
+  `mode:"iptime"`, `routerUser`, and `routerPasswordDpapi` (DPAPI
+  blob, base64; undecryptable entries are kept without a password so
+  they are not lost), web localStorage keeps the password plaintext
+  with a form warning. Core code is `sendWolViaIptime` plus pure
+  helpers in `WolTargets.{h,cpp}` (WinHTTP, no proxy, redirects off);
+  `test_wake_on_lan` covers the forms/session/captcha/DPAPI and the
+  full flow against a mock router. Panel card subtitle for ipTIME
+  entries comes from `WolPanelEntry::subtitle` (PanelDraw hook).
 - Help text lives in the panel module (ko/en) and in the web viewer via
   `wolTarget.help` / `wolTarget.helpBody` i18n strings (`web/fork-wol.js`
   toggle section).

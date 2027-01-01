@@ -6,6 +6,8 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <shlobj.h>
+#include <winhttp.h>
+#include <wincrypt.h>
 #include <algorithm>
 #include <cctype>
 
@@ -56,6 +58,43 @@ std::optional<std::string> validateWolTarget(const WolTarget& target, bool requi
     if (trim(target.name).size() > 64)
         return "Name is too long (max 64 characters).";
     const std::string address = trim(target.address);
+    if (target.mode == WolMode::Iptime) {
+        if (address.empty())
+            return "공유기 주소를 입력하세요 (예: 192.168.0.1).";
+        // Router address may carry a scheme and/or port: 192.168.0.1,
+        // 192.168.0.1:88, http://192.168.0.1:88
+        std::string hostPort = address;
+        for (const char* scheme : {"http://", "https://"}) {
+            const size_t n = std::char_traits<char>::length(scheme);
+            if (hostPort.size() > n && _strnicmp(hostPort.c_str(), scheme, n) == 0) {
+                hostPort = hostPort.substr(n);
+                break;
+            }
+        }
+        const size_t slash = hostPort.find('/');
+        if (slash != std::string::npos) hostPort = hostPort.substr(0, slash);
+        std::string host = hostPort;
+        const size_t colon = hostPort.rfind(':');
+        if (colon != std::string::npos) {
+            host = hostPort.substr(0, colon);
+            const std::string portText = hostPort.substr(colon + 1);
+            if (portText.empty() || portText.size() > 5 ||
+                portText.find_first_not_of("0123456789") != std::string::npos ||
+                std::stoi(portText) < 1 || std::stoi(portText) > 65535)
+                return "공유기 주소의 포트가 올바르지 않습니다 (예: 192.168.0.1:88).";
+        }
+        if (!validAddressChars(host))
+            return "공유기 주소가 올바르지 않습니다 (예: 192.168.0.1 또는 192.168.0.1:88).";
+        if (trim(target.routerUser).empty())
+            return "공유기 로그인 ID를 입력하세요.";
+        if (target.routerPassword.empty())
+            return "공유기 로그인 비밀번호를 입력하세요.";
+        if (trim(target.routerUser).size() > 64 || target.routerPassword.size() > 128)
+            return "공유기 로그인 ID/비밀번호가 너무 깁니다.";
+        if (!wol::normalizeMac(trim(target.mac)))
+            return wol::kInvalidMacMessage;
+        return std::nullopt;
+    }
     if (address.empty())
         return "Address is required (host name, DDNS name, or IP address).";
     if (!validAddressChars(address))
@@ -154,6 +193,318 @@ bool sendWolTarget(std::string_view address, const std::vector<uint16_t>& entryP
     return true;
 }
 
+
+namespace {
+
+// application/x-www-form-urlencoded encoding (UTF-8 bytes pass through
+// percent-encoded, which ipTIME accepts for non-ASCII credentials).
+std::string formEncode(std::string_view v) {
+    static const char* hex = "0123456789ABCDEF";
+    std::string out;
+    for (unsigned char c : v) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+            out += char(c);
+        } else if (c == ' ') {
+            out += '+';
+        } else {
+            out += '%';
+            out += hex[c >> 4];
+            out += hex[c & 15];
+        }
+    }
+    return out;
+}
+
+std::string toLowerAscii(std::string_view v) {
+    std::string out(v);
+    for (char& c : out)
+        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+    return out;
+}
+
+struct RouterEndpoint {
+    bool https = false;
+    std::wstring host;
+    INTERNET_PORT port = 80;
+    std::string origin; // scheme://host[:port] for Referer
+};
+
+std::optional<RouterEndpoint> parseRouterAddress(std::string_view raw) {
+    std::string text = trim(raw);
+    RouterEndpoint ep;
+    for (const char* scheme : {"http://", "https://"}) {
+        const size_t n = std::char_traits<char>::length(scheme);
+        if (text.size() > n && _strnicmp(text.c_str(), scheme, n) == 0) {
+            ep.https = scheme[4] == 's';
+            text = text.substr(n);
+            break;
+        }
+    }
+    const size_t slash = text.find('/');
+    if (slash != std::string::npos) text = text.substr(0, slash);
+    std::string host = text;
+    ep.port = ep.https ? 443 : 80;
+    bool explicitPort = false;
+    const size_t colon = text.rfind(':');
+    if (colon != std::string::npos) {
+        host = text.substr(0, colon);
+        const std::string portText = text.substr(colon + 1);
+        if (portText.empty() || portText.find_first_not_of("0123456789") != std::string::npos)
+            return std::nullopt;
+        const int port = std::stoi(portText);
+        if (port < 1 || port > 65535) return std::nullopt;
+        ep.port = INTERNET_PORT(port);
+        explicitPort = true;
+    }
+    if (!validAddressChars(host)) return std::nullopt;
+    ep.host.assign(host.begin(), host.end());
+    ep.origin = std::string(ep.https ? "https://" : "http://") + host;
+    if (explicitPort) ep.origin += ":" + std::to_string(ep.port);
+    return ep;
+}
+
+struct HttpResult {
+    bool ok = false;       // transport succeeded
+    DWORD status = 0;
+    std::string body;
+    DWORD error = 0;       // WinHTTP error when !ok
+};
+
+// One HTTP request to the router. Redirects are not followed: the
+// ipTIME login answers with a script body we must read as-is.
+HttpResult routerRequest(const RouterEndpoint& ep, const wchar_t* method,
+                         const wchar_t* path, const std::string& body,
+                         const std::wstring& extraHeaders) {
+    HttpResult result;
+    HINTERNET session = WinHttpOpen(L"TailRemote", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session) { result.error = GetLastError(); return result; }
+    WinHttpSetTimeouts(session, 5000, 5000, 10000, 10000);
+    HINTERNET connect = WinHttpConnect(session, ep.host.c_str(), ep.port, 0);
+    if (!connect) {
+        result.error = GetLastError();
+        WinHttpCloseHandle(session);
+        return result;
+    }
+    const DWORD flags = ep.https ? WINHTTP_FLAG_SECURE : 0;
+    HINTERNET request = WinHttpOpenRequest(connect, method, path, nullptr,
+                                           WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                           flags);
+    if (!request) {
+        result.error = GetLastError();
+        WinHttpCloseHandle(connect);
+        WinHttpCloseHandle(session);
+        return result;
+    }
+    DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+    WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof redirect);
+    std::wstring headers = L"Content-Type: application/x-www-form-urlencoded\r\n";
+    headers += extraHeaders;
+    const bool sent = WinHttpSendRequest(
+        request, headers.c_str(), DWORD(headers.size()),
+        body.empty() ? WINHTTP_NO_REQUEST_DATA : LPVOID(body.data()),
+        DWORD(body.size()), DWORD(body.size()), 0);
+    if (!sent || !WinHttpReceiveResponse(request, nullptr)) {
+        result.error = GetLastError();
+        WinHttpCloseHandle(request);
+        WinHttpCloseHandle(connect);
+        WinHttpCloseHandle(session);
+        return result;
+    }
+    DWORD status = 0, statusSize = sizeof status;
+    WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
+                        WINHTTP_NO_HEADER_INDEX);
+    result.status = status;
+    for (;;) {
+        DWORD available = 0;
+        if (!WinHttpQueryDataAvailable(request, &available)) break;
+        if (available == 0) break;
+        if (result.body.size() + available > 1024 * 1024) break; // admin pages are small
+        const size_t at = result.body.size();
+        result.body.resize(at + available);
+        DWORD read = 0;
+        if (!WinHttpReadData(request, result.body.data() + at, available, &read)) {
+            result.body.resize(at);
+            break;
+        }
+        result.body.resize(at + read);
+        if (read == 0) break;
+    }
+    result.ok = true;
+    WinHttpCloseHandle(request);
+    WinHttpCloseHandle(connect);
+    WinHttpCloseHandle(session);
+    return result;
+}
+
+std::wstring wideAscii(std::string_view v) {
+    return std::wstring(v.begin(), v.end());
+}
+
+} // namespace
+
+std::string iptimeLoginBody(std::string_view user, std::string_view password) {
+    return "init_status=1&captcha_on=0&captcha_file=&username=" + formEncode(user) +
+           "&passwd=" + formEncode(password);
+}
+
+std::string iptimeWakeBody(std::string_view mac) {
+    std::string hyphen = *wol::normalizeMac(trim(mac));
+    std::replace(hyphen.begin(), hyphen.end(), ':', '-');
+    return "tmenu=iframe&smenu=expertconfwollist&nomore=0&wakeupchk=" +
+           formEncode(hyphen) + "&act=wake";
+}
+
+std::optional<std::string> extractIptimeSession(std::string_view loginBody) {
+    // The login response is a script calling setCookie('<SESSION>');
+    // the session is not in a Set-Cookie header (verified).
+    const size_t at = loginBody.find("setCookie(");
+    if (at == std::string_view::npos) return std::nullopt;
+    size_t i = at + 10;
+    while (i < loginBody.size() && (loginBody[i] == ' ' || loginBody[i] == '\t')) ++i;
+    if (i >= loginBody.size() || (loginBody[i] != '\'' && loginBody[i] != '"'))
+        return std::nullopt;
+    const char quote = loginBody[i++];
+    const size_t end = loginBody.find(quote, i);
+    if (end == std::string_view::npos || end == i) return std::nullopt;
+    return std::string(loginBody.substr(i, end - i));
+}
+
+bool iptimeBodyMentionsCaptcha(std::string_view body) {
+    const std::string lower = toLowerAscii(body);
+    if (lower.find("captcha_on") != std::string::npos &&
+        (lower.find("captcha_on=1") != std::string::npos ||
+         lower.find("captcha_on = 1") != std::string::npos ||
+         lower.find("captcha_on='1'") != std::string::npos ||
+         lower.find("captcha_on=\"1\"") != std::string::npos ||
+         lower.find("captcha_on=on") != std::string::npos))
+        return true;
+    // A non-empty captcha_file value means a captcha challenge was issued.
+    const size_t at = lower.find("captcha_file");
+    if (at != std::string::npos) {
+        const size_t eq = lower.find('=', at);
+        if (eq != std::string::npos) {
+            size_t i = eq + 1;
+            while (i < lower.size() && (lower[i] == ' ' || lower[i] == '\'' || lower[i] == '"')) ++i;
+            if (i < lower.size() && lower[i] != '&' && lower[i] != '\'' && lower[i] != '"' &&
+                lower[i] != '<' && lower[i] != ';')
+                return true;
+        }
+    }
+    return false;
+}
+
+std::string protectSecretForStorage(std::string_view plain) {
+    DATA_BLOB in{static_cast<DWORD>(plain.size()),
+                 reinterpret_cast<BYTE*>(const_cast<char*>(plain.data()))};
+    DATA_BLOB out{};
+    if (!CryptProtectData(&in, L"TailRemote WoL router password", nullptr, nullptr,
+                          nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out))
+        return {};
+    DWORD chars = 0;
+    CryptBinaryToStringA(out.pbData, out.cbData,
+                         CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr, &chars);
+    std::string encoded(chars, '\0');
+    const bool ok = chars > 0 &&
+        CryptBinaryToStringA(out.pbData, out.cbData,
+                             CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF,
+                             encoded.data(), &chars);
+    LocalFree(out.pbData);
+    if (!ok) return {};
+    encoded.resize(chars ? chars - 1 : 0);
+    return encoded;
+}
+
+std::optional<std::string> unprotectStoredSecret(std::string_view stored) {
+    if (stored.empty()) return std::nullopt;
+    DWORD bytes = 0;
+    if (!CryptStringToBinaryA(stored.data(), DWORD(stored.size()), CRYPT_STRING_BASE64,
+                              nullptr, &bytes, nullptr, nullptr) || bytes == 0)
+        return std::nullopt;
+    std::vector<BYTE> blob(bytes);
+    if (!CryptStringToBinaryA(stored.data(), DWORD(stored.size()), CRYPT_STRING_BASE64,
+                              blob.data(), &bytes, nullptr, nullptr))
+        return std::nullopt;
+    DATA_BLOB in{bytes, blob.data()};
+    DATA_BLOB out{};
+    if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr,
+                            CRYPTPROTECT_UI_FORBIDDEN, &out))
+        return std::nullopt;
+    std::string plain(reinterpret_cast<const char*>(out.pbData), out.cbData);
+    SecureZeroMemory(out.pbData, out.cbData);
+    LocalFree(out.pbData);
+    return plain;
+}
+
+bool sendWolViaIptime(std::string_view routerAddress, std::string_view user,
+                      std::string_view password, std::string_view mac,
+                      std::string* errOut, int* statusOut) {
+    auto fail = [&](const std::string& msg, int status) {
+        if (errOut) *errOut = msg;
+        if (statusOut) *statusOut = status;
+        return false;
+    };
+    WolTarget probe;
+    probe.mode = WolMode::Iptime;
+    probe.address = trim(routerAddress);
+    probe.routerUser = trim(user);
+    probe.routerPassword = std::string(password);
+    probe.mac = trim(mac);
+    if (auto err = validateWolTarget(probe, false))
+        return fail(*err, 400);
+    const auto ep = parseRouterAddress(probe.address);
+    if (!ep)
+        return fail("공유기 주소가 올바르지 않습니다 (예: 192.168.0.1 또는 192.168.0.1:88).", 400);
+
+    const std::wstring loginReferer =
+        L"Referer: " + wideAscii(ep->origin) + L"/sess-bin/login_session.cgi\r\n";
+    const HttpResult login = routerRequest(
+        *ep, L"POST", L"/sess-bin/login_handler.cgi",
+        iptimeLoginBody(probe.routerUser, probe.routerPassword), loginReferer);
+    if (!login.ok)
+        return fail("공유기에 연결하지 못했습니다 (" + probe.address +
+                    "). 공유기와 같은 네트워크에 있는 기기에서 실행해야 하고, "
+                    "공유기 주소와 관리 포트(예: 192.168.0.1:88)를 확인하세요. (오류 " +
+                    std::to_string(login.error) + ")", 502);
+    const auto session = extractIptimeSession(login.body);
+    if (!session) {
+        if (iptimeBodyMentionsCaptcha(login.body))
+            return fail("공유기 로그인에 캡차가 켜져 있어 자동으로 로그인할 수 없습니다. "
+                        "공유기 관리 페이지에서 로그인 캡차를 끄고 다시 시도하세요.", 400);
+        return fail("공유기 로그인에 실패했습니다. 로그인 ID와 비밀번호를 확인하세요.", 401);
+    }
+
+    const std::wstring cookieHeaders =
+        L"Cookie: efm_session_id=" + wideAscii(*session) + L"\r\n" +
+        L"Referer: " + wideAscii(ep->origin) +
+        L"/sess-bin/timepro.cgi?tmenu=iframe&smenu=expertconfwollist\r\n";
+    // The wake form only acts on MACs registered in the router's WOL
+    // list; check first so an unregistered MAC is a clear error
+    // instead of a silent no-op.
+    const HttpResult list = routerRequest(
+        *ep, L"GET", L"/sess-bin/timepro.cgi?tmenu=iframe&smenu=expertconfwollist",
+        "", cookieHeaders);
+    if (!list.ok)
+        return fail("공유기 WOL 목록을 읽지 못했습니다. 다시 시도하세요.", 502);
+    std::string hyphen = *wol::normalizeMac(probe.mac);
+    std::replace(hyphen.begin(), hyphen.end(), ':', '-');
+    if (toLowerAscii(list.body).find(toLowerAscii(hyphen)) == std::string::npos)
+        return fail("이 MAC 주소(" + hyphen + ")가 공유기 WOL 목록에 등록되어 있지 않습니다. "
+                    "공유기 관리 페이지의 WOL 기능에서 먼저 등록하세요.", 400);
+
+    const HttpResult wake = routerRequest(
+        *ep, L"POST", L"/sess-bin/timepro.cgi", iptimeWakeBody(probe.mac), cookieHeaders);
+    if (!wake.ok || wake.status >= 400)
+        return fail("공유기에 깨우기 요청을 보내지 못했습니다 (HTTP " +
+                    std::to_string(wake.status) + ").", 502);
+    if (wake.body.find("login_handler") != std::string::npos ||
+        wake.body.find("login_session") != std::string::npos)
+        return fail("공유기 로그인 세션이 만료되어 깨우지 못했습니다. 다시 시도하세요.", 401);
+    return true;
+}
+
 std::wstring clientWolTargetsPath() {
     PWSTR raw = nullptr;
     std::wstring dir;
@@ -190,7 +541,11 @@ std::vector<WolTarget> loadClientWolTargets() {
         if (!item.isObject()) return;
         WolTarget t;
         t.name = trim(item.str("name"));
+        t.mode = item.str("mode") == "iptime" ? WolMode::Iptime : WolMode::Direct;
         t.address = trim(item.str("address"));
+        t.routerUser = trim(item.str("routerUser"));
+        if (auto plain = unprotectStoredSecret(item.str("routerPasswordDpapi")))
+            t.routerPassword = *plain;
         // New entries store "ports":[40007,40009]; entries saved by
         // older versions have a single numeric "port" and keep working.
         t.ports.clear();
@@ -212,7 +567,16 @@ std::vector<WolTarget> loadClientWolTargets() {
         }
         auto mac = wol::normalizeMac(trim(item.str("mac")));
         t.mac = mac ? *mac : trim(item.str("mac"));
-        if (!validateWolTarget(t, true)) out.push_back(std::move(t));
+        if (!validateWolTarget(t, true)) {
+            out.push_back(std::move(t));
+        } else if (t.mode == WolMode::Iptime && !t.name.empty() && !t.address.empty() &&
+                   !t.routerUser.empty() && wol::normalizeMac(t.mac)) {
+            // Keep the entry when only the stored password could not be
+            // decrypted (e.g. file copied from another PC/user): waking
+            // asks for the password again instead of losing the entry.
+            t.routerPassword.clear();
+            out.push_back(std::move(t));
+        }
     });
     return out;
 }
@@ -226,8 +590,17 @@ bool saveClientWolTargets(const std::vector<WolTarget>& targets, std::string* er
     if (path.empty()) return fail("Could not resolve the local settings folder.");
     for (const auto& t : targets) {
         if (auto err = validateWolTarget(t, true)) {
-            if (errOut) *errOut = *err;
-            return false;
+            // An ipTIME entry whose stored password could not be
+            // decrypted on this PC stays in the file (without a
+            // password) so deleting/editing other entries still works.
+            const bool keepWithoutPassword =
+                t.mode == WolMode::Iptime && t.routerPassword.empty() &&
+                !trim(t.name).empty() && !trim(t.address).empty() &&
+                !trim(t.routerUser).empty() && wol::normalizeMac(trim(t.mac));
+            if (!keepWithoutPassword) {
+                if (errOut) *errOut = *err;
+                return false;
+            }
         }
     }
     auto doc = MutJsonDoc::object();
@@ -235,13 +608,23 @@ bool saveClientWolTargets(const std::vector<WolTarget>& targets, std::string* er
     for (const auto& t : targets) {
         auto row = arr.pushObj();
         row.set("name", trim(t.name))
+           .set("mode", t.mode == WolMode::Iptime ? "iptime" : "direct")
            .set("address", trim(t.address))
            // "port" (first entry port) stays for older versions reading
-           // this file; "ports" is the full list.
-           .set("port", t.ports.front())
+           // this file; "ports" is the full list. ipTIME entries have no
+           // ports; 9 keeps the legacy field present.
+           .set("port", t.ports.empty() ? 9 : t.ports.front())
            .set("mac", *wol::normalizeMac(trim(t.mac)));
         auto ports = row.addArr("ports");
         for (uint16_t port : t.ports) ports.push(int(port));
+        if (t.mode == WolMode::Iptime) {
+            row.set("routerUser", trim(t.routerUser));
+            // Password only as a DPAPI-protected blob (this Windows
+            // user on this PC); never plaintext in the file.
+            row.set("routerPasswordDpapi",
+                    t.routerPassword.empty() ? std::string()
+                                             : protectSecretForStorage(t.routerPassword));
+        }
     }
     const std::string text = doc.dump(true);
 
@@ -275,6 +658,26 @@ void registerWolTargetRoute(http::Server& srv, bool isDirect,
         if (!bodyDoc || !bodyDoc.root().isObject())
             return replyError(res, "Invalid JSON body.", 400);
         const auto body = bodyDoc.root();
+        if (body.str("mode") == "iptime") {
+            // Wake through the ipTIME router from this host (the host is
+            // on the router's LAN; a browser cannot do this itself due
+            // to CORS/mixed content). The router password arrives over
+            // the authenticated session, is used for this one login,
+            // and is never stored or logged here.
+            std::string err;
+            int status = 500;
+            if (!sendWolViaIptime(body.str("address"), body.str("user"),
+                                  body.str("password"), body.str("mac"),
+                                  &err, &status)) {
+                return replyError(res, err.empty() ? "공유기 경유 깨우기에 실패했습니다." : err, status);
+            }
+            auto out = MutJsonDoc::object();
+            out.root().set("ok", true)
+                      .set("mode", "iptime")
+                      .set("mac", *wol::normalizeMac(trim(body.str("mac"))))
+                      .set("address", trim(body.str("address")));
+            return replyJson(res, out);
+        }
         // Accept "ports":[40007,40009], a comma string in "port", or the
         // legacy single numeric "port".
         std::vector<uint16_t> ports;

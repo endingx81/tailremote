@@ -3,6 +3,26 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.18-fork (endingx81 fork, 2027-01-01)
+
+- Manual WoL entries now choose a wake method in the add/edit form:
+  "General WoL" (address, ports, MAC, as before) or "ipTIME only"
+  (router address, router login ID/password, target MAC). ipTIME
+  entries wake through the router's admin page: log in
+  (`/sess-bin/login_handler.cgi`, session from the body's
+  `setCookie(...)` script), verify the MAC is registered in the
+  router WOL list, then POST the wake form. The router sends the
+  magic packet inside its LAN, so no port forwarding is needed; the
+  MAC must be registered in the router and login captcha must be off,
+  and failures (login, captcha, unregistered MAC, unreachable router)
+  are reported in Korean. The panel sends directly from the panel PC
+  and stores the router password DPAPI-protected in
+  `wol-targets.json`; the web viewer stores it in browser
+  localStorage (the form warns it is plaintext there) and the
+  connected host performs the router login, receiving the password
+  over the authenticated session for that one login only and never
+  storing it. Existing entries keep working as general WoL.
+
 ## v2.5.17-fork (endingx81 fork, 2027-01-01)
 
 - WoL panel buttons are nearly square now: the Settings/help and

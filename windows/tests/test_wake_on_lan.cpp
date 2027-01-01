@@ -6,6 +6,13 @@
 #endif
 #include <cstdio>
 #include <cstdlib>
+#include <string>
+#include <thread>
+#include <vector>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#endif
 
 using namespace tv;
 using namespace tv::wol;
@@ -404,6 +411,132 @@ int main() {
                         a.friendlyName.c_str(), a.description.c_str(), a.mac.c_str(),
                         a.up ? 1 : 0, a.magicPacket, a.wakeArmedKnown ? 1 : 0,
                         a.wakeArmed ? 1 : 0, a.note.c_str());
+
+    // Fork ipTIME-only wake: form bodies, session extraction, captcha
+    // detection, DPAPI storage, and the full login -> list -> wake flow
+    // against a mock router (no real router is contacted).
+    {
+        CHECK(fork::iptimeLoginBody("admin", "p@ss word") ==
+              "init_status=1&captcha_on=0&captcha_file=&username=admin&passwd=p%40ss+word");
+        CHECK(fork::iptimeWakeBody("34:5a:60:05:92:c4") ==
+              "tmenu=iframe&smenu=expertconfwollist&nomore=0&"
+              "wakeupchk=34-5A-60-05-92-C4&act=wake");
+        auto session = fork::extractIptimeSession(
+            "<script>setCookie('ABC123session');location.href='/';</script>");
+        CHECK(session && *session == "ABC123session");
+        CHECK(!fork::extractIptimeSession("<html>login failed</html>"));
+        CHECK(!fork::extractIptimeSession("setCookie('')"));
+        CHECK(fork::iptimeBodyMentionsCaptcha("captcha_on=1&captcha_file=abc.jpg"));
+        CHECK(fork::iptimeBodyMentionsCaptcha("var captcha_file='xyz.png';"));
+        CHECK(!fork::iptimeBodyMentionsCaptcha("captcha_on=0&captcha_file="));
+
+        // Entry validation per mode.
+        fork::WolTarget ip;
+        ip.name = "pc";
+        ip.mode = fork::WolMode::Iptime;
+        ip.address = "192.168.0.1:88";
+        ip.routerUser = "admin";
+        ip.routerPassword = "secret";
+        ip.mac = "34-5A-60-05-92-C4";
+        CHECK(!fork::validateWolTarget(ip, true));
+        ip.routerPassword.clear();
+        CHECK(fork::validateWolTarget(ip, true).has_value());
+        ip.routerPassword = "secret";
+        ip.address = "192.168.0.1:99999";
+        CHECK(fork::validateWolTarget(ip, true).has_value());
+        ip.address = "http://192.168.0.1:88";
+        CHECK(!fork::validateWolTarget(ip, true));
+
+        // DPAPI round-trip: stored form is not the plaintext.
+        const std::string stored = fork::protectSecretForStorage("secret-pw");
+        CHECK(!stored.empty());
+        CHECK(stored.find("secret-pw") == std::string::npos);
+        auto plain = fork::unprotectStoredSecret(stored);
+        CHECK(plain && *plain == "secret-pw");
+        CHECK(!fork::unprotectStoredSecret("not-base64!!"));
+        CHECK(!fork::unprotectStoredSecret(""));
+
+#ifdef _WIN32
+        // Mock ipTIME router on loopback: records each request and
+        // answers like the verified real flow.
+        WSADATA wsa{};
+        CHECK(WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+        SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        CHECK(listener != INVALID_SOCKET);
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = 0;
+        CHECK(bind(listener, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0);
+        int addrLen = sizeof addr;
+        CHECK(getsockname(listener, reinterpret_cast<sockaddr*>(&addr), &addrLen) == 0);
+        const int mockPort = ntohs(addr.sin_port);
+        CHECK(listen(listener, 4) == 0);
+        std::vector<std::string> requests;
+        std::thread server([&] {
+            for (int i = 0; i < 3; ++i) {
+                SOCKET conn = accept(listener, nullptr, nullptr);
+                if (conn == INVALID_SOCKET) return;
+                std::string req;
+                char buf[4096];
+                size_t bodyAt = std::string::npos;
+                size_t bodyLen = 0;
+                for (;;) {
+                    const int n = recv(conn, buf, sizeof buf, 0);
+                    if (n <= 0) break;
+                    req.append(buf, size_t(n));
+                    if (bodyAt == std::string::npos) {
+                        bodyAt = req.find("\r\n\r\n");
+                        if (bodyAt != std::string::npos) {
+                            bodyAt += 4;
+                            const size_t cl = req.find("Content-Length:");
+                            if (cl != std::string::npos)
+                                bodyLen = size_t(std::atoi(req.c_str() + cl + 15));
+                        }
+                    }
+                    if (bodyAt != std::string::npos && req.size() >= bodyAt + bodyLen)
+                        break;
+                }
+                requests.push_back(req);
+                std::string body;
+                if (req.find("login_handler.cgi") != std::string::npos)
+                    body = "<script>setCookie('MOCKSESSION42');</script>";
+                else if (req.find("GET /sess-bin/timepro.cgi") != std::string::npos)
+                    body = "<html>34-5A-60-05-92-C4 registered</html>";
+                else
+                    body = "<html>wake sent</html>";
+                const std::string response =
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: " +
+                    std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+                send(conn, response.data(), int(response.size()), 0);
+                closesocket(conn);
+            }
+        });
+        std::string err;
+        int status = 0;
+        const std::string router = "127.0.0.1:" + std::to_string(mockPort);
+        CHECK(fork::sendWolViaIptime(router, "admin", "secret", "34:5A:60:05:92:C4",
+                                     &err, &status));
+        server.join();
+        closesocket(listener);
+        WSACleanup();
+        CHECK(requests.size() == 3);
+        // 1) Login POST with the verified form + Referer.
+        CHECK(requests[0].find("POST /sess-bin/login_handler.cgi") == 0);
+        CHECK(requests[0].find("init_status=1&captcha_on=0&captcha_file=&username=admin&passwd=secret") != std::string::npos);
+        CHECK(requests[0].find("Referer: http://127.0.0.1:") != std::string::npos);
+        CHECK(requests[0].find("/sess-bin/login_session.cgi") != std::string::npos);
+        // 2) WOL list GET with the session cookie from setCookie().
+        CHECK(requests[1].find("GET /sess-bin/timepro.cgi?tmenu=iframe&smenu=expertconfwollist") == 0);
+        CHECK(requests[1].find("Cookie: efm_session_id=MOCKSESSION42") != std::string::npos);
+        // 3) Wake POST with hyphen MAC + act=wake, same cookie/Referer.
+        CHECK(requests[2].find("POST /sess-bin/timepro.cgi") == 0);
+        CHECK(requests[2].find("wakeupchk=34-5A-60-05-92-C4&act=wake") != std::string::npos);
+        CHECK(requests[2].find("Cookie: efm_session_id=MOCKSESSION42") != std::string::npos);
+        CHECK(requests[2].find("smenu=expertconfwollist") != std::string::npos);
+#endif
+    }
+
     std::printf("test_wake_on_lan: ALL %d CHECKS PASSED\n", g_checks);
     return 0;
 }

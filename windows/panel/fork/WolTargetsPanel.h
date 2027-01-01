@@ -24,6 +24,7 @@ struct WolPanelEntry {
     std::wstring address; // Host name, DDNS name, or IPv4 address
     std::wstring ports; // display text, e.g. L"40007, 40009"
     std::wstring mac; // Canonical XX:XX:XX:XX:XX:XX
+    std::wstring subtitle; // ipTIME entries: ready-made card subtitle
 };
 
 // Stored entries for the panel cards (cached; re-read when the file

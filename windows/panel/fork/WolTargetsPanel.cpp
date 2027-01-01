@@ -30,6 +30,9 @@ namespace {
 constexpr wchar_t kClassName[] = L"TailRemoteWolTargetsFork";
 HWND gWindow = nullptr;
 HWND gList = nullptr, gName = nullptr, gAddress = nullptr, gPort = nullptr, gMac = nullptr;
+HWND gModeDirect = nullptr, gModeIptime = nullptr, gRouterPass = nullptr;
+HWND gAddressLabel = nullptr, gPortLabel = nullptr, gPassLabel = nullptr;
+bool gIptimeMode = false; // form mode: false = general WoL, true = ipTIME only
 HWND gWake = nullptr, gSave = nullptr, gDelete = nullptr, gNew = nullptr, gStatus = nullptr;
 HWND gAdapter = nullptr, gSetupStatus = nullptr;
 HWND gSetupOn = nullptr, gSetupOff = nullptr, gSetupRefresh = nullptr, gHelp = nullptr;
@@ -61,6 +64,9 @@ enum ControlId {
     IdSetupRefresh,
     IdHelp,
     IdHelpClose,
+    IdModeDirect,
+    IdModeIptime,
+    IdRouterPass,
 };
 
 const wchar_t *tr(const wchar_t *english, const wchar_t *korean) { return gKorean ? korean : english; }
@@ -88,7 +94,7 @@ Theme gTheme;
 // logical pixels at 96 DPI, scaled by computeLayout(). Client area is
 // 488x640: card1 y16..328, card2 y340..568, footer status/close y580..624.
 struct Layout {
-    RECT card1{}, card2{}, list{}, name{}, address{}, port{}, mac{}, setup{};
+    RECT card1{}, card2{}, list{}, name{}, address{}, port{}, mac{}, setup{}, routerPass{};
 };
 Layout gLayout;
 struct HelpLayout {
@@ -159,15 +165,17 @@ Layout computeLayout(UINT dpi) {
         return RECT{px(x), px(y), px(x + w), px(y + h)};
     };
     Layout l;
-    l.card1 = rect(16, 16, 456, 312);   // y16..328
+    l.card1 = rect(16, 16, 456, 380);   // y16..396
     l.list = rect(32, 54, 424, 104);    // header y28..48; inner 100 = 4 rows of 25
     l.name = rect(124, 168, 328, 30);   // labels x32 w84, fields x124
-    l.address = rect(124, 204, 328, 30);
-    l.port = rect(124, 240, 120, 30);   // port list + MAC share one row
-    l.mac = rect(312, 240, 140, 30);    // MAC label x252 w56
-    l.card2 = rect(16, 340, 456, 228);  // y340..568, header y352..372,
-    l.setup = rect(32, 420, 424, 88);   // combo y382..412 above it
-    return l;                           // buttons y280 / y518, footer y580
+    // mode row y204 (general WoL / ipTIME only buttons)
+    l.address = rect(124, 240, 328, 30);
+    l.port = rect(124, 276, 120, 30);   // direct: ports; ipTIME: login ID
+    l.mac = rect(312, 276, 140, 30);    // MAC label x252 w56
+    l.routerPass = rect(124, 312, 328, 30); // ipTIME only
+    l.card2 = rect(16, 408, 456, 228);  // y408..636, header y420..440,
+    l.setup = rect(32, 488, 424, 88);   // combo y450..480 above it
+    return l;                           // buttons y348 / y586, footer y648
 }
 
 HelpLayout computeHelpLayout(UINT dpi) {
@@ -321,6 +329,7 @@ void paintMain(HWND hwnd) {
     drawField(dc, gLayout.address, gAddress);
     drawField(dc, gLayout.port, gPort);
     drawField(dc, gLayout.mac, gMac);
+    if (gIptimeMode) drawField(dc, gLayout.routerPass, gRouterPass);
     drawField(dc, gLayout.setup, gSetupStatus);
     EndPaint(hwnd, &ps);
 }
@@ -371,7 +380,9 @@ std::wstring windowText(HWND control) {
 bool drawItem(LPARAM lParam) {
     auto *di = reinterpret_cast<DRAWITEMSTRUCT *>(lParam);
     if (di->CtlType == ODT_BUTTON) {
-        const bool primary = di->CtlID == IdWake || di->CtlID == IdSetupOn;
+        const bool primary = di->CtlID == IdWake || di->CtlID == IdSetupOn ||
+                             (di->CtlID == IdModeDirect && !gIptimeMode) ||
+                             (di->CtlID == IdModeIptime && gIptimeMode);
         const bool disabled = (di->itemState & ODS_DISABLED) != 0;
         const bool pressed = (di->itemState & ODS_SELECTED) != 0;
         const bool focused = (di->itemState & ODS_FOCUS) != 0;
@@ -585,8 +596,11 @@ void padMultiLineEdit(HWND edit) {
 void refreshList(int select = -1) {
     SendMessageW(gList, LB_RESETCONTENT, 0, 0);
     for (const auto &t : gTargets) {
-        std::wstring line = wide(t.name) + L"  (" + wide(t.address) + L":" +
-                            wide(wol::formatWolPorts(t.ports)) + L", " + wide(t.mac) + L")";
+        std::wstring line = t.mode == WolMode::Iptime
+            ? wide(t.name) + L"  (" + tr(L"ipTIME only ", L"ipTIME 전용 ") +
+                  wide(t.address) + L", " + wide(t.mac) + L")"
+            : wide(t.name) + L"  (" + wide(t.address) + L":" +
+                  wide(wol::formatWolPorts(t.ports)) + L", " + wide(t.mac) + L")";
         SendMessageW(gList, LB_ADDSTRING, 0, LPARAM(line.c_str()));
     }
     if (select >= 0 && select < int(gTargets.size()))
@@ -595,20 +609,39 @@ void refreshList(int select = -1) {
     EnableWindow(gDelete, select >= 0);
 }
 
+// Show the fields for the chosen wake method: general WoL (address,
+// ports, MAC) or ipTIME only (router address, login ID/password, MAC).
+void applyMode() {
+    if (!gWindow) return;
+    SetWindowTextW(gAddressLabel,
+                   gIptimeMode ? tr(L"Router", L"공유기 주소") : tr(L"Address", L"주소"));
+    SetWindowTextW(gPortLabel,
+                   gIptimeMode ? tr(L"Login ID", L"로그인 ID") : tr(L"Ports", L"포트"));
+    ShowWindow(gRouterPass, gIptimeMode ? SW_SHOW : SW_HIDE);
+    ShowWindow(gPassLabel, gIptimeMode ? SW_SHOW : SW_HIDE);
+    InvalidateRect(gWindow, nullptr, FALSE);
+}
+
 void fillForm(int index) {
     gEditing = index;
     if (index >= 0 && index < int(gTargets.size())) {
         const auto &t = gTargets[size_t(index)];
+        gIptimeMode = t.mode == WolMode::Iptime;
         SetWindowTextW(gName, wide(t.name).c_str());
         SetWindowTextW(gAddress, wide(t.address).c_str());
-        SetWindowTextW(gPort, wide(wol::formatWolPorts(t.ports)).c_str());
+        SetWindowTextW(gPort, gIptimeMode ? wide(t.routerUser).c_str()
+                                          : wide(wol::formatWolPorts(t.ports)).c_str());
+        SetWindowTextW(gRouterPass, wide(t.routerPassword).c_str());
         SetWindowTextW(gMac, wide(t.mac).c_str());
     } else {
+        gIptimeMode = false;
         SetWindowTextW(gName, L"");
         SetWindowTextW(gAddress, L"");
         SetWindowTextW(gPort, L"9");
+        SetWindowTextW(gRouterPass, L"");
         SetWindowTextW(gMac, L"");
     }
+    applyMode();
     SetWindowTextW(gSave, gEditing >= 0 ? tr(L"Save", L"저장") : tr(L"Add", L"추가"));
 }
 
@@ -624,12 +657,19 @@ bool persist() {
 void onSave() {
     WolTarget t;
     t.name = utf8(editText(gName));
+    t.mode = gIptimeMode ? WolMode::Iptime : WolMode::Direct;
     t.address = utf8(editText(gAddress));
     t.mac = utf8(editText(gMac));
-    std::string portErr;
-    if (!wol::parseWolPorts(utf8(editText(gPort)), t.ports, &portErr)) {
-        setStatus(wide(portErr));
-        return;
+    if (gIptimeMode) {
+        t.ports.clear();
+        t.routerUser = utf8(editText(gPort)); // login ID shares the ports field row
+        t.routerPassword = utf8(editText(gRouterPass));
+    } else {
+        std::string portErr;
+        if (!wol::parseWolPorts(utf8(editText(gPort)), t.ports, &portErr)) {
+            setStatus(wide(portErr));
+            return;
+        }
     }
     if (auto err = validateWolTarget(t, true)) {
         setStatus(wide(*err));
@@ -649,7 +689,10 @@ void onSave() {
     notifyEntriesChanged();
     refreshList(index);
     fillForm(index);
-    setStatus(tr(L"Saved on this PC.", L"이 PC에 저장했습니다."));
+    setStatus(gIptimeMode
+        ? tr(L"Saved on this PC. The router password is DPAPI-protected.",
+             L"이 PC에 저장했습니다. 공유기 비밀번호는 DPAPI로 보호됩니다.")
+        : tr(L"Saved on this PC.", L"이 PC에 저장했습니다."));
 }
 
 void onDelete() {
@@ -668,15 +711,22 @@ void onWake() {
     if (index < 0 || index >= int(gTargets.size())) return;
     const WolTarget t = gTargets[size_t(index)];
     EnableWindow(gWake, FALSE);
-    setStatus(tr(L"Sending wake packet...", L"깨우기 신호를 보내는 중..."));
+    setStatus(t.mode == WolMode::Iptime
+                  ? tr(L"Asking the ipTIME router to wake...", L"ipTIME 공유기에 깨우기를 요청하는 중...")
+                  : tr(L"Sending wake packet...", L"깨우기 신호를 보내는 중..."));
     std::thread([t] {
         std::string err, resolved;
         int status = 0;
-        bool ok = sendWolTarget(t.address, t.ports, t.mac, &err, &status, &resolved);
-        std::wstring text = ok ? wide(t.name) + tr(L": wake packet sent to ", L": 깨우기 신호 전송 (") +
-                                     wide(resolved) + L":" + wide(wol::formatWolPorts(t.ports)) +
-                                     (gKorean ? L")" : L"")
-                               : wide(err);
+        bool ok = t.mode == WolMode::Iptime
+            ? sendWolViaIptime(t.address, t.routerUser, t.routerPassword, t.mac, &err, &status)
+            : sendWolTarget(t.address, t.ports, t.mac, &err, &status, &resolved);
+        std::wstring text = !ok ? wide(err)
+            : t.mode == WolMode::Iptime
+                ? wide(t.name) + tr(L": asked the ipTIME router to wake",
+                                    L": ipTIME 공유기에 깨우기 요청 완료")
+                : wide(t.name) + tr(L": wake packet sent to ", L": 깨우기 신호 전송 (") +
+                      wide(resolved) + L":" + wide(wol::formatWolPorts(t.ports)) +
+                      (gKorean ? L")" : L"");
         // Post back through a heap string; the window may be gone by then.
         auto *payload = new std::wstring(std::move(text));
         if (!gWindow || !PostMessageW(gWindow, WM_APP + 1, 0, LPARAM(payload)))
@@ -851,11 +901,18 @@ const wchar_t *helpText() {
                L"DDNS 주소를 넣습니다. 집 안 방송이나 피어 중계로 깨울 때는 "
                L"포트포워딩이 필요 없습니다.\r\n"
                L"\r\n"
-               L"5) 같은 LAN의 켜진 tailremote로 깨우기\r\n"
+               L"5) ipTIME 전용\r\n"
+               L"방식에서 'ipTIME 전용'을 선택하고 공유기 주소(예: 192.168.0.1:88), "
+               L"공유기 로그인 ID/비밀번호, 대상 MAC을 입력하세요. 공유기가 직접 깨우므로 "
+               L"포트포워딩이 필요 없고, MAC이 공유기 WOL 목록에 등록되어 있어야 하며 "
+               L"로그인 캡차는 꺼져 있어야 합니다. 비밀번호는 이 PC에 DPAPI로 보호되어 "
+               L"저장됩니다.\r\n"
+               L"\r\n"
+               L"6) 같은 LAN의 켜진 tailremote로 깨우기\r\n"
                L"같은 네트워크에 켜져 있는 tailremote 기기가 있으면, 그 기기의 피어 목록에서 "
                L"오프라인 PC를 깨울 수 있습니다. 이 경우 포트포워딩이 필요 없습니다.\r\n"
                L"\r\n"
-               L"6) 안 깨질 때 점검\r\n"
+               L"7) 안 깨질 때 점검\r\n"
                L"- BIOS/UEFI WoL이 켜져 있는지\r\n"
                L"- 빠른 시작이 꺼져 있는지 (켜져 있으면 종료 후 깨우기가 안 될 수 있음)\r\n"
                L"- 유선 케이블이 연결돼 있고 어댑터 표시등이 켜져 있는지\r\n"
@@ -898,11 +955,18 @@ const wchar_t *helpText() {
            L"Use the router's external IP or DDNS name as the entry address. "
            L"Waking by LAN broadcast or peer relay needs no forwarding.\r\n"
            L"\r\n"
-           L"5) Wake via an awake tailremote peer\r\n"
+           L"5) ipTIME only\r\n"
+           L"Choose 'ipTIME only' as the method and enter the router address "
+           L"(e.g. 192.168.0.1:88), router login ID/password, and target MAC. "
+           L"The router wakes the PC itself, so no port forwarding is needed; "
+           L"the MAC must be registered in the router WOL list and login captcha "
+           L"must be off. The password is stored DPAPI-protected on this PC.\r\n"
+           L"\r\n"
+           L"6) Wake via an awake tailremote peer\r\n"
            L"If another tailremote device is awake on the same LAN, wake the offline PC "
            L"from its peer list. No port forwarding is needed then.\r\n"
            L"\r\n"
-           L"6) If it does not wake\r\n"
+           L"7) If it does not wake\r\n"
            L"- BIOS/UEFI WoL enabled?\r\n"
            L"- Fast Startup off? (it can block wake after shutdown)\r\n"
            L"- Wired cable connected and adapter LED on?\r\n"
@@ -1016,7 +1080,7 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         // are unchanged at the same DPI) and repaint everything.
         ensureTheme(gTheme.dpi);
         applyTitleBarTheme(hwnd);
-        for (HWND control : {gList, gName, gAddress, gPort, gMac, gAdapter, gSetupStatus,
+        for (HWND control : {gList, gName, gAddress, gPort, gMac, gRouterPass, gAdapter, gSetupStatus,
                              gHelpText})
             applyControlTheme(control);
         InvalidateRect(hwnd, nullptr, TRUE);
@@ -1041,6 +1105,14 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             EnableWindow(gDelete, index >= 0);
         } else if (id == IdList && code == LBN_DBLCLK) {
             onWake();
+        } else if (id == IdModeDirect || id == IdModeIptime) {
+            const bool iptime = id == IdModeIptime;
+            if (iptime != gIptimeMode) {
+                gIptimeMode = iptime;
+                // The shared field row changes meaning; reset it.
+                SetWindowTextW(gPort, iptime ? L"" : L"9");
+                applyMode();
+            }
         } else if (id == IdSave) {
             onSave();
         } else if (id == IdDelete) {
@@ -1098,6 +1170,8 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (gWindow == hwnd) {
             gWindow = nullptr;
             gList = gName = gAddress = gPort = gMac = nullptr;
+            gModeDirect = gModeIptime = gRouterPass = nullptr;
+            gAddressLabel = gPortLabel = gPassLabel = nullptr;
             gWake = gSave = gDelete = gNew = gStatus = nullptr;
             gAdapter = gSetupStatus = nullptr;
             gSetupOn = gSetupOff = gSetupRefresh = gHelp = nullptr;
@@ -1143,7 +1217,7 @@ void openWolTargetsPanel(HWND owner, bool korean, int selectIndex, bool newEntry
     RegisterClassW(&wc);        // harmless if already registered
 
     const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
-    RECT rc{0, 0, px(488), px(640)}; // client area, see computeLayout()
+    RECT rc{0, 0, px(488), px(708)}; // client area, see computeLayout()
     AdjustWindowRectExForDpi(&rc, style, FALSE, WS_EX_DLGMODALFRAME, dpi);
     const int w = int(rc.right - rc.left), h = int(rc.bottom - rc.top);
     RECT ownerRect{};
@@ -1208,24 +1282,45 @@ void openWolTargetsPanel(HWND owner, bool korean, int selectIndex, bool newEntry
     applyControlTheme(gList);
     label(tr(L"Name", L"이름"), 32, 168, 84, 30, gTheme.font);
     gName = edit(gLayout.name, IdName);
-    label(tr(L"Address", L"주소"), 32, 204, 84, 30, gTheme.font);
+    label(tr(L"Method", L"방식"), 32, 204, 84, 30, gTheme.font);
+    gModeDirect = button(tr(L"General WoL", L"일반 WoL"), 124, 204, 160, 30, IdModeDirect);
+    gModeIptime = button(tr(L"ipTIME only", L"ipTIME 전용"), 292, 204, 160, 30, IdModeIptime);
+    gAddressLabel = label(tr(L"Address", L"주소"), 32, 240, 84, 30, gTheme.font);
     gAddress = edit(gLayout.address, IdAddress);
-    label(tr(L"Ports", L"포트"), 32, 240, 84, 30, gTheme.font);
+    gPortLabel = label(tr(L"Ports", L"포트"), 32, 276, 84, 30, gTheme.font);
     gPort = edit(gLayout.port, IdPort);
-    label(tr(L"MAC", L"MAC 주소"), 252, 240, 56, 30, gTheme.font);
+    label(tr(L"MAC", L"MAC 주소"), 252, 276, 56, 30, gTheme.font);
     gMac = edit(gLayout.mac, IdMac);
-    gWake = button(tr(L"Wake", L"깨우기"), 32, 280, 98, 32, IdWake, true);
-    gSave = button(tr(L"Add", L"추가"), 138, 280, 98, 32, IdSave);
-    gDelete = button(tr(L"Delete", L"삭제"), 244, 280, 98, 32, IdDelete);
-    gNew = button(tr(L"New", L"새 항목"), 350, 280, 106, 32, IdNew);
+    gPassLabel = label(tr(L"Password", L"비밀번호"), 32, 312, 84, 30, gTheme.font);
+    // Password field: ES_PASSWORD only works on single-line edits, and
+    // a single-line edit ignores EM_SETRECT top (see centerEditText),
+    // so the control itself is font-height and centered in the field.
+    gRouterPass = makeControl(gWindow, L"EDIT", L"",
+                              WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL,
+                              gLayout.routerPass.left + inset,
+                              gLayout.routerPass.top + spx(6),
+                              int(gLayout.routerPass.right - gLayout.routerPass.left) - inset * 2,
+                              spx(18), IdRouterPass);
+    setFont(gRouterPass, gTheme.font);
+    SendMessageW(gRouterPass, EM_SETPASSWORDCHAR, WPARAM(L'\u25CF'), 0);
+    {
+        RECT fmt{spx(8), 0, std::max(spx(8), int(gLayout.routerPass.right - gLayout.routerPass.left) - spx(16)), spx(18)};
+        SendMessageW(gRouterPass, EM_SETRECT, 0, LPARAM(&fmt));
+    }
+    SetWindowSubclass(gRouterPass, editSubclassProc, 1, 0);
+    applyControlTheme(gRouterPass);
+    gWake = button(tr(L"Wake", L"깨우기"), 32, 348, 98, 32, IdWake, true);
+    gSave = button(tr(L"Add", L"추가"), 138, 348, 98, 32, IdSave);
+    gDelete = button(tr(L"Delete", L"삭제"), 244, 348, 98, 32, IdDelete);
+    gNew = button(tr(L"New", L"새 항목"), 350, 348, 106, 32, IdNew);
 
     // Card 2: this PC's WoL settings. The combo keeps its themed face
     // (no parent-painted border); CB_SETITEMHEIGHT -1 spx(24) makes its
     // closed height spx(30) at 96 DPI, matching the field rows.
-    label(tr(L"This PC's Wake-on-LAN settings", L"이 PC의 WoL 설정"), 32, 352, 424, 20,
+    label(tr(L"This PC's Wake-on-LAN settings", L"이 PC의 WoL 설정"), 32, 420, 424, 20,
           gTheme.fontHeader);
     gAdapter = makeControl(gWindow, L"COMBOBOX", L"",
-                           WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, px(32), px(382), px(424),
+                           WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, px(32), px(450), px(424),
                            px(220), IdAdapter); // height = dropdown list height
     setFont(gAdapter, gTheme.font);
     SendMessageW(gAdapter, CB_SETITEMHEIGHT, WPARAM(-1), spx(24));
@@ -1240,18 +1335,18 @@ void openWolTargetsPanel(HWND owner, bool korean, int selectIndex, bool newEntry
     clipFieldCorners(gSetupStatus, gLayout.setup);
     padMultiLineEdit(gSetupStatus);
     applyControlTheme(gSetupStatus);
-    gSetupOn = button(tr(L"Turn WoL on", L"WoL 설정 켜기"), 32, 518, 132, 32, IdSetupOn, true);
-    gSetupOff = button(tr(L"Turn off", L"끄기"), 172, 518, 88, 32, IdSetupOff);
-    gSetupRefresh = button(tr(L"Refresh", L"새로고침"), 268, 518, 104, 32, IdSetupRefresh);
-    gHelp = button(tr(L"Help", L"도움말"), 380, 518, 76, 32, IdHelp);
+    gSetupOn = button(tr(L"Turn WoL on", L"WoL 설정 켜기"), 32, 586, 132, 32, IdSetupOn, true);
+    gSetupOff = button(tr(L"Turn off", L"끄기"), 172, 586, 88, 32, IdSetupOff);
+    gSetupRefresh = button(tr(L"Refresh", L"새로고침"), 268, 586, 104, 32, IdSetupRefresh);
+    gHelp = button(tr(L"Help", L"도움말"), 380, 586, 76, 32, IdHelp);
 
     // Footer: status text on the background, Close at the right edge.
     gStatus = makeControl(gWindow, L"STATIC",
                           tr(L"Entries are stored on this PC only.",
                              L"항목은 이 PC에만 저장됩니다."),
-                          SS_LEFT, px(16), px(578), px(340), px(46), IdStatus); // up to 3 lines
+                          SS_LEFT, px(16), px(646), px(340), px(46), IdStatus); // up to 3 lines
     setFont(gStatus, gTheme.fontSmall);
-    button(tr(L"Close", L"닫기"), 368, 585, 104, 34, IdClose);
+    button(tr(L"Close", L"닫기"), 368, 653, 104, 34, IdClose);
 
     SendMessageW(gWindow, DM_SETDEFID, IdWake, 0); // Enter = Wake
     gTargets = loadClientWolTargets();
@@ -1294,8 +1389,13 @@ std::vector<WolPanelEntry> wolPanelEntries() {
     if (cacheValid && !haveAttr && cache.empty())
         return cache;
     cache.clear();
-    for (const auto &t : loadClientWolTargets())
-        cache.push_back({wide(t.name), wide(t.address), wide(wol::formatWolPorts(t.ports)), wide(t.mac)});
+    for (const auto &t : loadClientWolTargets()) {
+        WolPanelEntry entry{wide(t.name), wide(t.address),
+                            wide(wol::formatWolPorts(t.ports)), wide(t.mac), L""};
+        if (t.mode == WolMode::Iptime)
+            entry.subtitle = L"ipTIME 전용 · " + wide(t.address) + L" · " + wide(t.mac);
+        cache.push_back(std::move(entry));
+    }
     cacheTime = haveAttr ? attr.ftLastWriteTime : FILETIME{};
     cacheSize = haveAttr ? attr.nFileSizeLow : 0;
     cacheValid = true;
@@ -1316,11 +1416,16 @@ void wakeWolPanelEntry(HWND owner, bool korean, int index) {
     std::thread([owner, korean, index, t] {
         std::string err, resolved;
         int status = 0;
-        bool ok = sendWolTarget(t.address, t.ports, t.mac, &err, &status, &resolved);
-        std::wstring text = ok ? (korean ? L"깨우기 신호 전송 (" : L"Wake packet sent to ") +
-                                     wide(resolved) + L":" + wide(wol::formatWolPorts(t.ports)) +
-                                     (korean ? L")" : L"")
-                               : wide(err);
+        bool ok = t.mode == WolMode::Iptime
+            ? sendWolViaIptime(t.address, t.routerUser, t.routerPassword, t.mac, &err, &status)
+            : sendWolTarget(t.address, t.ports, t.mac, &err, &status, &resolved);
+        std::wstring text = !ok ? wide(err)
+            : t.mode == WolMode::Iptime
+                ? (korean ? L"ipTIME 공유기에 깨우기 요청 완료"
+                          : L"Asked the ipTIME router to wake")
+                : (korean ? L"깨우기 신호 전송 (" : L"Wake packet sent to ") +
+                      wide(resolved) + L":" + wide(wol::formatWolPorts(t.ports)) +
+                      (korean ? L")" : L"");
         if (int(gCardFeedback.size()) <= index) {
             gCardFeedback.resize(size_t(index) + 1);
             gCardWaking.resize(size_t(index) + 1, false);
