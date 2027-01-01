@@ -254,7 +254,10 @@ int maxContentScroll() {
 }
 
 void layoutDevices() {
-    putScrollable(PeersTitle, 22, deviceTop() - 26, width - 44, 20);
+    putScrollable(PeersTitle, 22, deviceTop() - 26, width - 44 - 112, 20);
+    // Fork module: WoL entry point in the main area (devices header),
+    // not a footer link. See FORK.md.
+    putScrollable(FooterWol, width - 20 - 104, deviceTop() - 30, 104, 26);
     for (size_t i = 0; i < peers.size(); ++i)
         putScrollable(FirstPeer + int(i), 21, deviceTop() + 1 + int(i) * kRowH, width - 42, kRowH);
     putScrollable(EmptyLabel, 36, deviceTop() + 12, width - 72, 32);
@@ -341,19 +344,31 @@ void layout() {
     int loginX = width - 20 - loginW;
     int unlockX = loginX - gap - unlockW;
     const bool footerIconMode = dialogs.updateApplyBusy || model.updateState != "idle";
+    // Fork: an update icon alone is easy to miss, so the footer shows a
+    // text label next to it ("업데이트 있음 vX.Y.Z" / "Updating").
+    std::wstring updateLabel;
+    if (footerIconMode) {
+        const bool ko = model.language == "ko";
+        if (model.updateState == "available" || model.updateState == "error") {
+            updateLabel = ko ? L"업데이트 있음" : L"Update available";
+            if (!model.updateAvailable.empty())
+                updateLabel += L" v" + tv::i18n::toWide(model.updateAvailable);
+        } else {
+            updateLabel = ko ? L"업데이트 중" : L"Updating";
+        }
+    }
     int verW = footerIconMode
-        ? 26
+        ? std::clamp(int(std::ceil(measureTextWidth(updateLabel, fmtSmall.Get()) / scaleF)) + 40,
+                     96, std::max(96, unlockX - 32))
         : std::clamp(int(std::ceil(measureTextWidth(controls[FooterVersion].text, fmtMono ? fmtMono.Get() : fmtSmall.Get()) / scaleF)) + 16,
                      48, std::max(48, unlockX - 32));
     put(FooterVersion, 20, height - 35, verW, 24);
     // Remote password link sits between the version and the checkboxes; clip it if space is tight.
     const int pwX = 20 + verW + 6;
     const int pwWant = int(std::ceil(measureTextWidth(controls[FooterPassword].text, fmtSmall.Get()) / scaleF)) + 16;
-    const int wolW = 44; // fork module footer link, see FORK.md
-    const int pwW = std::min(pwWant, unlockX - 8 - wolW - pwX);
+    const int pwW = std::min(pwWant, unlockX - 8 - pwX);
     showIfChanged(FooterPassword, pwW >= 36);
     put(FooterPassword, pwX, height - 35, std::max(pwW, 1), 24);
-    put(FooterWol, pwX + std::max(pwW, 0) + 2, height - 35, wolW, 24);
     put(RemoteUnlock, unlockX, height - 35, unlockW, 24);
     put(Login, loginX, height - 35, loginW, 24);
 
@@ -439,7 +454,7 @@ void render(bool forceLayout) {
         set(PeersTitle, T(tv::i18n::Key::SectionMyDevices));
         set(RemoteUnlock, T(tv::i18n::Key::RemoteUnlockLabel));
         set(Login, T(tv::i18n::Key::LaunchAtLoginLabel));
-        set(FooterWol, L"WoL"); // fork module, see FORK.md
+        set(FooterWol, model.language == "ko" ? L"WoL 깨우기" : L"WoL Wake"); // fork module, see FORK.md
         set(NoInterface, T(tv::i18n::Key::DirectStatusNoInterface));
         updateTooltipText(RemoteUnlock, T(tv::i18n::Key::RemoteUnlockTooltip));
         updateTooltipText(DirPortPill, T(tv::i18n::Key::DirectPortTooltip));
@@ -640,9 +655,13 @@ void render(bool forceLayout) {
         c.updateProgress = model.updateProgress;
         needLayout = true;
     } else if (model.updateState != c.updateState || std::fabs(model.updateProgress - c.updateProgress) >= 0.005) {
+        const bool stateChanged = model.updateState != c.updateState;
         c.updateState = model.updateState;
         c.updateProgress = model.updateProgress;
-        invalidateControl(FooterVersion);
+        if (stateChanged)
+            needLayout = true; // fork: update label width depends on state
+        else
+            invalidateControl(FooterVersion);
     }
 
     if (model.updateState == "verifying" || model.updateState == "installing") {

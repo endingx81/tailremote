@@ -3,6 +3,21 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.6-fork (endingx81 fork, 2027-01-01)
+
+- Panel footer now shows a text label next to the update icon
+  ("업데이트 있음 vX.Y.Z" / "Update available vX.Y.Z", "업데이트 중" while
+  installing) instead of an icon alone, so an available update is
+  recognizable at a glance. Clicking it keeps the existing one-click
+  install flow.
+- The WoL entry point moved from a small footer link to a pill button
+  in the main area, next to the My Devices heading.
+- Panel WoL window redesigned in the panel's own design language:
+  light/dark themed background, rounded cards, Segoe UI, blue primary
+  button, flat inputs. Input text is now truly vertically centered
+  (single-line EDIT ignores EM_SETRECT top, so the inputs use the
+  multiline formatting rectangle with Enter kept as the wake action).
+
 ## v2.5.5-fork (endingx81 fork, 2027-01-01)
 
 - MAC addresses are accepted in every common format wherever one is

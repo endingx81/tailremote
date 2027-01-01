@@ -52,9 +52,14 @@ client, never on the host, and are not shared between clients:
   (canonical stored form is uppercase colon-separated), mirrored by
   `normalizeMac` in `web/fork-wol.js`; invalid-MAC errors use
   `wol::kInvalidMacMessage` (Korean, lists the accepted formats).
-  Panel single-line EDITs are vertically centered via an
+  Panel WoL inputs are vertically centered with the multiline
   `EM_SETRECT` formatting rectangle (`centerSingleLineEdit` in
-  `WolTargetsPanel.cpp`; Win32 has no ES_VCENTER).
+  `WolTargetsPanel.cpp`): a single-line EDIT ignores the formatting
+  rectangle top (measured: requested 5px stays 2px), so the inputs use
+  `ES_MULTILINE` with Enter kept as the wake action and CR/LF stripped
+  on save. The WoL window follows the panel design language (themed
+  background/cards, rounded corners, Segoe UI, blue primary button),
+  not the stock gray Win32 dialog style.
 - Help text lives in the panel module (ko/en) and in the web viewer via
   `wolTarget.help` / `wolTarget.helpBody` i18n strings (`web/fork-wol.js`
   toggle section).
@@ -71,8 +76,11 @@ Connection points in upstream files:
 - `windows/host/cli/Cli.cpp`: include, help line, `--to`/`--port` parsing
   and the direct-send branch in `runWake`.
 - `windows/panel/PanelInternal.h`: `FooterWol = 36` control id.
-- `windows/panel/PanelLayout.cpp`: `WoL` footer label + footer placement.
-- `windows/panel/PanelDraw.cpp`: footer link drawing + footer draw list.
+- `windows/panel/PanelLayout.cpp`: `WoL 깨우기` pill button placement in
+  the My Devices header (main area), plus the footer update text label
+  next to the update icon (icon alone was too easy to miss).
+- `windows/panel/PanelDraw.cpp`: WoL pill button drawing in the
+  scrollable draw list, update icon + text label drawing.
 - `windows/panel/PanelActions.cpp`: include + `FooterWol` case opening the
   module window.
 - `windows/panel/Panel.cpp`: include, tab order entry, one

@@ -1,5 +1,9 @@
 // Fork module (see FORK.md): manual Wake-on-LAN target entries window.
-// Standard Win32 controls, independent of the panel's custom drawing.
+// Styled after the panel itself (PanelRender.cpp theme colors): themed
+// background, white/dark cards with rounded corners, flat input fields
+// whose rounded borders the parent paints, and owner-drawn rounded
+// buttons (accent primary, soft secondary). The controls underneath are
+// still standard Win32 controls with the same ids and behavior.
 // Entries live on this PC only (%LOCALAPPDATA%\TailRemote\wol-targets.json);
 // waking sends the magic packet directly from this PC.
 #include "fork/WolTargetsPanel.h"
@@ -7,6 +11,10 @@
 #include "fork/WolTargets.h"
 #include "WakeOnLAN.h"
 
+#include <commctrl.h>
+#include <dwmapi.h>
+
+#include <algorithm>
 #include <string>
 #include <thread>
 #include <vector>
@@ -21,6 +29,8 @@ HWND gWake = nullptr, gSave = nullptr, gDelete = nullptr, gNew = nullptr, gStatu
 HWND gAdapter = nullptr, gSetupStatus = nullptr;
 HWND gSetupOn = nullptr, gSetupOff = nullptr, gSetupRefresh = nullptr, gHelp = nullptr;
 HWND gHelpWindow = nullptr;
+HWND gHelpText = nullptr;
+HWND gHotButton = nullptr; // owner-drawn button under the mouse, if any
 WolSetupStatus gSetup;
 bool gKorean = false;
 std::vector<WolTarget> gTargets;
@@ -48,6 +58,390 @@ enum ControlId {
 
 const wchar_t *tr(const wchar_t *english, const wchar_t *korean) { return gKorean ? korean : english; }
 
+// --- Panel-style theme (colors copied from PanelRender.cpp initThemeColors) ---
+struct Theme {
+    UINT dpi = 0;
+    bool dark = false;
+    bool highContrast = false;
+    COLORREF bg = 0, card = 0, input = 0, ink = 0, muted = 0, line = 0;
+    COLORREF accent = 0, accentHover = 0, accentPressed = 0, accentText = 0, tint = 0;
+    COLORREF btnFill = 0, btnHover = 0, btnPressed = 0, shadow = 0;
+    HBRUSH bgBrush = nullptr, cardBrush = nullptr, inputBrush = nullptr;
+    HFONT font = nullptr;       // Segoe UI 13
+    HFONT fontSemi = nullptr;   // Segoe UI 13 semibold (primary buttons)
+    HFONT fontHeader = nullptr; // Segoe UI 14 semibold (section headers)
+    HFONT fontSmall = nullptr;  // Segoe UI 12 (status / setup detail)
+};
+Theme gTheme;
+
+// Field rectangles are the rounded borders the parent paints; the actual
+// control sits inset by spx(1) inside its field rectangle. All values are
+// logical pixels at 96 DPI, scaled by computeLayout(). Client area is
+// 488x640: card1 y16..328, card2 y340..568, footer status/close y580..624.
+struct Layout {
+    RECT card1{}, card2{}, list{}, name{}, address{}, port{}, mac{}, setup{};
+};
+Layout gLayout;
+struct HelpLayout {
+    RECT card{}, text{};
+};
+HelpLayout gHelpLayout;
+
+int spx(int v) { return MulDiv(v, int(gTheme.dpi ? gTheme.dpi : 96), 96); }
+
+HFONT makeFont(int size, int weight) {
+    return CreateFontW(-spx(size), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                       DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+}
+
+// Called when the main window is (re)created, i.e. while no WoL window is
+// using the brushes/fonts, so they can be rebuilt for the current theme/DPI.
+// Fonts and brushes are cached for the process lifetime after that.
+void ensureTheme(UINT dpi) {
+    const bool dpiChanged = gTheme.dpi != dpi;
+    gTheme.dpi = dpi;
+    HIGHCONTRASTW hc{sizeof hc};
+    SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0);
+    gTheme.highContrast = (hc.dwFlags & HCF_HIGHCONTRASTON) != 0;
+    DWORD light = 1, size = sizeof light;
+    RegGetValueW(HKEY_CURRENT_USER,
+                 L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                 L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+    gTheme.dark = !light && !gTheme.highContrast;
+    auto pick = [&](int role, COLORREF lightColor, COLORREF darkColor) {
+        return gTheme.highContrast ? GetSysColor(role) : light ? lightColor : darkColor;
+    };
+    gTheme.bg = pick(COLOR_WINDOW, RGB(250, 250, 252), RGB(28, 28, 30));
+    gTheme.card = pick(COLOR_WINDOW, RGB(255, 255, 255), RGB(38, 38, 41));
+    gTheme.input = pick(COLOR_WINDOW, RGB(250, 250, 252), RGB(28, 28, 30));
+    gTheme.ink = pick(COLOR_WINDOWTEXT, RGB(24, 27, 33), RGB(242, 242, 245));
+    gTheme.muted = pick(COLOR_WINDOWTEXT, RGB(112, 118, 129), RGB(154, 154, 162));
+    gTheme.line = pick(COLOR_WINDOWTEXT, RGB(232, 234, 238), RGB(56, 56, 60));
+    gTheme.accent = pick(COLOR_HIGHLIGHT, RGB(52, 124, 243), RGB(66, 138, 255));
+    gTheme.accentHover = pick(COLOR_HIGHLIGHT, RGB(44, 116, 236), RGB(88, 152, 255));
+    gTheme.accentPressed = pick(COLOR_HIGHLIGHT, RGB(38, 104, 220), RGB(52, 122, 235));
+    gTheme.accentText = pick(COLOR_HIGHLIGHTTEXT, RGB(255, 255, 255), RGB(255, 255, 255));
+    gTheme.tint = pick(COLOR_WINDOW, RGB(236, 243, 255), RGB(38, 50, 70));
+    gTheme.btnFill = pick(COLOR_BTNFACE, RGB(250, 250, 252), RGB(50, 50, 55));
+    gTheme.btnHover = pick(COLOR_BTNFACE, RGB(245, 246, 249), RGB(60, 60, 65));
+    gTheme.btnPressed = pick(COLOR_BTNFACE, RGB(236, 238, 242), RGB(66, 66, 72));
+    gTheme.shadow = pick(COLOR_WINDOW, RGB(237, 239, 243), RGB(22, 22, 24));
+    for (HBRUSH *brush : {&gTheme.bgBrush, &gTheme.cardBrush, &gTheme.inputBrush}) {
+        if (*brush) DeleteObject(*brush);
+    }
+    gTheme.bgBrush = CreateSolidBrush(gTheme.bg);
+    gTheme.cardBrush = CreateSolidBrush(gTheme.card);
+    gTheme.inputBrush = CreateSolidBrush(gTheme.input);
+    if (dpiChanged || !gTheme.font) {
+        for (HFONT *font : {&gTheme.font, &gTheme.fontSemi, &gTheme.fontHeader, &gTheme.fontSmall}) {
+            if (*font) DeleteObject(*font);
+        }
+        gTheme.font = makeFont(13, FW_NORMAL);
+        gTheme.fontSemi = makeFont(13, FW_SEMIBOLD);
+        gTheme.fontHeader = makeFont(14, FW_SEMIBOLD);
+        gTheme.fontSmall = makeFont(12, FW_NORMAL);
+    }
+}
+
+Layout computeLayout(UINT dpi) {
+    auto px = [dpi](int v) { return MulDiv(v, int(dpi), 96); };
+    auto rect = [&](int x, int y, int w, int h) {
+        return RECT{px(x), px(y), px(x + w), px(y + h)};
+    };
+    Layout l;
+    l.card1 = rect(16, 16, 456, 312);   // y16..328
+    l.list = rect(32, 54, 424, 102);    // header y28..48; inner 100 = 4 rows of 25
+    l.name = rect(124, 168, 328, 30);   // labels x32 w84, fields x124
+    l.address = rect(124, 204, 328, 30);
+    l.port = rect(124, 240, 72, 30);    // port + MAC share one row
+    l.mac = rect(284, 240, 168, 30);    // MAC label x212 w64
+    l.card2 = rect(16, 340, 456, 228);  // y340..568, header y352..372,
+    l.setup = rect(32, 420, 424, 88);   // combo y382..412 above it
+    return l;                           // buttons y280 / y518, footer y580
+}
+
+HelpLayout computeHelpLayout(UINT dpi) {
+    auto px = [dpi](int v) { return MulDiv(v, int(dpi), 96); };
+    auto rect = [&](int x, int y, int w, int h) {
+        return RECT{px(x), px(y), px(x + w), px(y + h)};
+    };
+    HelpLayout l;
+    l.card = rect(16, 16, 456, 472); // client 488x554, close y504..538
+    l.text = rect(32, 32, 424, 440);
+    return l;
+}
+
+// Dark title bar + rounded corners + caption color, same DWM attributes
+// the panel sets on its own window (20/33/35 in PanelRender.cpp).
+void applyTitleBarTheme(HWND hwnd) {
+    BOOL dark = gTheme.dark ? TRUE : FALSE;
+    DwmSetWindowAttribute(hwnd, 20, &dark, sizeof dark);
+    DWORD corner = 2; // DWMWCP_ROUND
+    DwmSetWindowAttribute(hwnd, 33, &corner, sizeof corner);
+    COLORREF caption = gTheme.highContrast ? DWMWA_COLOR_DEFAULT : gTheme.bg;
+    DwmSetWindowAttribute(hwnd, 35, &caption, sizeof caption);
+}
+
+// Scrollbars / combo face stay light in dark mode unless the control gets
+// the dark Explorer theme. Loaded dynamically so no uxtheme.lib is needed;
+// if it is unavailable the control simply keeps its default look.
+void applyControlTheme(HWND control) {
+    if (!control) return;
+    using SetWindowThemeFn = HRESULT(WINAPI *)(HWND, LPCWSTR, LPCWSTR);
+    static const SetWindowThemeFn setWindowTheme = [] {
+        HMODULE module = LoadLibraryW(L"uxtheme.dll");
+        return module ? reinterpret_cast<SetWindowThemeFn>(
+                            GetProcAddress(module, "SetWindowTheme"))
+                      : nullptr;
+    }();
+    if (setWindowTheme)
+        setWindowTheme(control, gTheme.dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+}
+
+void clampToWorkArea(HWND owner, int &x, int &y, int w, int h) {
+    HMONITOR monitor = MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{sizeof info};
+    if (!monitor || !GetMonitorInfoW(monitor, &info)) return;
+    x = std::clamp(x, int(info.rcWork.left), std::max(int(info.rcWork.left), int(info.rcWork.right) - w));
+    y = std::clamp(y, int(info.rcWork.top), std::max(int(info.rcWork.top), int(info.rcWork.bottom) - h));
+}
+
+void drawRounded(HDC dc, RECT rc, int radius, COLORREF fill, COLORREF border, int penWidth = 1) {
+    HBRUSH brush = CreateSolidBrush(fill);
+    HPEN pen = CreatePen(PS_SOLID, penWidth, border);
+    HGDIOBJ oldBrush = SelectObject(dc, brush);
+    HGDIOBJ oldPen = SelectObject(dc, pen);
+    RoundRect(dc, rc.left, rc.top, rc.right, rc.bottom, radius * 2, radius * 2);
+    SelectObject(dc, oldBrush);
+    SelectObject(dc, oldPen);
+    DeleteObject(brush);
+    DeleteObject(pen);
+}
+
+void drawCard(HDC dc, RECT rc) {
+    RECT shadow = rc;
+    shadow.top += spx(2);
+    shadow.bottom += spx(2);
+    drawRounded(dc, shadow, spx(12), gTheme.shadow, gTheme.shadow);
+    drawRounded(dc, rc, spx(12), gTheme.card, gTheme.line);
+}
+
+// Flat input field: the control inside has no border of its own, so the
+// parent paints the rounded fill/border around it. The border turns
+// accent while the control has keyboard focus.
+void drawField(HDC dc, RECT rc, HWND control) {
+    const bool focused = control && GetFocus() == control;
+    drawRounded(dc, rc, spx(8), gTheme.input, focused ? gTheme.accent : gTheme.line,
+                focused ? std::max(2, spx(1)) : std::max(1, spx(1)));
+}
+
+void paintMain(HWND hwnd) {
+    PAINTSTRUCT ps{};
+    HDC dc = BeginPaint(hwnd, &ps);
+    RECT client{};
+    GetClientRect(hwnd, &client);
+    FillRect(dc, &client, gTheme.bgBrush);
+    drawCard(dc, gLayout.card1);
+    drawCard(dc, gLayout.card2);
+    drawField(dc, gLayout.list, gList);
+    drawField(dc, gLayout.name, gName);
+    drawField(dc, gLayout.address, gAddress);
+    drawField(dc, gLayout.port, gPort);
+    drawField(dc, gLayout.mac, gMac);
+    drawField(dc, gLayout.setup, gSetupStatus);
+    EndPaint(hwnd, &ps);
+}
+
+void paintHelp(HWND hwnd) {
+    PAINTSTRUCT ps{};
+    HDC dc = BeginPaint(hwnd, &ps);
+    RECT client{};
+    GetClientRect(hwnd, &client);
+    FillRect(dc, &client, gTheme.bgBrush);
+    drawCard(dc, gHelpLayout.card);
+    drawField(dc, gHelpLayout.text, gHelpText);
+    EndPaint(hwnd, &ps);
+}
+
+// Shared WM_CTLCOLOR* handling: edits/listbox on the input fill, labels
+// and headers on the card, the footer status on the window background.
+// Read-only edits report through WM_CTLCOLORSTATIC, hence the check.
+LRESULT ctlColor(UINT msg, WPARAM wParam, LPARAM lParam) {
+    HDC dc = HDC(wParam);
+    HWND control = HWND(lParam);
+    SetBkMode(dc, OPAQUE);
+    if (msg == WM_CTLCOLORSTATIC && control != gSetupStatus && control != gHelpText) {
+        if (control == gStatus) {
+            SetTextColor(dc, gTheme.muted);
+            SetBkColor(dc, gTheme.bg);
+            return LRESULT(gTheme.bgBrush);
+        }
+        SetTextColor(dc, gTheme.ink);
+        SetBkColor(dc, gTheme.card);
+        return LRESULT(gTheme.cardBrush);
+    }
+    SetTextColor(dc, gTheme.ink);
+    SetBkColor(dc, gTheme.input);
+    return LRESULT(gTheme.inputBrush);
+}
+
+std::wstring windowText(HWND control) {
+    int n = GetWindowTextLengthW(control);
+    std::wstring w(size_t(n) + 1, L'\0');
+    GetWindowTextW(control, w.data(), n + 1);
+    w.resize(size_t(n));
+    return w;
+}
+
+// Owner-drawn rounded buttons (accent primary / soft secondary) and
+// listbox rows (tint selection), matching the panel's button language.
+bool drawItem(LPARAM lParam) {
+    auto *di = reinterpret_cast<DRAWITEMSTRUCT *>(lParam);
+    if (di->CtlType == ODT_BUTTON) {
+        const bool primary = di->CtlID == IdWake || di->CtlID == IdSetupOn;
+        const bool disabled = (di->itemState & ODS_DISABLED) != 0;
+        const bool pressed = (di->itemState & ODS_SELECTED) != 0;
+        const bool focused = (di->itemState & ODS_FOCUS) != 0;
+        const bool hot = di->hwndItem == gHotButton;
+        COLORREF fill, border, text;
+        if (disabled) {
+            fill = primary ? gTheme.tint : gTheme.bg;
+            border = gTheme.line;
+            text = gTheme.muted;
+        } else if (primary) {
+            fill = pressed ? gTheme.accentPressed : hot ? gTheme.accentHover : gTheme.accent;
+            border = fill;
+            text = gTheme.accentText;
+        } else {
+            fill = pressed ? gTheme.btnPressed : hot ? gTheme.btnHover : gTheme.btnFill;
+            border = focused ? gTheme.accent : gTheme.line;
+            text = gTheme.ink;
+        }
+        // Corners outside the rounded shape show what is behind the button:
+        // the card for in-card buttons, the background for Close buttons.
+        FillRect(di->hDC, &di->rcItem,
+                 (di->CtlID == IdClose || di->CtlID == IdHelpClose) ? gTheme.bgBrush
+                                                                     : gTheme.cardBrush);
+        drawRounded(di->hDC, di->rcItem, spx(8), fill, border,
+                    focused && !primary ? std::max(2, spx(1)) : std::max(1, spx(1)));
+        if (focused && primary && !disabled) {
+            RECT ring = di->rcItem;
+            InflateRect(&ring, -spx(3), -spx(3));
+            HPEN pen = CreatePen(PS_SOLID, 1, text);
+            HGDIOBJ oldPen = SelectObject(di->hDC, pen);
+            HGDIOBJ oldBrush = SelectObject(di->hDC, GetStockObject(NULL_BRUSH));
+            RoundRect(di->hDC, ring.left, ring.top, ring.right, ring.bottom,
+                      spx(6) * 2, spx(6) * 2);
+            SelectObject(di->hDC, oldPen);
+            SelectObject(di->hDC, oldBrush);
+            DeleteObject(pen);
+        }
+        HFONT font = HFONT(SendMessageW(di->hwndItem, WM_GETFONT, 0, 0));
+        HGDIOBJ oldFont = font ? SelectObject(di->hDC, font) : nullptr;
+        SetBkMode(di->hDC, TRANSPARENT);
+        SetTextColor(di->hDC, text);
+        std::wstring label = windowText(di->hwndItem);
+        DrawTextW(di->hDC, label.c_str(), -1, &di->rcItem,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        if (oldFont) SelectObject(di->hDC, oldFont);
+        return true;
+    }
+    if (di->CtlType == ODT_LISTBOX) {
+        FillRect(di->hDC, &di->rcItem, gTheme.inputBrush);
+        if (di->itemID == UINT(-1)) return true;
+        const bool selected = (di->itemState & ODS_SELECTED) != 0;
+        if (selected) {
+            HBRUSH tint = CreateSolidBrush(gTheme.tint);
+            FillRect(di->hDC, &di->rcItem, tint);
+            DeleteObject(tint);
+        }
+        int len = int(SendMessageW(di->hwndItem, LB_GETTEXTLEN, di->itemID, 0));
+        if (len < 0) return true;
+        std::wstring line(size_t(len) + 1, L'\0');
+        SendMessageW(di->hwndItem, LB_GETTEXT, di->itemID, LPARAM(line.data()));
+        line.resize(size_t(len));
+        HFONT font = HFONT(SendMessageW(di->hwndItem, WM_GETFONT, 0, 0));
+        HGDIOBJ oldFont = font ? SelectObject(di->hDC, font) : nullptr;
+        SetBkMode(di->hDC, TRANSPARENT);
+        SetTextColor(di->hDC, gTheme.ink);
+        RECT textRect = di->rcItem;
+        textRect.left += spx(10);
+        textRect.right -= spx(10);
+        DrawTextW(di->hDC, line.c_str(), -1, &textRect,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        if (oldFont) SelectObject(di->hDC, oldFont);
+        if (di->itemState & ODS_FOCUS) {
+            RECT focus = di->rcItem;
+            InflateRect(&focus, -1, -1);
+            DrawFocusRect(di->hDC, &focus);
+        }
+        return true;
+    }
+    return false;
+}
+
+// True while an IME composition is in progress in this edit, so Enter
+// can commit the composition instead of triggering Wake. imm32 is loaded
+// dynamically to avoid another link dependency.
+bool isComposing(HWND hwnd) {
+    using ImmGetContextFn = HIMC(WINAPI *)(HWND);
+    using ImmGetCompositionStringFn = LONG(WINAPI *)(HIMC, DWORD, LPVOID, DWORD);
+    using ImmReleaseContextFn = BOOL(WINAPI *)(HWND, HIMC);
+    static const HMODULE imm32 = LoadLibraryW(L"imm32.dll");
+    static const auto getContext =
+        imm32 ? reinterpret_cast<ImmGetContextFn>(GetProcAddress(imm32, "ImmGetContext"))
+              : nullptr;
+    static const auto getComposition = imm32 ? reinterpret_cast<ImmGetCompositionStringFn>(
+                                                   GetProcAddress(imm32, "ImmGetCompositionStringW"))
+                                             : nullptr;
+    static const auto releaseContext =
+        imm32 ? reinterpret_cast<ImmReleaseContextFn>(GetProcAddress(imm32, "ImmReleaseContext"))
+              : nullptr;
+    if (!getContext || !getComposition || !releaseContext) return false;
+    HIMC context = getContext(hwnd);
+    if (!context) return false;
+    const LONG length = getComposition(context, GCS_COMPSTR, nullptr, 0);
+    releaseContext(hwnd, context);
+    return length > 0;
+}
+
+// The form edits are ES_MULTILINE (see centerEditText), so Enter must be
+// routed to the default Wake action instead of inserting a newline.
+LRESULT CALLBACK editSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
+                                  UINT_PTR, DWORD_PTR) {
+    if (msg == WM_KEYDOWN && wParam == VK_RETURN && !isComposing(hwnd)) {
+        if (gWindow && gWake && IsWindowEnabled(gWake))
+            PostMessageW(gWindow, WM_COMMAND, MAKEWPARAM(IdWake, BN_CLICKED), LPARAM(gWake));
+        return 0;
+    }
+    if (msg == WM_CHAR && (wParam == L'\r' || wParam == L'\n')) return 0;
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(hwnd, editSubclassProc, 1);
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+// Hover state for the owner-drawn buttons.
+LRESULT CALLBACK buttonSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
+                                    UINT_PTR, DWORD_PTR) {
+    if (msg == WM_MOUSEMOVE && gHotButton != hwnd) {
+        HWND old = gHotButton;
+        gHotButton = hwnd;
+        if (old) InvalidateRect(old, nullptr, FALSE);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        TRACKMOUSEEVENT tme{sizeof tme, TME_LEAVE, hwnd, 0};
+        TrackMouseEvent(&tme);
+    } else if (msg == WM_MOUSELEAVE && gHotButton == hwnd) {
+        gHotButton = nullptr;
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    if (msg == WM_NCDESTROY) {
+        if (gHotButton == hwnd) gHotButton = nullptr;
+        RemoveWindowSubclass(hwnd, buttonSubclassProc, 2);
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+
 std::wstring wide(const std::string &s) {
     if (s.empty()) return {};
     int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
@@ -63,18 +457,34 @@ std::string utf8(const std::wstring &w) {
     return s;
 }
 std::wstring editText(HWND edit) {
-    int n = GetWindowTextLengthW(edit);
-    std::wstring w(size_t(n) + 1, L'\0');
-    GetWindowTextW(edit, w.data(), n + 1);
-    w.resize(size_t(n));
+    std::wstring w = windowText(edit);
+    // The form edits are multiline for vertical centering (see
+    // centerEditText), so pasted text can contain line breaks; a target
+    // field is one line, so strip CR/LF before validating/saving.
+    w.erase(std::remove_if(w.begin(), w.end(),
+                           [](wchar_t c) { return c == L'\r' || c == L'\n'; }),
+            w.end());
     return w;
 }
 void setStatus(const std::wstring &text) { SetWindowTextW(gStatus, text.c_str()); }
 
-// A single-line EDIT taller than its font draws text against the top
-// edge (there is no ES_VCENTER). Shrink the formatting rectangle so the
-// one line sits vertically centered in the box. Call after WM_SETFONT.
-void centerSingleLineEdit(HWND edit) {
+// Vertically center the one line of text in a form edit.
+//
+// A single-line EDIT ignores the top of its EM_SETRECT formatting
+// rectangle (measured: 24px box, tmHeight 12, requested top 5, text
+// stayed at top 2), so the text hugged the top edge. An ES_MULTILINE
+// edit does apply the top, but the drawn text lands 2px below the
+// requested rectangle top (measured: requested 5, text at 7). The form
+// edits are therefore ES_MULTILINE|ES_AUTOHSCROLL (no ES_WANTRETURN, and
+// editSubclassProc routes Enter to Wake), and the request is shifted up
+// by that 2px so the text itself is centered:
+//   desired text top = (boxHeight - tmHeight) / 2
+//   requested top    = desired text top - 2
+// At 96 DPI the edit is 28px tall (30px field minus the 1px insets) and
+// Segoe UI 13 has tmHeight 17: desired top (28-17)/2 = 5, request 3,
+// text drawn at 5..22, center 13.5 against the box center 14.
+// Call after WM_SETFONT.
+void centerEditText(HWND edit) {
     RECT rc{};
     GetClientRect(edit, &rc);
     HDC dc = GetDC(edit);
@@ -85,26 +495,21 @@ void centerSingleLineEdit(HWND edit) {
     GetTextMetricsW(dc, &tm);
     if (old) SelectObject(dc, old);
     ReleaseDC(edit, dc);
-    const int lineHeight = int(tm.tmHeight) + int(tm.tmExternalLeading);
-    const int top = (int(rc.bottom - rc.top) - lineHeight) / 2;
-    if (top <= 0) return;
-    RECT fmt = rc;
-    fmt.top += top;
-    fmt.left += 2;
-    fmt.right -= 2;
+    const int boxHeight = int(rc.bottom - rc.top);
+    const int desiredTop = (boxHeight - int(tm.tmHeight)) / 2;
+    const int requestTop = std::max(0, desiredTop - 2);
+    RECT fmt{spx(8), requestTop, std::max(spx(8), int(rc.right) - spx(8)), int(rc.bottom)};
     SendMessageW(edit, EM_SETRECT, 0, LPARAM(&fmt));
 }
 
-// Small inset so read-only multi-line text does not hug the border.
+// Inset so read-only multi-line text does not hug the field border.
+// Requested top spx(4) draws at spx(4)+2 (see centerEditText).
 void padMultiLineEdit(HWND edit) {
-    SendMessageW(edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(6, 6));
     RECT rc{};
     GetClientRect(edit, &rc);
-    rc.top += 4;
-    rc.left += 2;
-    rc.right -= 2;
-    rc.bottom -= 2;
-    SendMessageW(edit, EM_SETRECT, 0, LPARAM(&rc));
+    RECT fmt{spx(10), spx(4), std::max(spx(10), int(rc.right) - spx(10)),
+             std::max(spx(4), int(rc.bottom) - spx(4))};
+    SendMessageW(edit, EM_SETRECT, 0, LPARAM(&fmt));
 }
 
 void refreshList(int select = -1) {
@@ -387,6 +792,14 @@ const wchar_t *helpText() {
 }
 
 LRESULT CALLBACK helpProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_PAINT) {
+        paintHelp(hwnd);
+        return 0;
+    }
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORLISTBOX || msg == WM_CTLCOLORSTATIC)
+        return ctlColor(msg, wParam, lParam);
+    if (msg == WM_DRAWITEM && drawItem(lParam)) return TRUE;
     if (msg == WM_COMMAND && (LOWORD(wParam) == IdHelpClose || LOWORD(wParam) == IDCANCEL)) {
         DestroyWindow(hwnd);
         return 0;
@@ -396,7 +809,10 @@ LRESULT CALLBACK helpProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
     if (msg == WM_DESTROY) {
-        if (gHelpWindow == hwnd) gHelpWindow = nullptr;
+        if (gHelpWindow == hwnd) {
+            gHelpWindow = nullptr;
+            gHelpText = nullptr;
+        }
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -407,47 +823,93 @@ void openHelp(HWND owner) {
         SetForegroundWindow(gHelpWindow);
         return;
     }
+    UINT dpi = owner ? GetDpiForWindow(owner) : GetDpiForSystem();
+    if (!gTheme.font) ensureTheme(dpi); // normally ensured by the main window
+    gHelpLayout = computeHelpLayout(gTheme.dpi);
+    auto px = [dpi](int v) { return MulDiv(v, int(dpi), 96); };
     WNDCLASSW wc{};
     wc.lpfnWndProc = helpProc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = L"TailRemoteWolHelpFork";
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = HBRUSH(COLOR_BTNFACE + 1);
+    wc.hbrBackground = nullptr; // WM_PAINT fills the themed background
     RegisterClassW(&wc);
-    UINT dpi = owner ? GetDpiForWindow(owner) : GetDpiForSystem();
-    auto px = [dpi](int v) { return MulDiv(v, int(dpi), 96); };
-    RECT r{};
-    if (owner) GetWindowRect(owner, &r);
-    int w = px(520), h = px(560);
-    int x = owner ? r.left + (r.right - r.left - w) / 2 : CW_USEDEFAULT;
-    int y = owner ? r.top + px(20) : CW_USEDEFAULT;
+    const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
+    RECT rc{0, 0, px(488), px(554)}; // client area
+    AdjustWindowRectExForDpi(&rc, style, FALSE, WS_EX_DLGMODALFRAME, dpi);
+    const int w = int(rc.right - rc.left), h = int(rc.bottom - rc.top);
+    RECT ownerRect{};
+    if (owner) GetWindowRect(owner, &ownerRect);
+    int x = owner ? ownerRect.left + (ownerRect.right - ownerRect.left - w) / 2 : CW_USEDEFAULT;
+    int y = owner ? ownerRect.top + px(20) : CW_USEDEFAULT;
+    if (owner) clampToWorkArea(owner, x, y, w, h);
     gHelpWindow = CreateWindowExW(WS_EX_DLGMODALFRAME, L"TailRemoteWolHelpFork",
-                                  tr(L"Wake-on-LAN help", L"WoL 도움말"),
-                                  WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, w, h, owner, nullptr,
-                                  GetModuleHandleW(nullptr), nullptr);
+                                  tr(L"Wake-on-LAN help", L"WoL 도움말"), style, x, y, w, h,
+                                  owner, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!gHelpWindow) return;
-    HFONT font = HFONT(GetStockObject(DEFAULT_GUI_FONT));
-    HWND text = CreateWindowExW(0, L"EDIT", helpText(),
-                                WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | ES_MULTILINE |
-                                    ES_READONLY | ES_AUTOVSCROLL,
-                                px(16), px(16), px(472), px(456), gHelpWindow,
-                                HMENU(INT_PTR(-1)), GetModuleHandleW(nullptr), nullptr);
-    SendMessageW(text, WM_SETFONT, WPARAM(font), TRUE);
-    padMultiLineEdit(text);
+    applyTitleBarTheme(gHelpWindow);
+    const int inset = std::max(1, spx(1));
+    const RECT &field = gHelpLayout.text;
+    gHelpText = CreateWindowExW(
+        0, L"EDIT", helpText(),
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY |
+            ES_AUTOVSCROLL,
+        field.left + inset, field.top + inset, int(field.right - field.left) - inset * 2,
+        int(field.bottom - field.top) - inset * 2, gHelpWindow, HMENU(INT_PTR(-1)),
+        GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(gHelpText, WM_SETFONT, WPARAM(gTheme.font), TRUE);
+    padMultiLineEdit(gHelpText);
+    applyControlTheme(gHelpText);
     HWND close = CreateWindowExW(0, L"BUTTON", tr(L"Close", L"닫기"),
-                                 WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, px(388), px(484),
-                                 px(100), px(28), gHelpWindow, HMENU(INT_PTR(IdHelpClose)),
-                                 GetModuleHandleW(nullptr), nullptr);
-    SendMessageW(close, WM_SETFONT, WPARAM(font), TRUE);
+                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, px(368),
+                                 px(504), px(104), px(34), gHelpWindow,
+                                 HMENU(INT_PTR(IdHelpClose)), GetModuleHandleW(nullptr),
+                                 nullptr);
+    SendMessageW(close, WM_SETFONT, WPARAM(gTheme.font), TRUE);
+    SetWindowSubclass(close, buttonSubclassProc, 2, 0);
+    SendMessageW(gHelpWindow, DM_SETDEFID, IdHelpClose, 0);
     ShowWindow(gHelpWindow, SW_SHOW);
     SetForegroundWindow(gHelpWindow);
 }
 
 LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+    case WM_PAINT:
+        paintMain(hwnd);
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX:
+    case WM_CTLCOLORSTATIC:
+        return ctlColor(msg, wParam, lParam);
+    case WM_DRAWITEM:
+        if (drawItem(lParam)) return TRUE;
+        return FALSE;
+    case WM_SETTINGCHANGE:
+    case WM_THEMECHANGED: {
+        // Light/dark switched while open: rebuild colors/brushes (fonts
+        // are unchanged at the same DPI) and repaint everything.
+        ensureTheme(gTheme.dpi);
+        applyTitleBarTheme(hwnd);
+        for (HWND control : {gList, gName, gAddress, gPort, gMac, gAdapter, gSetupStatus,
+                             gHelpText})
+            applyControlTheme(control);
+        InvalidateRect(hwnd, nullptr, TRUE);
+        if (gHelpWindow && IsWindow(gHelpWindow)) {
+            applyTitleBarTheme(gHelpWindow);
+            InvalidateRect(gHelpWindow, nullptr, TRUE);
+        }
+        return 0;
+    }
     case WM_COMMAND: {
         int id = LOWORD(wParam);
         int code = HIWORD(wParam);
+        if (code == EN_SETFOCUS || code == EN_KILLFOCUS || code == LBN_SETFOCUS ||
+            code == LBN_KILLFOCUS || code == CBN_SETFOCUS || code == CBN_KILLFOCUS) {
+            InvalidateRect(hwnd, nullptr, FALSE); // repaint focus borders
+            return 0;
+        }
         if (id == IdList && code == LBN_SELCHANGE) {
             int index = int(SendMessageW(gList, LB_GETCURSEL, 0, 0));
             fillForm(index);
@@ -511,6 +973,7 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             gWake = gSave = gDelete = gNew = gStatus = nullptr;
             gAdapter = gSetupStatus = nullptr;
             gSetupOn = gSetupOff = gSetupRefresh = gHelp = nullptr;
+            gHotButton = nullptr;
         }
         return 0;
     default:
@@ -532,89 +995,128 @@ void openWolTargetsPanel(HWND owner, bool korean) {
         SetForegroundWindow(gWindow);
         return;
     }
+    UINT dpi = owner ? GetDpiForWindow(owner) : GetDpiForSystem();
+    ensureTheme(dpi);
+    gLayout = computeLayout(dpi);
+    auto px = [dpi](int v) { return MulDiv(v, int(dpi), 96); };
+
     WNDCLASSW wc{};
     wc.lpfnWndProc = proc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = kClassName;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = HBRUSH(COLOR_BTNFACE + 1);
-    RegisterClassW(&wc); // harmless if already registered
+    wc.hbrBackground = nullptr; // WM_PAINT fills the themed background
+    RegisterClassW(&wc);        // harmless if already registered
 
-    UINT dpi = owner ? GetDpiForWindow(owner) : GetDpiForSystem();
-    auto px = [dpi](int v) { return MulDiv(v, int(dpi), 96); };
+    const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
+    RECT rc{0, 0, px(488), px(640)}; // client area, see computeLayout()
+    AdjustWindowRectExForDpi(&rc, style, FALSE, WS_EX_DLGMODALFRAME, dpi);
+    const int w = int(rc.right - rc.left), h = int(rc.bottom - rc.top);
     RECT ownerRect{};
     if (owner) GetWindowRect(owner, &ownerRect);
-    int w = px(500), h = px(640);
     int x = owner ? ownerRect.left + (ownerRect.right - ownerRect.left - w) / 2 : CW_USEDEFAULT;
     int y = owner ? ownerRect.top + px(40) : CW_USEDEFAULT;
+    if (owner) clampToWorkArea(owner, x, y, w, h);
     gWindow = CreateWindowExW(WS_EX_DLGMODALFRAME, kClassName,
-                              tr(L"Wake-on-LAN targets", L"WoL 깨우기 항목"),
-                              WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, w, h, owner, nullptr,
-                              GetModuleHandleW(nullptr), nullptr);
+                              tr(L"Wake-on-LAN targets", L"WoL 깨우기 항목"), style, x, y, w, h,
+                              owner, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!gWindow) return;
+    applyTitleBarTheme(gWindow);
 
-    HFONT font = HFONT(GetStockObject(DEFAULT_GUI_FONT));
-    auto label = [&](const wchar_t *text, int ly) {
-        HWND c = makeControl(gWindow, L"STATIC", text, SS_LEFT | SS_CENTERIMAGE, px(16), px(ly),
-                             px(90), px(24), -1);
-        SendMessageW(c, WM_SETFONT, WPARAM(font), TRUE);
-    };
-    auto edit = [&](int ly, int width, int id) {
-        HWND c = makeControl(gWindow, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, px(110), px(ly), px(width),
-                             px(24), id);
-        SendMessageW(c, WM_SETFONT, WPARAM(font), TRUE);
-        centerSingleLineEdit(c);
+    const int inset = std::max(1, spx(1));
+    auto setFont = [](HWND c, HFONT font) { SendMessageW(c, WM_SETFONT, WPARAM(font), TRUE); };
+    // Section header / field label on a card. Label height equals the
+    // field height and SS_CENTERIMAGE centers the text on the same
+    // center line as the edit text.
+    auto label = [&](const wchar_t *text, int lx, int ly, int width, int height, HFONT font) {
+        HWND c = makeControl(gWindow, L"STATIC", text, SS_LEFT | SS_CENTERIMAGE, px(lx), px(ly),
+                             px(width), px(height), -1);
+        setFont(c, font);
         return c;
     };
-    auto button = [&](const wchar_t *text, int bx, int by, int width, int id, bool def = false) {
-        HWND c = makeControl(gWindow, L"BUTTON", text, def ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON, px(bx), px(by),
-                             px(width), px(28), id);
-        SendMessageW(c, WM_SETFONT, WPARAM(font), TRUE);
+    // Flat multiline edit inset inside its parent-painted field border.
+    // ES_MULTILINE is what makes EM_SETRECT centering work (see
+    // centerEditText); Enter is routed to Wake by the subclass.
+    auto edit = [&](const RECT &field, int id) {
+        HWND c = makeControl(gWindow, L"EDIT", L"",
+                             WS_TABSTOP | ES_MULTILINE | ES_AUTOHSCROLL, field.left + inset,
+                             field.top + inset, int(field.right - field.left) - inset * 2,
+                             int(field.bottom - field.top) - inset * 2, id);
+        setFont(c, gTheme.font);
+        centerEditText(c);
+        SetWindowSubclass(c, editSubclassProc, 1, 0);
+        applyControlTheme(c);
+        return c;
+    };
+    auto button = [&](const wchar_t *text, int bx, int by, int width, int height, int id,
+                      bool primary = false) {
+        HWND c = makeControl(gWindow, L"BUTTON", text, WS_TABSTOP | BS_OWNERDRAW, px(bx),
+                             px(by), px(width), px(height), id);
+        setFont(c, primary ? gTheme.fontSemi : gTheme.font);
+        SetWindowSubclass(c, buttonSubclassProc, 2, 0);
         return c;
     };
 
-    gList = makeControl(gWindow, L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, px(16), px(16), px(452),
-                        px(110), IdList);
-    SendMessageW(gList, WM_SETFONT, WPARAM(font), TRUE);
-    label(tr(L"Name", L"이름"), 138);
-    gName = edit(138, 358, IdName);
-    label(tr(L"Address", L"주소"), 170);
-    gAddress = edit(170, 358, IdAddress);
-    label(tr(L"Port", L"포트"), 202);
-    gPort = edit(202, 80, IdPort);
-    label(tr(L"MAC", L"MAC 주소"), 234);
-    gMac = edit(234, 200, IdMac);
-    gWake = button(tr(L"Wake", L"깨우기"), 16, 272, 104, IdWake, true);
-    gSave = button(tr(L"Add", L"추가"), 128, 272, 104, IdSave);
-    gDelete = button(tr(L"Delete", L"삭제"), 240, 272, 104, IdDelete);
-    gNew = button(tr(L"New", L"새 항목"), 352, 272, 116, IdNew);
-    button(tr(L"Close", L"닫기"), 368, 556, 100, IdClose);
+    // Card 1: saved targets + entry form. Inner area x32..456.
+    // LBS_NOINTEGRALHEIGHT keeps the list at its exact 100px inner height
+    // (4 rows of 25) instead of snapping down to 3 rows.
+    label(tr(L"Saved targets", L"저장된 항목"), 32, 28, 424, 20, gTheme.fontHeader);
+    gList = makeControl(gWindow, L"LISTBOX", L"",
+                        WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_OWNERDRAWFIXED |
+                            LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT,
+                        gLayout.list.left + inset, gLayout.list.top + inset,
+                        int(gLayout.list.right - gLayout.list.left) - inset * 2,
+                        int(gLayout.list.bottom - gLayout.list.top) - inset * 2, IdList);
+    setFont(gList, gTheme.font);
+    SendMessageW(gList, LB_SETITEMHEIGHT, 0, spx(25));
+    applyControlTheme(gList);
+    label(tr(L"Name", L"이름"), 32, 168, 84, 30, gTheme.font);
+    gName = edit(gLayout.name, IdName);
+    label(tr(L"Address", L"주소"), 32, 204, 84, 30, gTheme.font);
+    gAddress = edit(gLayout.address, IdAddress);
+    label(tr(L"Port", L"포트"), 32, 240, 84, 30, gTheme.font);
+    gPort = edit(gLayout.port, IdPort);
+    label(tr(L"MAC", L"MAC 주소"), 212, 240, 64, 30, gTheme.font);
+    gMac = edit(gLayout.mac, IdMac);
+    gWake = button(tr(L"Wake", L"깨우기"), 32, 280, 98, 32, IdWake, true);
+    gSave = button(tr(L"Add", L"추가"), 138, 280, 98, 32, IdSave);
+    gDelete = button(tr(L"Delete", L"삭제"), 244, 280, 98, 32, IdDelete);
+    gNew = button(tr(L"New", L"새 항목"), 350, 280, 106, 32, IdNew);
+
+    // Card 2: this PC's WoL settings. The combo keeps its themed face
+    // (no parent-painted border); CB_SETITEMHEIGHT -1 spx(24) makes its
+    // closed height spx(30) at 96 DPI, matching the field rows.
+    label(tr(L"This PC's Wake-on-LAN settings", L"이 PC의 WoL 설정"), 32, 352, 424, 20,
+          gTheme.fontHeader);
+    gAdapter = makeControl(gWindow, L"COMBOBOX", L"",
+                           WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, px(32), px(382), px(424),
+                           px(220), IdAdapter); // height = dropdown list height
+    setFont(gAdapter, gTheme.font);
+    SendMessageW(gAdapter, CB_SETITEMHEIGHT, WPARAM(-1), spx(24));
+    SendMessageW(gAdapter, CB_SETITEMHEIGHT, 0, spx(28));
+    applyControlTheme(gAdapter);
+    gSetupStatus = makeControl(gWindow, L"EDIT", L"",
+                               ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+                               gLayout.setup.left + inset, gLayout.setup.top + inset,
+                               int(gLayout.setup.right - gLayout.setup.left) - inset * 2,
+                               int(gLayout.setup.bottom - gLayout.setup.top) - inset * 2, -1);
+    setFont(gSetupStatus, gTheme.fontSmall);
+    padMultiLineEdit(gSetupStatus);
+    applyControlTheme(gSetupStatus);
+    gSetupOn = button(tr(L"Turn WoL on", L"WoL 설정 켜기"), 32, 518, 132, 32, IdSetupOn, true);
+    gSetupOff = button(tr(L"Turn off", L"끄기"), 172, 518, 88, 32, IdSetupOff);
+    gSetupRefresh = button(tr(L"Refresh", L"새로고침"), 268, 518, 104, 32, IdSetupRefresh);
+    gHelp = button(tr(L"Help", L"도움말"), 380, 518, 76, 32, IdHelp);
+
+    // Footer: status text on the background, Close at the right edge.
     gStatus = makeControl(gWindow, L"STATIC",
                           tr(L"Entries are stored on this PC only.",
                              L"항목은 이 PC에만 저장됩니다."),
-                          SS_LEFT, px(16), px(308), px(452), px(36), IdStatus);
-    SendMessageW(gStatus, WM_SETFONT, WPARAM(font), TRUE);
+                          SS_LEFT, px(16), px(578), px(340), px(46), IdStatus); // up to 3 lines
+    setFont(gStatus, gTheme.fontSmall);
+    button(tr(L"Close", L"닫기"), 368, 585, 104, 34, IdClose);
 
-    {
-        HWND title = makeControl(gWindow, L"STATIC",
-                                 tr(L"This PC's Wake-on-LAN settings", L"이 PC의 WoL 설정"),
-                                 SS_LEFT | SS_CENTERIMAGE, px(16), px(348), px(300), px(24), -1);
-        SendMessageW(title, WM_SETFONT, WPARAM(font), TRUE);
-    }
-    gAdapter = makeControl(gWindow, L"COMBOBOX", L"",
-                           CBS_DROPDOWNLIST | WS_VSCROLL, px(16), px(374), px(452), px(200),
-                           IdAdapter);
-    SendMessageW(gAdapter, WM_SETFONT, WPARAM(font), TRUE);
-    gSetupStatus = makeControl(gWindow, L"EDIT", L"",
-                               WS_BORDER | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, px(16),
-                               px(406), px(452), px(92), -1);
-    SendMessageW(gSetupStatus, WM_SETFONT, WPARAM(font), TRUE);
-    padMultiLineEdit(gSetupStatus);
-    gSetupOn = button(tr(L"Turn WoL on", L"WoL 설정 켜기"), 16, 508, 132, IdSetupOn);
-    gSetupOff = button(tr(L"Turn off", L"끄기"), 156, 508, 88, IdSetupOff);
-    gSetupRefresh = button(tr(L"Refresh", L"새로고침"), 252, 508, 104, IdSetupRefresh);
-    gHelp = button(tr(L"Help", L"도움말"), 364, 508, 104, IdHelp);
-
+    SendMessageW(gWindow, DM_SETDEFID, IdWake, 0); // Enter = Wake
     gTargets = loadClientWolTargets();
     refreshList(-1);
     fillForm(-1);

@@ -162,11 +162,15 @@ static void drawControl(int id) {
         const bool isInFlight = dialogs.updateApplyBusy || model.updateState == "downloading" ||
                                 model.updateState == "verifying" || model.updateState == "installing";
         const bool hasAvailable = !isInFlight && (model.updateState == "available" || model.updateState == "error");
+        // Fork: icon plus a text label, an icon alone is easy to miss.
+        const bool ko = model.language == "ko";
         if (isInFlight) {
             bool det = (model.updateState == "downloading");
-            drawUpdateProgressRing(float(bw) * 0.5f, float(bh) * 0.5f, pxf(7.0f), det,
+            drawUpdateProgressRing(pxf(13.0f), float(bh) * 0.5f, pxf(7.0f), det,
                                    static_cast<float>(model.updateProgress), dialogs.updateSpinAngle,
                                    muted, accent);
+            drawText(ko ? L"업데이트 중" : L"Updating", fmtSmall.Get(), pxf(26.0f), 0.0f,
+                     float(bw) - pxf(26.0f), float(bh), muted);
         } else if (hasAvailable) {
             if (hot || pressed) {
                 auto hbr = makeBrush(accent, pressed ? 0.20f : 0.12f);
@@ -175,7 +179,12 @@ static void drawControl(int id) {
                     hbr.Get());
             }
             COLORREF circleCol = (model.updateState == "error") ? warnOrange : accent;
-            drawUpdateArrowCircle(float(bw) * 0.5f, float(bh) * 0.5f, pxf(8.0f), circleCol, accentText);
+            drawUpdateArrowCircle(pxf(13.0f), float(bh) * 0.5f, pxf(8.0f), circleCol, accentText);
+            std::wstring label = ko ? L"업데이트 있음" : L"Update available";
+            if (!model.updateAvailable.empty())
+                label += L" v" + tv::i18n::toWide(model.updateAvailable);
+            drawText(label, fmtSemiBold.Get(), pxf(26.0f), 0.0f, float(bw) - pxf(26.0f), float(bh),
+                     model.updateState == "error" ? warnOrange : accent);
         } else {
             if (hot || pressed) {
                 fillRoundRect(0.0f, pxf(1.0f), float(bw), float(bh) - pxf(2.0f), pxf(6.0f), pressed ? tint : btnHover,
@@ -192,13 +201,12 @@ static void drawControl(int id) {
         // Orange until a password exists: remote access is refused without one.
         drawText(controls[id].text, fmtSmall.Get(), pxf(6.0f), 0.0f, float(bw) - pxf(12.0f), float(bh),
                  !model.passwordSet ? warnOrange : hot ? ink : muted);
-    } else if (id == FooterWol) { // fork module, see FORK.md
-        if (hot || pressed) {
-            fillRoundRect(0.0f, pxf(1.0f), float(bw), float(bh) - pxf(2.0f), pxf(6.0f), pressed ? tint : btnHover,
-                          line, 0.0f, 0.0f);
-        }
-        drawText(controls[id].text, fmtSmall.Get(), pxf(6.0f), 0.0f, float(bw) - pxf(12.0f), float(bh),
-                 hot ? ink : muted);
+    } else if (id == FooterWol) { // fork module: WoL button in the main area, see FORK.md
+        COLORREF fill = pressed ? tint : hot ? btnHover : tint;
+        fillRoundRect(0.0f, 0.0f, float(bw), float(bh), float(bh) * 0.5f, fill,
+                      hot ? accent : line, 1.0f, 1.0f);
+        drawText(controls[id].text, fmtSemiBold.Get(), 0.0f, 0.0f, float(bw), float(bh),
+                 hot ? theme.accentHover : accent, DWRITE_TEXT_ALIGNMENT_CENTER);
     } else if (id == Login || id == RemoteUnlock) {
         bool checked = id == Login ? model.login : model.remoteUnlock;
         float cbSize = pxf(15.0f);
@@ -638,6 +646,7 @@ void paint() {
             drawControl(id);
         rt->PopAxisAlignedClip();
         drawControl(PeersTitle);
+        drawControl(FooterWol); // fork module: WoL button in the main area
         drawControl(EmptyLabel);
         for (int id = FirstPeer; id < int(controls.size()); ++id) drawControl(id);
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -677,7 +686,7 @@ void paint() {
         if (kShowShareTabs)
             fillRoundRect(pxf(float((width - 178) / 2 + 2) + 88 * tabAnim), pxf(13), pxf(86), pxf(22), pxf(6),
                           segSelected, line, highContrast ? 1.f : darkMode ? .85f : .45f);
-        for (int id : {StatusLabel, TabTailscale, TabDirect, WinMinBtn, WinCloseBtn, FooterVersion, FooterPassword, FooterWol, RemoteUnlock, Login})
+        for (int id : {StatusLabel, TabTailscale, TabDirect, WinMinBtn, WinCloseBtn, FooterVersion, FooterPassword, RemoteUnlock, Login})
             drawControl(id);
         const HRESULT endHr = rt->EndDraw();
         if (SUCCEEDED(endHr)) {
