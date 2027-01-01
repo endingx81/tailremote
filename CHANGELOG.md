@@ -3,6 +3,21 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.5-fork (endingx81 fork, 2027-01-01)
+
+- MAC addresses are accepted in every common format wherever one is
+  entered (panel WoL entries, web viewer, `tailremote wake`, host wake
+  APIs): colon `34:5A:60:05:92:C4`, hyphen `34-5A-60-05-92-C4` as shown
+  by Windows `ipconfig /all`, plain 12 digits `345A600592C4`, and Cisco
+  dot form `345a.6005.92c4`, case-insensitive with surrounding
+  whitespace ignored. Entries are stored in the canonical uppercase
+  colon form, and an invalid MAC now explains the accepted formats in
+  Korean instead of rejecting the ipconfig form.
+- Panel WoL window: name/address/port/MAC input boxes now show their
+  text vertically centered instead of stuck to the top edge, labels are
+  centered on the same rows, and the status/help text areas have a
+  small inset.
+
 ## v2.5.4-fork (endingx81 fork, 2027-01-01)
 
 - Wake-on-LAN setup in the Windows panel WoL window: shows wired adapter

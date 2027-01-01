@@ -63,7 +63,7 @@ std::optional<std::string> validateWolTarget(const WolTarget& target, bool requi
     if (target.port == 0)
         return "Port must be between 1 and 65535.";
     if (!wol::normalizeMac(trim(target.mac)))
-        return "Invalid MAC address. Expected XX:XX:XX:XX:XX:XX.";
+        return wol::kInvalidMacMessage;
     return std::nullopt;
 }
 
@@ -83,7 +83,7 @@ bool sendWolTarget(std::string_view address, uint16_t port, std::string_view mac
 
     std::array<uint8_t, wol::kMagicPacketLength> packet{};
     if (!wol::buildMagicPacket(probe.mac, packet))
-        return fail("Invalid MAC address. Expected XX:XX:XX:XX:XX:XX.", 400);
+        return fail(wol::kInvalidMacMessage, 400);
 
     WsaGuard wsa;
     if (!wsa.active) return fail("Winsock initialization failed.", 500);

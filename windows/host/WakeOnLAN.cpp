@@ -117,15 +117,38 @@ bool relayWakeHttp(const std::string& dns, std::string_view mac, std::string_vie
 
 } // namespace
 
-bool parseMac(std::string_view raw, std::array<uint8_t, 6>& out) {
-    if (raw.size() != 17) return false;
-    std::array<uint8_t, 6> bytes{};
-    for (size_t i = 0; i < 6; ++i) {
-        if (i > 0 && raw[i * 3 - 1] != ':') return false;
-        const int hi = hexNibble(raw[i * 3]), lo = hexNibble(raw[i * 3 + 1]);
-        if (hi < 0 || lo < 0) return false;
-        bytes[i] = static_cast<uint8_t>((hi << 4) | lo);
+bool parseMac(std::string_view rawIn, std::array<uint8_t, 6>& out) {
+    const std::string_view raw = trimAscii(rawIn);
+    // Collect the 12 hex digits from one of the accepted layouts:
+    // XX:XX:XX:XX:XX:XX / XX-XX-XX-XX-XX-XX (17), XXXX.XXXX.XXXX (14),
+    // or XXXXXXXXXXXX (12). Separators must be consistent.
+    char digits[12]{};
+    size_t digitCount = 0;
+    auto take = [&](std::string_view group) {
+        for (char c : group) {
+            if (hexNibble(c) < 0 || digitCount >= 12) return false;
+            digits[digitCount++] = c;
+        }
+        return true;
+    };
+    if (raw.size() == 17 && (raw[2] == ':' || raw[2] == '-')) {
+        const char sep = raw[2];
+        for (size_t i = 0; i < 6; ++i) {
+            if (i > 0 && raw[i * 3 - 1] != sep) return false;
+            if (!take(raw.substr(i * 3, 2))) return false;
+        }
+    } else if (raw.size() == 14 && raw[4] == '.' && raw[9] == '.') {
+        for (size_t i = 0; i < 3; ++i)
+            if (!take(raw.substr(i * 5, 4))) return false;
+    } else if (raw.size() == 12) {
+        if (!take(raw)) return false;
+    } else {
+        return false;
     }
+    if (digitCount != 12) return false;
+    std::array<uint8_t, 6> bytes{};
+    for (size_t i = 0; i < 6; ++i)
+        bytes[i] = static_cast<uint8_t>((hexNibble(digits[i * 2]) << 4) | hexNibble(digits[i * 2 + 1]));
     if (!isValidMacBytes(bytes)) return false;
     out = bytes;
     return true;
@@ -299,7 +322,7 @@ bool sendMagicPacket(std::string_view mac, std::string_view broadcast, std::stri
         return false;
     };
     std::array<uint8_t, kMagicPacketLength> packet{};
-    if (!buildMagicPacket(mac, packet)) return fail("Invalid MAC address. Expected XX:XX:XX:XX:XX:XX.", 400);
+    if (!buildMagicPacket(mac, packet)) return fail(kInvalidMacMessage, 400);
 
     std::vector<LanInterface> discovered;
     const auto& activeLans = localLans ? *localLans : (discovered = activeLanInterfaces());

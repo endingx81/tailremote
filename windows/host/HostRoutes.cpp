@@ -460,7 +460,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         }
         auto mac = wol::normalizeMac(body.str("mac"));
         if (!mac) {
-            return replyError(res, "Invalid MAC address. Expected XX:XX:XX:XX:XX:XX.", 400);
+            return replyError(res, wol::kInvalidMacMessage, 400);
         }
         const std::string broadcast = body.str("broadcast");
         std::string err;

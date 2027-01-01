@@ -44,6 +44,17 @@ client, never on the host, and are not shared between clients:
   WakeOnMagicPacket, `powercfg /deviceenablewake|devicedisablewake`, and
   HiberbootEnabled, writing per-step OK/FAIL lines the panel displays;
   state is re-read after applying. BIOS/UEFI WoL is help-text only.
+- MAC input accepts colon, hyphen (Windows `ipconfig` form), plain
+  12-digit, and Cisco dot formats everywhere a MAC is entered (panel,
+  web viewer, CLI, host wake APIs), case-insensitive with surrounding
+  whitespace ignored; mixed separators are rejected. The single parser
+  is `wol::parseMac`/`normalizeMac` in `windows/host/WakeOnLAN.cpp`
+  (canonical stored form is uppercase colon-separated), mirrored by
+  `normalizeMac` in `web/fork-wol.js`; invalid-MAC errors use
+  `wol::kInvalidMacMessage` (Korean, lists the accepted formats).
+  Panel single-line EDITs are vertically centered via an
+  `EM_SETRECT` formatting rectangle (`centerSingleLineEdit` in
+  `WolTargetsPanel.cpp`; Win32 has no ES_VCENTER).
 - Help text lives in the panel module (ko/en) and in the web viewer via
   `wolTarget.help` / `wolTarget.helpBody` i18n strings (`web/fork-wol.js`
   toggle section).

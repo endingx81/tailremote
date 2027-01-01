@@ -407,7 +407,8 @@ int runWake(const std::vector<std::string>& args) {
             return 0;
         }
         return fail("No cached MAC address found for '" + target +
-                    "'. Run `tailremote status` while the peer is online first, or pass a MAC address (XX:XX:XX:XX:XX:XX).");
+                    "'. Run `tailremote status` while the peer is online first, or pass a MAC address "
+                    "(34:5A:60:05:92:C4, 34-5A-60-05-92-C4, 345A600592C4, or 345a.6005.92c4).");
     }
 
     std::vector<TailnetPeer> onlinePeers;

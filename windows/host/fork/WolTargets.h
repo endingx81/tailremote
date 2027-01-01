@@ -21,7 +21,7 @@ struct WolTarget {
     std::string name;
     std::string address; // Host name, DDNS name, or IPv4 address
     uint16_t port = 9;
-    std::string mac; // XX:XX:XX:XX:XX:XX
+    std::string mac; // Canonical XX:XX:XX:XX:XX:XX (input formats: see wol::parseMac)
 };
 
 // Returns an error message when the target is invalid, std::nullopt when valid.

@@ -35,23 +35,58 @@ int main() {
         }
     }
 
-    // 2. MAC parsing & strict validation
+    // 2. MAC parsing: every accepted input format normalizes to the
+    // canonical uppercase colon form; anything else is rejected.
     {
         CHECK(normalizeMac("00:11:22:aa:bb:cc") == "00:11:22:AA:BB:CC");
         std::array<uint8_t, 6> out{};
         CHECK(parseMac("DE:AD:BE:EF:01:23", out));
         CHECK(out[0] == 0xDE && out[5] == 0x23);
 
-        CHECK(!parseMac("AA-BB-CC-DD-EE-FF", out));
-        CHECK(!parseMac("AABBCCDDEEFF", out));
+        // Colon, hyphen (Windows ipconfig), plain 12-digit, Cisco dot,
+        // surrounding whitespace, and mixed case all mean the same MAC.
+        const char* kCanonical = "34:5A:60:05:92:C4";
+        CHECK(normalizeMac("34:5A:60:05:92:C4") == kCanonical);
+        CHECK(normalizeMac("34-5A-60-05-92-C4") == kCanonical);
+        CHECK(normalizeMac("345A600592C4") == kCanonical);
+        CHECK(normalizeMac("345a.6005.92c4") == kCanonical);
+        CHECK(normalizeMac("  34-5a-60-05-92-c4  ") == kCanonical);
+        CHECK(normalizeMac("\t345A.6005.92C4\n") == kCanonical);
+        CHECK(parseMac("AA-BB-CC-DD-EE-FF", out));
+        CHECK(out[0] == 0xAA && out[5] == 0xFF);
+        CHECK(parseMac("aabbccddeeff", out));
+        CHECK(parseMac("aabb.ccdd.eeff", out));
+
+        // Rejected: mixed separators, wrong groupings/lengths, non-hex,
+        // inner whitespace, empty, all-zero and broadcast in any format.
+        CHECK(!parseMac("34:5A-60:05:92:C4", out));
+        CHECK(!parseMac("34-5A:60-05:92-C4", out));
+        CHECK(!parseMac("345a.6005.92.c4", out));
+        CHECK(!parseMac("34.5A.60.05.92.C4", out));
+        CHECK(!parseMac("345A600592C", out));
+        CHECK(!parseMac("345A600592C44", out));
         CHECK(!parseMac("AA:BB:CC:DD:EE", out));
         CHECK(!parseMac("AA:BB:CC:DD:EE:FF:00", out));
+        CHECK(!parseMac("A:B:C:D:E:F", out));
         CHECK(!parseMac("GG:11:22:33:44:55", out));
+        CHECK(!parseMac("34 5A 60 05 92 C4", out));
+        CHECK(!parseMac("", out));
+        CHECK(!parseMac("   ", out));
         CHECK(!parseMac("00:00:00:00:00:00", out));
+        CHECK(!parseMac("00-00-00-00-00-00", out));
+        CHECK(!parseMac("000000000000", out));
+        CHECK(!parseMac("0000.0000.0000", out));
         CHECK(!parseMac("FF:FF:FF:FF:FF:FF", out));
-        CHECK(!parseMac("ff:ff:ff:ff:ff:ff", out));
-        CHECK(!parseMac(" AA:BB:CC:DD:EE:FF", out));
+        CHECK(!parseMac("ff-ff-ff-ff-ff-ff", out));
+        CHECK(!parseMac("FFFFFFFFFFFF", out));
+        CHECK(!parseMac("ffff.ffff.ffff", out));
+        CHECK(!normalizeMac("34:5A:60:05:92").has_value());
 
+        // Magic packet is identical whatever format was typed.
+        std::array<uint8_t, kMagicPacketLength> pktColon{}, pktHyphen{};
+        CHECK(buildMagicPacket("34:5A:60:05:92:C4", pktColon));
+        CHECK(buildMagicPacket("34-5A-60-05-92-C4", pktHyphen));
+        CHECK(pktColon == pktHyphen);
         std::array<uint8_t, kMagicPacketLength> pkt{};
         CHECK(!buildMagicPacket("invalid", pkt));
     }
@@ -241,13 +276,28 @@ int main() {
         CHECK(fork::validateWolTarget(emptyAddr, true).has_value());
         fork::WolTarget badPort{"x", "192.168.0.255", 0, "AA:BB:CC:11:22:33"};
         CHECK(fork::validateWolTarget(badPort, true).has_value());
-        fork::WolTarget badMac{"x", "192.168.0.255", 9, "AA-BB-CC-11-22-33"};
-        CHECK(fork::validateWolTarget(badMac, true).has_value());
+        // Every accepted MAC format validates as a stored entry.
+        for (const char* mac : {"34:5A:60:05:92:C4", "34-5A-60-05-92-C4",
+                                "345A600592C4", "345a.6005.92c4",
+                                " 34-5a-60-05-92-c4 "}) {
+            fork::WolTarget entry{"x", "192.168.0.255", 9, mac};
+            CHECK(!fork::validateWolTarget(entry, true));
+        }
+        fork::WolTarget badMac{"x", "192.168.0.255", 9, "34:5A-60:05:92:C4"};
+        auto badMacErr = fork::validateWolTarget(badMac, true);
+        CHECK(badMacErr.has_value());
+        // The error names the accepted formats (Korean guidance).
+        CHECK(badMacErr->find("34-5A-60-05-92-C4") != std::string::npos);
+        CHECK(badMacErr->find("345a.6005.92c4") != std::string::npos);
 
         std::string err, resolved;
         int status = 0;
         CHECK(fork::sendWolTarget("127.0.0.1", 9, "AA:BB:CC:11:22:33", &err, &status, &resolved));
         CHECK(resolved == "127.0.0.1");
+        // Direct send accepts the ipconfig hyphen form too.
+        CHECK(fork::sendWolTarget("127.0.0.1", 9, "34-5A-60-05-92-C4", &err, &status, &resolved));
+        CHECK(!fork::sendWolTarget("127.0.0.1", 9, "not-a-mac", &err, &status));
+        CHECK(status == 400 && err.find("34-5A-60-05-92-C4") != std::string::npos);
         CHECK(!fork::sendWolTarget("no-such-host.invalid", 9, "AA:BB:CC:11:22:33", &err, &status));
         CHECK(status == 400 && !err.empty());
         CHECK(!fork::sendWolTarget("127.0.0.1", 0, "AA:BB:CC:11:22:33", &err, &status));

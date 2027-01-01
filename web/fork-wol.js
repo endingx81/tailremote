@@ -5,15 +5,39 @@ import { api, readStorage, writeStorage } from './api.js';
 import { t } from './i18n.js';
 
 const STORAGE_KEY = 'tailremote.wolTargets';
-const MAC_RE = /^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$/;
 const ADDRESS_RE = /^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/;
+
+// Same MAC input rules as the host (wol::parseMac): colon
+// 34:5A:60:05:92:C4, hyphen 34-5A-60-05-92-C4 (Windows ipconfig),
+// plain 345A600592C4, Cisco dot 345a.6005.92c4; case-insensitive,
+// surrounding whitespace ignored, mixed separators rejected.
+// Returns the canonical stored form XX:XX:XX:XX:XX:XX, or '' if invalid.
+function normalizeMac(value) {
+  const text = String(value || '').trim();
+  let hex = '';
+  if (/^[0-9a-fA-F]{2}([:-])[0-9a-fA-F]{2}(\1[0-9a-fA-F]{2}){4}$/.test(text)) {
+    hex = text.replace(/[:-]/g, '');
+  } else if (/^[0-9a-fA-F]{4}(\.[0-9a-fA-F]{4}){2}$/.test(text)) {
+    hex = text.replace(/\./g, '');
+  } else if (/^[0-9a-fA-F]{12}$/.test(text)) {
+    hex = text;
+  } else {
+    return '';
+  }
+  hex = hex.toUpperCase();
+  if (hex === '000000000000' || hex === 'FFFFFFFFFFFF') return '';
+  return hex.match(/.{2}/g).join(':');
+}
 
 function loadTargets() {
   try {
     const parsed = JSON.parse(readStorage('localStorage', STORAGE_KEY) || '[]');
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((x) => x && typeof x.name === 'string' && typeof x.address === 'string' &&
-      typeof x.mac === 'string' && Number.isInteger(x.port));
+    return parsed
+      .filter((x) => x && typeof x.name === 'string' && typeof x.address === 'string' &&
+        typeof x.mac === 'string' && Number.isInteger(x.port))
+      .map((x) => ({ ...x, mac: normalizeMac(x.mac) }))
+      .filter((x) => x.mac);
   } catch {
     return [];
   }
@@ -31,9 +55,7 @@ function validate(target) {
   if (!Number.isInteger(target.port) || target.port < 1 || target.port > 65535) {
     return t('wolTarget.errPort');
   }
-  if (!MAC_RE.test(target.mac) || /^00(:00){5}$/.test(target.mac) || /^ff(:ff){5}$/i.test(target.mac)) {
-    return t('wolTarget.errMac');
-  }
+  if (!normalizeMac(target.mac)) return t('wolTarget.errMac');
   return '';
 }
 
@@ -165,7 +187,7 @@ export function renderWolTargets(content, showToast) {
     });
     const mac = field(t('wolTarget.mac'), current.mac, {
       wide: true,
-      input: { autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, placeholder: 'AA:BB:CC:11:22:33' },
+      input: { autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, placeholder: 'AA-BB-CC-11-22-33' },
     });
     const error = el('div', '', 'forkWolError wide');
     const actions = el('div', null, 'forkWolActions wide');
@@ -185,7 +207,7 @@ export function renderWolTargets(content, showToast) {
         name: name.input.value.trim(),
         address: address.input.value.trim(),
         port: Number(port.input.value),
-        mac: mac.input.value.trim().toUpperCase(),
+        mac: normalizeMac(mac.input.value),
       };
       const problem = validate(target);
       if (problem) {

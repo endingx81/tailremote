@@ -5,6 +5,7 @@
 #include "fork/WolTargetsPanel.h"
 #include "fork/WolSetup.h"
 #include "fork/WolTargets.h"
+#include "WakeOnLAN.h"
 
 #include <string>
 #include <thread>
@@ -70,6 +71,42 @@ std::wstring editText(HWND edit) {
 }
 void setStatus(const std::wstring &text) { SetWindowTextW(gStatus, text.c_str()); }
 
+// A single-line EDIT taller than its font draws text against the top
+// edge (there is no ES_VCENTER). Shrink the formatting rectangle so the
+// one line sits vertically centered in the box. Call after WM_SETFONT.
+void centerSingleLineEdit(HWND edit) {
+    RECT rc{};
+    GetClientRect(edit, &rc);
+    HDC dc = GetDC(edit);
+    if (!dc) return;
+    HFONT font = HFONT(SendMessageW(edit, WM_GETFONT, 0, 0));
+    HGDIOBJ old = font ? SelectObject(dc, font) : nullptr;
+    TEXTMETRICW tm{};
+    GetTextMetricsW(dc, &tm);
+    if (old) SelectObject(dc, old);
+    ReleaseDC(edit, dc);
+    const int lineHeight = int(tm.tmHeight) + int(tm.tmExternalLeading);
+    const int top = (int(rc.bottom - rc.top) - lineHeight) / 2;
+    if (top <= 0) return;
+    RECT fmt = rc;
+    fmt.top += top;
+    fmt.left += 2;
+    fmt.right -= 2;
+    SendMessageW(edit, EM_SETRECT, 0, LPARAM(&fmt));
+}
+
+// Small inset so read-only multi-line text does not hug the border.
+void padMultiLineEdit(HWND edit) {
+    SendMessageW(edit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(6, 6));
+    RECT rc{};
+    GetClientRect(edit, &rc);
+    rc.top += 4;
+    rc.left += 2;
+    rc.right -= 2;
+    rc.bottom -= 2;
+    SendMessageW(edit, EM_SETRECT, 0, LPARAM(&rc));
+}
+
 void refreshList(int select = -1) {
     SendMessageW(gList, LB_RESETCONTENT, 0, 0);
     for (const auto &t : gTargets) {
@@ -125,6 +162,9 @@ void onSave() {
         setStatus(wide(*err));
         return;
     }
+    // Store/show the canonical form whatever format was typed
+    // (hyphen ipconfig style, plain digits, Cisco dots, ...).
+    if (auto mac = wol::normalizeMac(t.mac)) t.mac = *mac;
     int index = gEditing;
     if (index >= 0 && index < int(gTargets.size()))
         gTargets[size_t(index)] = t;
@@ -285,7 +325,8 @@ const wchar_t *helpText() {
                L"이름, 주소(호스트명/DDNS/IP), 포트(기본 9), MAC 주소를 입력해 항목을 "
                L"추가하세요. 항목은 이 클라이언트에만 저장됩니다. MAC 주소는 깨울 PC에서 "
                L"명령 프롬프트에 ipconfig /all 을 입력하면 '물리적 주소'로 확인할 수 "
-               L"있습니다.\r\n"
+               L"있습니다. 하이픈 형식(34-5A-60-05-92-C4) 그대로 붙여넣어도 되고, "
+               L"콜론·구분자 없는 12자리·점 형식도 됩니다.\r\n"
                L"\r\n"
                L"4) 외부에서 깨우기 (공유기 포트포워딩)\r\n"
                L"집 밖에서 깨우려면 공유기에 UDP 포트포워딩 규칙이 필요합니다. 외부 포트는 "
@@ -322,7 +363,9 @@ const wchar_t *helpText() {
            L"3) Add a wake entry\r\n"
            L"Enter a name, address (hostname/DDNS/IP), port (default 9), and MAC "
            L"address. Entries are stored on this client only. Find the MAC on the "
-           L"target PC with ipconfig /all ('Physical Address').\r\n"
+           L"target PC with ipconfig /all ('Physical Address'); the hyphen form "
+           L"(34-5A-60-05-92-C4) can be pasted as-is, and colon, plain 12-digit, "
+           L"and dot forms are accepted too.\r\n"
            L"\r\n"
            L"4) Wake from outside (router port forwarding)\r\n"
            L"Add a UDP port-forwarding rule on the router: external port = the port in "
@@ -390,6 +433,7 @@ void openHelp(HWND owner) {
                                 px(16), px(16), px(472), px(456), gHelpWindow,
                                 HMENU(INT_PTR(-1)), GetModuleHandleW(nullptr), nullptr);
     SendMessageW(text, WM_SETFONT, WPARAM(font), TRUE);
+    padMultiLineEdit(text);
     HWND close = CreateWindowExW(0, L"BUTTON", tr(L"Close", L"닫기"),
                                  WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, px(388), px(484),
                                  px(100), px(28), gHelpWindow, HMENU(INT_PTR(IdHelpClose)),
@@ -511,13 +555,15 @@ void openWolTargetsPanel(HWND owner, bool korean) {
 
     HFONT font = HFONT(GetStockObject(DEFAULT_GUI_FONT));
     auto label = [&](const wchar_t *text, int ly) {
-        HWND c = makeControl(gWindow, L"STATIC", text, 0, px(16), px(ly), px(90), px(20), -1);
+        HWND c = makeControl(gWindow, L"STATIC", text, SS_LEFT | SS_CENTERIMAGE, px(16), px(ly),
+                             px(90), px(24), -1);
         SendMessageW(c, WM_SETFONT, WPARAM(font), TRUE);
     };
     auto edit = [&](int ly, int width, int id) {
         HWND c = makeControl(gWindow, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, px(110), px(ly), px(width),
                              px(24), id);
         SendMessageW(c, WM_SETFONT, WPARAM(font), TRUE);
+        centerSingleLineEdit(c);
         return c;
     };
     auto button = [&](const wchar_t *text, int bx, int by, int width, int id, bool def = false) {
@@ -530,13 +576,13 @@ void openWolTargetsPanel(HWND owner, bool korean) {
     gList = makeControl(gWindow, L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, px(16), px(16), px(452),
                         px(110), IdList);
     SendMessageW(gList, WM_SETFONT, WPARAM(font), TRUE);
-    label(tr(L"Name", L"이름"), 142);
+    label(tr(L"Name", L"이름"), 138);
     gName = edit(138, 358, IdName);
-    label(tr(L"Address", L"주소"), 174);
+    label(tr(L"Address", L"주소"), 170);
     gAddress = edit(170, 358, IdAddress);
-    label(tr(L"Port", L"포트"), 206);
+    label(tr(L"Port", L"포트"), 202);
     gPort = edit(202, 80, IdPort);
-    label(tr(L"MAC", L"MAC 주소"), 238);
+    label(tr(L"MAC", L"MAC 주소"), 234);
     gMac = edit(234, 200, IdMac);
     gWake = button(tr(L"Wake", L"깨우기"), 16, 272, 104, IdWake, true);
     gSave = button(tr(L"Add", L"추가"), 128, 272, 104, IdSave);
@@ -551,8 +597,8 @@ void openWolTargetsPanel(HWND owner, bool korean) {
 
     {
         HWND title = makeControl(gWindow, L"STATIC",
-                                 tr(L"This PC's Wake-on-LAN settings", L"이 PC의 WoL 설정"), 0,
-                                 px(16), px(350), px(300), px(20), -1);
+                                 tr(L"This PC's Wake-on-LAN settings", L"이 PC의 WoL 설정"),
+                                 SS_LEFT | SS_CENTERIMAGE, px(16), px(348), px(300), px(24), -1);
         SendMessageW(title, WM_SETFONT, WPARAM(font), TRUE);
     }
     gAdapter = makeControl(gWindow, L"COMBOBOX", L"",
@@ -563,6 +609,7 @@ void openWolTargetsPanel(HWND owner, bool korean) {
                                WS_BORDER | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, px(16),
                                px(406), px(452), px(92), -1);
     SendMessageW(gSetupStatus, WM_SETFONT, WPARAM(font), TRUE);
+    padMultiLineEdit(gSetupStatus);
     gSetupOn = button(tr(L"Turn WoL on", L"WoL 설정 켜기"), 16, 508, 132, IdSetupOn);
     gSetupOff = button(tr(L"Turn off", L"끄기"), 156, 508, 88, IdSetupOff);
     gSetupRefresh = button(tr(L"Refresh", L"새로고침"), 252, 508, 104, IdSetupRefresh);

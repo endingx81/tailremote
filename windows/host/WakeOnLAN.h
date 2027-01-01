@@ -50,6 +50,15 @@ constexpr size_t kMagicPacketLength = 102;
 constexpr uint16_t kWolPort = 9;
 
 // Pure helpers (no Win32 dependency; unit-testable on any platform)
+// Accepted MAC input formats (case-insensitive, surrounding whitespace
+// ignored): colon 34:5A:60:05:92:C4, hyphen 34-5A-60-05-92-C4 (Windows
+// ipconfig), plain 345A600592C4, Cisco dot 345a.6005.92c4. Mixed
+// separators are rejected. normalizeMac returns the canonical stored
+// form: uppercase colon-separated XX:XX:XX:XX:XX:XX.
+inline constexpr const char* kInvalidMacMessage =
+    "MAC 주소 형식이 올바르지 않습니다. 34:5A:60:05:92:C4, "
+    "34-5A-60-05-92-C4, 345A600592C4, 345a.6005.92c4 중 한 가지 "
+    "형식으로 입력하세요.";
 bool parseMac(std::string_view raw, std::array<uint8_t, 6>& out);
 std::string formatMac(const std::array<uint8_t, 6>& bytes);
 std::optional<std::string> normalizeMac(std::string_view raw);
