@@ -206,10 +206,16 @@ audio renegotiation, and live `/stream` updates.
   watcher) and joins the restore set with its pre-mute state.
 - External volume changes are watched per endpoint
   (`IAudioEndpointVolumeCallback`): Windows unmutes the endpoint
-  when the volume keys or mixer slider are used, so any external
-  unmute is re-muted immediately while the mute is held. Our own
-  mute/restore calls carry a private event-context GUID and are
-  ignored by the callback; watching stops before the restore.
+  when the volume keys or mixer slider are used, so the callback
+  re-mutes synchronously on its cached endpoint interface, inside
+  the notification itself. Routing that through the controller
+  (lock + re-enumerate + mute) leaked a faint crackle (v2.5.15);
+  the synchronous re-mute lands before the queued audio reaches
+  the DAC. The watcher is armed before the initial mute, and
+  `Session::syncAudioLocked` applies the host mute before starting
+  loopback capture. Our own mute/restore calls carry a private
+  event-context GUID and are ignored by the callback; watching
+  stops before the restore.
 - Tests: `windows/tests/test_host_mute.cpp` (fake backend: refcount,
   restore mix, mid-session device, stale crash records, failure).
 

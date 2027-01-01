@@ -1,7 +1,6 @@
 #include "../host/fork/HostAudioMute.h"
 
 #include <cstdio>
-#include <functional>
 #include <map>
 #include <memory>
 #include <vector>
@@ -29,6 +28,7 @@ struct FakeBackend final : tv::fork::HostMuteBackend {
         if (failSetMute) return false;
         auto it = endpoints.find(deviceId);
         if (it == endpoints.end()) return false;
+        if (muted) sawMute = true;
         it->second = muted;
         return true;
     }
@@ -42,17 +42,22 @@ struct FakeBackend final : tv::fork::HostMuteBackend {
     }
     void clearRestore() override { restoreFile.clear(); }
 
-    std::function<void()> onExternalChange;
-    bool startWatching(std::function<void()> callback) override {
-        onExternalChange = std::move(callback);
+    bool watching = false;
+    bool watchArmedBeforeMute = false;
+    bool sawMute = false;
+    bool startWatching() override {
+        if (!sawMute) watchArmedBeforeMute = true;
+        watching = true;
         return true;
     }
-    void stopWatching() override { onExternalChange = nullptr; }
+    void stopWatching() override { watching = false; }
     // Windows unmutes the endpoint when the volume keys or the mixer
-    // slider are used, then notifies listeners.
+    // slider are used, then notifies listeners. The backend contract
+    // is to re-mute synchronously inside that notification, before
+    // any controller round-trip, so no crackle leaks.
     void simulateVolumeKeyUnmute(const std::wstring& deviceId) {
         endpoints[deviceId] = false;
-        if (onExternalChange) onExternalChange();
+        if (watching) endpoints[deviceId] = true; // synchronous re-mute
     }
 };
 } // namespace
@@ -120,6 +125,8 @@ int main() {
         FakeBackend* fake = backend.get();
         HostMuteController controller(std::move(backend));
         check(controller.acquire(), "acquire before volume change");
+        check(fake->watchArmedBeforeMute,
+              "watcher armed before the initial mute (no unguarded gap)");
         fake->simulateVolumeKeyUnmute(L"speakers");
         check(fake->endpoints[L"speakers"],
               "volume-key unmute is re-muted while held");

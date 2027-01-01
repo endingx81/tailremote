@@ -257,6 +257,11 @@ void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile, Captur
 void Session::syncAudioLocked(bool wantAudio) {
     audioActive_ = wantAudio;
     if (wantAudio) {
+        // Fork: silence the host speakers before capture starts so
+        // no burst leaks at session start. Loopback taps the mix
+        // before the endpoint mute stage, so the captured stream
+        // is unaffected.
+        hostMuteLease_.setActive(wantHostMute_);
         if (!loopback_.running()) {
             loopback_.start([this](const uint8_t* opusData, size_t len, uint32_t rtpTs48k) {
                 if (closed_.load(std::memory_order_acquire) ||
@@ -264,10 +269,6 @@ void Session::syncAudioLocked(bool wantAudio) {
                 tailrtc_send_audio_packet(transport_, opusData, len, rtpTs48k);
             });
         }
-        // Fork: silence the host speakers while its audio streams to
-        // the viewer. Loopback taps the mix before the endpoint mute
-        // stage, so the captured stream is unaffected.
-        hostMuteLease_.setActive(wantHostMute_);
     } else {
         if (loopback_.running()) loopback_.stop();
         hostMuteLease_.setActive(false);

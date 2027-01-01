@@ -3,6 +3,18 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.16-fork (endingx81 fork, 2027-01-01)
+
+- Fixed a faint crackle leaking from the host speakers when the
+  volume was changed on the host PC mid-session. The external
+  unmute was previously routed through the mute controller (lock,
+  re-enumerate every endpoint, then re-mute); the endpoint change
+  notification now re-mutes synchronously on the cached interface,
+  before the queued audio reaches the DAC. The watcher is also
+  armed before the initial mute and the host mute is applied
+  before audio capture starts, so there is no unguarded gap at
+  session start either.
+
 ## v2.5.15-fork (endingx81 fork, 2027-01-01)
 
 - Host speaker mute now holds against volume changes on the host

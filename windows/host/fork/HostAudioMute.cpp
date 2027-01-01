@@ -70,9 +70,7 @@ const GUID kHostMuteContext = {0x7c3a9e14, 0x5b2d, 0x4f68,
 
 class VolumeChangeCallback final : public IAudioEndpointVolumeCallback {
 public:
-    explicit VolumeChangeCallback(std::function<void()> onExternalChange)
-        : onExternalChange_(std::move(onExternalChange)) {}
-
+    void bind(IAudioEndpointVolume* volume) { volume_ = volume; }
     void disable() { enabled_.store(false); }
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override {
@@ -94,12 +92,22 @@ public:
     HRESULT STDMETHODCALLTYPE OnNotify(PAUDIO_VOLUME_NOTIFICATION_DATA notify) override {
         if (!enabled_.load() || !notify) return S_OK;
         if (notify->guidEventContext == kHostMuteContext) return S_OK; // our own change
-        if (onExternalChange_) onExternalChange_();
+        // External change (volume keys / mixer slider) unmuted the
+        // endpoint. Re-mute right here on the cached interface: the
+        // endpoint buffer is only tens of milliseconds, so muting
+        // before the queued audio reaches the DAC keeps the burst
+        // (including the volume-change ding) from leaking as a
+        // crackle. No controller lock or device enumeration first.
+        if (!notify->bMuted && volume_) {
+            volume_->SetMute(TRUE, &kHostMuteContext);
+        }
         return S_OK;
     }
 
 private:
-    std::function<void()> onExternalChange_;
+    // Not owned: the Watcher holding this callback also holds the
+    // volume interface and unregisters before releasing either.
+    IAudioEndpointVolume* volume_ = nullptr;
     std::atomic<bool> enabled_{true};
     std::atomic<ULONG> refs_{1};
 };
@@ -158,9 +166,8 @@ public:
         return SUCCEEDED(volume->SetMute(muted ? TRUE : FALSE, &kHostMuteContext));
     }
 
-    bool startWatching(std::function<void()> onExternalChange) override {
+    bool startWatching() override {
         std::lock_guard lock(watchMutex_);
-        onExternalChange_ = std::move(onExternalChange);
         ComScope com;
         ComPtr<IMMDeviceEnumerator> enumerator;
         if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
@@ -192,7 +199,8 @@ public:
                 continue;
             }
             ComPtr<VolumeChangeCallback> callback;
-            callback.Attach(new VolumeChangeCallback(onExternalChange_));
+            callback.Attach(new VolumeChangeCallback());
+            callback->bind(volume.Get());
             if (FAILED(volume->RegisterControlChangeNotify(callback.Get()))) continue;
             watchers_.emplace(std::move(deviceId),
                               Watcher{std::move(volume), std::move(callback)});
@@ -210,7 +218,6 @@ public:
             watcher.volume->UnregisterControlChangeNotify(watcher.callback.Get());
         }
         watchers_.clear();
-        onExternalChange_ = nullptr;
     }
 
     bool saveRestore(const std::vector<HostMuteRecord>& records) override {
@@ -281,7 +288,6 @@ private:
     };
     std::mutex watchMutex_;
     std::map<std::wstring, Watcher> watchers_;
-    std::function<void()> onExternalChange_;
 };
 
 HostMuteController& globalController() {
@@ -321,21 +327,24 @@ bool HostMuteController::acquire() {
     // Persist before muting: if we crash after this point, the next
     // acquire restores from this file.
     backend_->saveRestore(saved_);
+    refs_ = 1;
+    // Start watching BEFORE muting: Windows unmutes the endpoint
+    // when the volume keys or the mixer slider are used, and the
+    // watcher re-mutes synchronously in the notification. Arming it
+    // first leaves no unguarded gap between our mute and the watch.
+    backend_->startWatching();
     bool anyMuted = false;
     for (const auto& record : saved_) {
         if (backend_->setMute(record.deviceId, true)) anyMuted = true;
     }
     if (!anyMuted) {
+        backend_->stopWatching();
         backend_->clearRestore();
         saved_.clear();
+        refs_ = 0;
         std::fprintf(stderr, "HostMute: could not mute any render endpoint\n");
         return false;
     }
-    refs_ = 1;
-    // Windows unmutes the endpoint when the volume keys or the mixer
-    // slider are used; watch for that and re-assert the mute so no
-    // sound leaves the host speakers while a session holds it.
-    backend_->startWatching([this] { refresh(); });
     return true;
 }
 
@@ -360,9 +369,9 @@ void HostMuteController::refreshLocked() {
     if (added.empty()) return;
     saved_.insert(saved_.end(), added.begin(), added.end());
     backend_->saveRestore(saved_);
+    // Watch the new endpoints before muting them, same as acquire.
+    backend_->startWatching();
     for (const auto& record : added) backend_->setMute(record.deviceId, true);
-    // Pick up change notifications for the new endpoints too.
-    backend_->startWatching([this] { refresh(); });
 }
 
 void HostMuteController::refresh() {
