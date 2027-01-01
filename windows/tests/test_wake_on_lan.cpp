@@ -263,6 +263,18 @@ int main() {
     }
 #endif
 
+    // Wake send ports: always both standard WoL ports 7 and 9, plus a
+    // manual entry port when it differs; duplicates removed.
+    {
+        CHECK(wolPorts() == std::vector<uint16_t>({7, 9}));
+        CHECK(wolPorts(0) == std::vector<uint16_t>({7, 9}));
+        CHECK(wolPorts(7) == std::vector<uint16_t>({7, 9}));
+        CHECK(wolPorts(9) == std::vector<uint16_t>({7, 9}));
+        CHECK(wolPorts(40009) == std::vector<uint16_t>({7, 9, 40009}));
+        CHECK(wolPorts(1) == std::vector<uint16_t>({7, 9, 1}));
+        CHECK(wolPorts(65535) == std::vector<uint16_t>({7, 9, 65535}));
+    }
+
     // Fork manual WoL targets: validation + direct send (client-stored entries)
     {
         fork::WolTarget good{"Home PC", "example.iptime.org", 9, "AA:BB:CC:11:22:33"};

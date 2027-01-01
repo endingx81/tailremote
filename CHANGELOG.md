@@ -3,6 +3,18 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.5.9-fork (endingx81 fork, 2027-01-01)
+
+- Every wake now sends the magic packet to both standard WoL UDP
+  ports, 7 and 9: peer-relay/LAN broadcast, manual entry direct send
+  (panel, web viewer and CLI `wake --to`). A manual entry whose port
+  is neither 7 nor 9 (e.g. a router external forwarding port) is sent
+  to as well, duplicates removed, so at most three ports. Help text
+  now explains that router port forwarding is per port: one external
+  port forwarded to internal 9 is usually enough, and using port 7
+  from outside needs a second forwarding rule; LAN broadcast and
+  peer relay need no forwarding.
+
 ## v2.5.8-fork (endingx81 fork, 2027-01-01)
 
 - WoL setup no longer just fails when the network driver does not

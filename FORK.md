@@ -73,6 +73,15 @@ client, never on the host, and are not shared between clients:
   Ndi-registered keywords counting as supported. Unregistered writes
   report WARN and the panel explains the official vendor driver is
   needed. Full apply results show in the scrollable settings box.
+- Every wake sends the magic packet to both standard WoL UDP ports 7
+  and 9 (v2.5.9): `wol::wolPorts(extraPort)` in
+  `windows/host/WakeOnLAN.h` is the single port-list rule, used by the
+  broadcast sender (`sendMagicPacket`, peer relay and LAN wake) and by
+  manual entry direct send (`fork::sendWolTarget`, panel/web/CLI),
+  which adds the entry port when it is neither 7 nor 9 (duplicates
+  removed, max 3 ports). Help text explains router forwarding is per
+  port (one external port to internal 9 is usually enough; port 7
+  from outside needs a second rule; LAN/peer relay needs none).
 - Help text lives in the panel module (ko/en) and in the web viewer via
   `wolTarget.help` / `wolTarget.helpBody` i18n strings (`web/fork-wol.js`
   toggle section).

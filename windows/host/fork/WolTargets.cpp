@@ -110,7 +110,9 @@ bool sendWolTarget(std::string_view address, uint16_t port, std::string_view mac
     ::freeaddrinfo(results);
     if (!haveDst)
         return fail("Address '" + probe.address + "' has no IPv4 address.", 400);
-    dst.sin_port = htons(port);
+    // Send to both standard WoL ports (7 and 9) plus the entry port
+    // when it differs (e.g. a router external forwarding port).
+    const std::vector<uint16_t> ports = wol::wolPorts(port);
 
     if (resolvedIpOut) {
         char ipText[INET_ADDRSTRLEN] = {};
@@ -125,11 +127,14 @@ bool sendWolTarget(std::string_view address, uint16_t port, std::string_view mac
 
     int sent = 0;
     for (int attempt = 0; attempt < 3; ++attempt) {
-        if (::sendto(sock, reinterpret_cast<const char*>(packet.data()),
-                     static_cast<int>(packet.size()), 0,
-                     reinterpret_cast<const sockaddr*>(&dst), sizeof(dst)) ==
-            static_cast<int>(packet.size())) {
-            ++sent;
+        for (const uint16_t sendPort : ports) {
+            dst.sin_port = htons(sendPort);
+            if (::sendto(sock, reinterpret_cast<const char*>(packet.data()),
+                         static_cast<int>(packet.size()), 0,
+                         reinterpret_cast<const sockaddr*>(&dst), sizeof(dst)) ==
+                static_cast<int>(packet.size())) {
+                ++sent;
+            }
         }
         if (attempt < 2) ::Sleep(100);
     }

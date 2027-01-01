@@ -351,13 +351,15 @@ bool sendMagicPacket(std::string_view mac, std::string_view broadcast, std::stri
     }
     int sentCount = 0;
     for (const auto& target : targets) {
-        sockaddr_in dst{};
-        dst.sin_family = AF_INET;
-        dst.sin_port = htons(kWolPort);
-        if (::inet_pton(AF_INET, target.c_str(), &dst.sin_addr) == 1 &&
-            ::sendto(sock, reinterpret_cast<const char*>(packet.data()), static_cast<int>(packet.size()), 0,
-                     reinterpret_cast<const sockaddr*>(&dst), sizeof(dst)) == static_cast<int>(packet.size())) {
-            ++sentCount;
+        for (const uint16_t port : wolPorts()) {
+            sockaddr_in dst{};
+            dst.sin_family = AF_INET;
+            dst.sin_port = htons(port);
+            if (::inet_pton(AF_INET, target.c_str(), &dst.sin_addr) == 1 &&
+                ::sendto(sock, reinterpret_cast<const char*>(packet.data()), static_cast<int>(packet.size()), 0,
+                         reinterpret_cast<const sockaddr*>(&dst), sizeof(dst)) == static_cast<int>(packet.size())) {
+                ++sentCount;
+            }
         }
     }
     ::closesocket(sock);

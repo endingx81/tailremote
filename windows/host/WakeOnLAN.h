@@ -49,6 +49,18 @@ namespace wol {
 constexpr size_t kMagicPacketLength = 102;
 constexpr uint16_t kWolPort = 9;
 
+// UDP ports every wake sends the magic packet to: the two standard WoL
+// ports 7 (echo) and 9 (discard), plus `extraPort` when a manual entry
+// names a different port (e.g. the router's external forwarding port).
+// Duplicates are removed, so the result has 2 or 3 entries; extraPort 0
+// means none. Pure helper; unit-testable on any platform.
+inline std::vector<uint16_t> wolPorts(uint16_t extraPort = 0) {
+    std::vector<uint16_t> ports{7, kWolPort};
+    if (extraPort != 0 && extraPort != 7 && extraPort != kWolPort)
+        ports.push_back(extraPort);
+    return ports;
+}
+
 // Pure helpers (no Win32 dependency; unit-testable on any platform)
 // Accepted MAC input formats (case-insensitive, surrounding whitespace
 // ignored): colon 34:5A:60:05:92:C4, hyphen 34-5A-60-05-92-C4 (Windows
